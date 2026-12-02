@@ -82,3 +82,4 @@ export {
   uvWorldScale,
   type TextureAnalysis,
 } from './hlod/bakeMaterial.js';
+export { FADE_UNIFORM, FadeMaterials, injectFade, type FadeMode } from './hlod/crossFade.js';

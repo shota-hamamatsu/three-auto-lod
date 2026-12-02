@@ -31,6 +31,7 @@ import { createCity } from './cityScene.js';
 const params = {
   hlodEnabled: true,
   pixelError: 2,
+  fadeDuration: 0.25,
   colorByDepth: false,
   wireframe: false,
   autoRotate: false,
@@ -161,12 +162,8 @@ async function rebuild(): Promise<void> {
 }
 
 function disposeHlod(target: Hlod): void {
-  // Proxies own their geometry; originals share geometry with `source`.
-  // The baked variant shares the attributes of the proxy; disposing both is fine.
-  for (const node of target.nodes) {
-    node.proxy?.geometry.dispose();
-    node.bakedProxy?.geometry.dispose();
-  }
+  // Disposes proxy geometries and fade materials; originals share geometry with `source`.
+  target.dispose();
 }
 
 function loadCity(): void {
@@ -254,7 +251,7 @@ function updateHud(): void {
           .map((c, d) => (c ? `d${d}=${c}` : ''))
           .filter(Boolean)
           .join(' ') || '-'
-      } (baked ${sel.bakedProxies}), culled nodes ${sel.culledNodes}`,
+      } (baked ${sel.bakedProxies}), culled nodes ${sel.culledNodes}, fading ${sel.fading}`,
     );
   }
   hud.textContent = lines.join('\n');
@@ -269,6 +266,7 @@ const gui = new GUI();
 gui.add(params, 'openFile').name('Open .glb ...');
 gui.add(params, 'hlodEnabled').name('HLOD enabled');
 gui.add(params, 'pixelError', 0.25, 64, 0.25).name('pixel error');
+gui.add(params, 'fadeDuration', 0, 2, 0.05).name('cross-fade (s)');
 gui.add(params, 'colorByDepth').name('color by depth').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'autoRotate').name('auto rotate');
@@ -356,7 +354,8 @@ renderer.setAnimationLoop((time) => {
   if (hlod) {
     hlod.enabled = params.hlodEnabled;
     hlod.pixelError = params.pixelError;
-    hlod.update(camera, window.innerHeight);
+    hlod.fadeDuration = params.fadeDuration;
+    hlod.update(camera, window.innerHeight, time / 1000);
   }
   renderer.render(scene, camera);
   stats.update();

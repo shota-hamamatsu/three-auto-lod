@@ -257,6 +257,7 @@ describe('Hlod.update with baked and textured proxies', () => {
     const node = hlod.root;
     expect(node.bakedProxy).not.toBeNull();
     expect(node.bakedError).toBeGreaterThan(node.error);
+    hlod.fadeDuration = 0; // check the selection itself, without cross-fades
 
     const camera = new PerspectiveCamera(50, 1, 0.01, 1e6);
     const k = distanceFactor({ fov: 50, viewportHeight: 800, pixelError: hlod.pixelError });
