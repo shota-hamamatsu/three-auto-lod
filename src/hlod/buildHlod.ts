@@ -3,20 +3,20 @@ import {
   BufferAttribute,
   BufferGeometry,
   Float16BufferAttribute,
-  FrontSide,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
   Sphere,
   Vector3,
 } from 'three';
-import type { Material, Object3D } from 'three';
+import type { Color, Material, Object3D } from 'three';
 import type { WeldedAttribute } from '../simplify/prepareCore.js';
 import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import type { PreparedLevels } from '../worker/protocol.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { Hlod, type HlodNode } from './Hlod.js';
+import { bakedColorOf } from './bakeMaterial.js';
 import { MaterialTable, mergeMeshes, type MergeItem, type VertexColorBake } from './mergeMeshes.js';
 
 export interface BuildHlodOptions extends SimplifyOptions {
@@ -44,12 +44,18 @@ export interface BuildHlodOptions extends SimplifyOptions {
    */
   minProxyTriangles?: number;
   /**
-   * Fold simple materials (see {@link canBakeMaterial}) into vertex colors of the proxies,
+   * Fold simple materials (see {@link bakedColorOf}) into vertex colors of the proxies,
    * so that a proxy needs one draw call for all of them instead of one per material.
    * Other materials keep their own group.
    * @default true
    */
   proxyVertexColors?: boolean;
+  /**
+   * With `proxyVertexColors`, also bake materials with a color map, using the map's
+   * average color (computed on the main thread from a downscaled copy of the image).
+   * @default true
+   */
+  bakeTextures?: boolean;
   /**
    * Worker pool to simplify proxies in. A temporary pool is created when omitted.
    */
@@ -76,6 +82,8 @@ export interface HlodBuildStats {
   mergeTimeMs: number;
   /** Distinct materials folded into proxy vertex colors. */
   bakedMaterials: number;
+  /** Of those, materials with a color map baked as its average color. */
+  bakedTexturedMaterials: number;
   buildTimeMs: number;
 }
 
@@ -151,8 +159,14 @@ export async function buildHlod(
 
   const table = new MaterialTable();
   const bake =
-    (options.proxyVertexColors ?? true) ? createBake(items.map((i) => i.mesh)) : undefined;
+    (options.proxyVertexColors ?? true)
+      ? createBake(
+          items.map((i) => i.mesh),
+          options.bakeTextures ?? true,
+        )
+      : undefined;
   const bakedMaterials = bake?.count ?? 0;
+  const bakedTexturedMaterials = bake?.textured ?? 0;
   const pool = options.pool ?? new SimplifyWorkerPool();
   const depth = nodes.reduce((max, n) => Math.max(max, n.depth), 0);
   let mergeTimeMs = 0;
@@ -239,6 +253,7 @@ export async function buildHlod(
       drawCallsPerDepth,
       mergeTimeMs,
       bakedMaterials,
+      bakedTexturedMaterials,
       buildTimeMs: performance.now() - startTime,
     },
   };
@@ -339,26 +354,16 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 /**
- * Whether a material can be represented by its color in a vertex-colored
- * `MeshStandardMaterial`: opaque, front-sided standard/physical material without textures,
- * emission, alpha test or clipping planes.
- */
-export function canBakeMaterial(material: Material): boolean {
-  const m = material as Partial<MeshStandardMaterial>;
-  if (m.isMeshStandardMaterial !== true) return false;
-  if (material.transparent || material.side !== FrontSide || material.alphaTest > 0) return false;
-  if (material.clippingPlanes && material.clippingPlanes.length > 0) return false;
-  const textures = [m.map, m.alphaMap, m.emissiveMap, m.aoMap, m.lightMap, m.bumpMap];
-  if (textures.some(Boolean)) return false;
-  return !m.emissive || m.emissive.getHex() === 0;
-}
-
-/**
  * Creates the shared vertex-colored material for proxies. Roughness and metalness are the
  * triangle-weighted averages of the bakeable materials (one value per proxy material).
  */
-function createBake(meshes: readonly Mesh[]): { bake: VertexColorBake; count: number } | undefined {
+function createBake(
+  meshes: readonly Mesh[],
+  textures: boolean,
+): { bake: VertexColorBake; count: number; textured: number } | undefined {
+  const colorOf = (material: Material): Color | null => bakedColorOf(material, textures);
   const seen = new Set<Material>();
+  let textured = 0;
   let weight = 0;
   let roughness = 0;
   let metalness = 0;
@@ -366,8 +371,9 @@ function createBake(meshes: readonly Mesh[]): { bake: VertexColorBake; count: nu
     const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const triangles = countGeometryTriangles(mesh.geometry) / list.length;
     for (const material of list) {
-      if (!canBakeMaterial(material)) continue;
+      if (colorOf(material) === null) continue;
       const standard = material as MeshStandardMaterial;
+      if (!seen.has(material) && standard.map) textured++;
       seen.add(material);
       weight += triangles;
       roughness += standard.roughness * triangles;
@@ -382,5 +388,5 @@ function createBake(meshes: readonly Mesh[]): { bake: VertexColorBake; count: nu
     metalness: metalness / weight,
   });
   // The baked material can itself be baked again when child proxies are merged.
-  return { bake: { material, canBake: canBakeMaterial }, count: seen.size };
+  return { bake: { material, colorOf }, count: seen.size, textured };
 }

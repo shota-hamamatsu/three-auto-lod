@@ -38,6 +38,8 @@ const params = {
   maxMeshesPerLeaf: 16,
   proxyErrorRatio: 0.01,
   proxyVertexColors: true,
+  bakeTextures: true,
+  texturedCity: true,
   openFile: () => fileInput.click(),
 };
 
@@ -128,6 +130,7 @@ async function rebuild(): Promise<void> {
       maxMeshesPerLeaf: params.maxMeshesPerLeaf,
       proxyErrorRatio: params.proxyErrorRatio,
       proxyVertexColors: params.proxyVertexColors,
+      bakeTextures: params.bakeTextures,
       onProgress: (done, total) => {
         if (generation === buildGeneration) status = `Building HLOD ... ${done}/${total} proxies`;
       },
@@ -160,7 +163,7 @@ function disposeHlod(target: Hlod): void {
 }
 
 function loadCity(): void {
-  source = createCity(params.citySize);
+  source = createCity(params.citySize, { textured: params.texturedCity });
   sourceName = `generated city ${params.citySize}x${params.citySize}`;
   frameCamera(params.citySize * 6);
 }
@@ -226,7 +229,7 @@ function updateHud(): void {
       `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
       `build: ${(s.buildTimeMs / 1000).toFixed(2)} s on worker x${pool.size}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
       `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
-      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials})`,
+      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials}, textured: ${s.bakedTexturedMaterials})`,
       'proxies per depth (whole scene):',
       ...s.trianglesPerDepth.map(
         (t, d) =>
@@ -264,6 +267,14 @@ gui.add(params, 'autoRotate').name('auto rotate');
 const build = gui.addFolder('Build');
 build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
 build.add(params, 'proxyVertexColors').name('proxy vertex colors').onChange(requestRebuild);
+build.add(params, 'bakeTextures').name('bake textures (avg color)').onChange(requestRebuild);
+build
+  .add(params, 'texturedCity')
+  .name('textured facades')
+  .onChange(() => {
+    loadCity();
+    requestRebuild();
+  });
 build
   .add(params, 'citySize', 5, 100, 1)
   .name('city N x N')

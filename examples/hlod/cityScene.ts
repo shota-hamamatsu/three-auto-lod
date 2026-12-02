@@ -1,5 +1,6 @@
 import {
   BoxGeometry,
+  CanvasTexture,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -7,13 +8,22 @@ import {
   Mesh,
   MeshStandardMaterial,
   SphereGeometry,
+  SRGBColorSpace,
 } from 'three';
+
+export interface CityOptions {
+  /** Distance between blocks. @default 6 */
+  spacing?: number;
+  /** Give 3 of the 5 building materials a window facade texture. @default false */
+  textured?: boolean;
+}
 
 /**
  * A procedural "city": many small meshes with a handful of shared materials, the case where
  * per-mesh LoD does not help (draw calls dominate) and HLOD does.
  */
-export function createCity(blocks: number, spacing = 6): Group {
+export function createCity(blocks: number, options: CityOptions = {}): Group {
+  const spacing = options.spacing ?? 6;
   const city = new Group();
   city.name = 'City';
 
@@ -25,8 +35,16 @@ export function createCity(blocks: number, spacing = 6): Group {
   const trunkGeometry = new CylinderGeometry(0.12, 0.15, 1, 12, 2);
   trunkGeometry.translate(0, 0.5, 0);
 
+  // Some building materials use a window facade texture (tinted by the material color),
+  // to exercise baking textured materials as their average color.
+  const facade = options.textured ? createFacadeTexture() : null;
   const buildingMaterials = ['#c9c2b8', '#a7b4c2', '#d8c3a5', '#8e9aaf', '#b5b5b5'].map(
-    (c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.8 }),
+    (c, i) =>
+      new MeshStandardMaterial({
+        color: new Color(c), // tints the facade texture when present
+        map: facade && i < 3 ? facade : null,
+        roughness: 0.8,
+      }),
   );
   const roofMaterial = new MeshStandardMaterial({ color: new Color('#8c4b3a'), roughness: 0.7 });
   const crownMaterial = new MeshStandardMaterial({ color: new Color('#4f7d3a'), roughness: 0.9 });
@@ -78,4 +96,21 @@ export function createCity(blocks: number, spacing = 6): Group {
     }
   }
   return city;
+}
+
+/** A light wall with a grid of dark blue windows (shared by all textured buildings). */
+function createFacadeTexture(): CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+  context.fillStyle = '#f2efe9';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#2d3b55';
+  for (let y = 12; y < canvas.height - 12; y += 32) {
+    for (let x = 10; x < canvas.width - 10; x += 28) context.fillRect(x, y, 16, 20);
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
 }

@@ -60,7 +60,6 @@ export {
 export { Hlod, isHlod, type HlodNode, type HlodSelection } from './hlod/Hlod.js';
 export {
   buildHlod,
-  canBakeMaterial,
   type BuildHlodOptions,
   type HlodBuildResult,
   type HlodBuildStats,
@@ -72,3 +71,4 @@ export {
   type MergeOptions,
   type VertexColorBake,
 } from './hlod/mergeMeshes.js';
+export { averageTextureColor, bakedColorOf, canBakeMaterial } from './hlod/bakeMaterial.js';

@@ -36,8 +36,11 @@ export interface MergeItem {
 export interface VertexColorBake {
   /** The shared material baked triangles are drawn with (should use `vertexColors`). */
   material: Material;
-  /** Whether a material can be represented by its color alone. */
-  canBake(material: Material): boolean;
+  /**
+   * The color that represents a material (e.g. its color times the average color of its
+   * map), or `null` when the material cannot be baked and keeps its own group.
+   */
+  colorOf(material: Material): Color | null;
 }
 
 export interface MergeOptions {
@@ -115,7 +118,7 @@ export function mergeMeshes(
     }
 
     for (const { start, count: n, material } of ranges) {
-      const baked = bake !== undefined && bake.canBake(material);
+      const baked = bake !== undefined && bake.colorOf(material) !== null;
       const global = table.indexOf(baked ? bake.material : material);
       let list = buckets.get(global);
       if (!list) buckets.set(global, (list = []));
@@ -200,7 +203,7 @@ function trianglesByMaterial(
 }
 
 /**
- * Writes per-vertex colors for one item: material color (bakeable materials only) times the
+ * Writes per-vertex colors for one item: baked material color (bakeable materials only) times the
  * vertex color (when the material uses `vertexColors`), white otherwise.
  */
 function writeBakedColors(
@@ -214,12 +217,11 @@ function writeBakedColors(
   const source = geometry.getAttribute('color') as AnyAttribute | undefined;
   const count = geometry.getAttribute('position').count;
   const written = new Uint8Array(count);
-  const write = (v: number, material: Material | null, baked: boolean): void => {
+  const write = (v: number, material: Material | null, color: Color | null): void => {
     const useVertexColor = source !== undefined && (material === null || material.vertexColors);
     let r = useVertexColor ? source.getX(v) : 1;
     let g = useVertexColor ? source.getY(v) : 1;
     let b = useVertexColor ? source.getZ(v) : 1;
-    const color = baked ? (material as Material & { color?: Color }).color : undefined;
     if (color) {
       r *= color.r;
       g *= color.g;
@@ -232,13 +234,13 @@ function writeBakedColors(
     written[v] = 1;
   };
   for (const { start, count: n, material } of ranges) {
-    const baked = bake.canBake(material);
+    const color = bake.colorOf(material);
     for (let i = start; i < start + n; i++) {
       const v = index.getX(i);
-      if (!written[v]) write(v, material, baked);
+      if (!written[v]) write(v, material, color);
     }
   }
-  for (let v = 0; v < count; v++) if (!written[v]) write(v, null, false);
+  for (let v = 0; v < count; v++) if (!written[v]) write(v, null, null);
 }
 
 function writePositions(

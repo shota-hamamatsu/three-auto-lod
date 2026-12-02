@@ -5,6 +5,7 @@ import {
   BufferGeometry,
   DoubleSide,
   Matrix4,
+  type Material,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
@@ -13,7 +14,7 @@ import {
   Vector3,
 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { canBakeMaterial } from '../../src/hlod/buildHlod.js';
+import { bakedColorOf, canBakeMaterial } from '../../src/hlod/bakeMaterial.js';
 import { MaterialTable, mergeMeshes } from '../../src/hlod/mergeMeshes.js';
 import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
 
@@ -124,7 +125,7 @@ describe('mergeMeshes', () => {
 
 describe('mergeMeshes with vertex color baking', () => {
   const baked = new MeshStandardMaterial({ vertexColors: true });
-  const bake = { material: baked, canBake: canBakeMaterial };
+  const bake = { material: baked, colorOf: (m: Material) => bakedColorOf(m) };
   const standard = (color: string) => new MeshStandardMaterial({ color });
 
   it('folds bakeable materials into one group with per-vertex colors', () => {
