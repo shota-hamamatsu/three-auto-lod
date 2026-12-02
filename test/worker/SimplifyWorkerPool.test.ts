@@ -22,6 +22,7 @@ describe('handleSimplifyRequest', () => {
     const prepared = prepareGeometry(new SphereGeometry(1, 16, 8));
     const { response, transfer } = await handleSimplifyRequest({
       id: 7,
+      kind: 'simplify',
       input: { ...prepared, positions: new Float32Array(0) },
       ratios: [0.5],
       options: {},

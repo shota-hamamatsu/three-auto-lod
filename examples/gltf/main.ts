@@ -31,6 +31,7 @@ import {
   type BuildLodResult,
   type BuildLodStats,
 } from '../../src/index.js';
+import * as lib from '../../src/index.js';
 import { createSampleGlb } from './sampleModel.js';
 
 // ---------------------------------------------------------------------------
@@ -377,6 +378,8 @@ Object.assign(window, {
     getLods: () => gridLods,
     getStats: () => buildStats,
     getBlocking: () => ({ ...blocking }),
+    lib,
+    pool,
     rebuild,
   },
 });

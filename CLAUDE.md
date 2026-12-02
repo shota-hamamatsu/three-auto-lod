@@ -33,12 +33,22 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 
 同期版（Node・テスト用）: `await initSimplifier()` → `buildLod(root)` → `updateLodThresholds(...)`
 
-- `src/simplify/simplifyCore.ts`: meshoptimizer 呼び出し本体。**typed array だけを扱い three.js を import しない**
-  （Worker と共有するため。ここに three を import すると Worker バンドルに three が入る）。
-- `src/simplify/simplifyGeometry.ts`: three.js 側。`BufferGeometry` → typed array への変換（`prepareGeometry`）と、
-  結果から level ジオメトリを作る処理（`levelFromRaw`）。
-  - 非インデックスジオメトリは `mergeVertices` で溶接してから簡略化する。
+- `src/simplify/simplifyCore.ts` / `prepareCore.ts`: **typed array だけを扱い three.js を import しない**
+  （Worker で動くため。ここに three を import すると Worker バンドルに three が入る）。
+  - `simplifyCore`: meshoptimizer 呼び出し本体（`simplifyArrays`）。
+  - `prepareCore`: `RawGeometry`（three の属性をプレーンにしたもの）から簡略化入力を作る（`prepareArrays`）。
+    正規化整数・インターリーブ・half float の属性をデコードし、material group を range に分け、
+    group 間で共有される頂点をロックする。
+  - 非インデックスジオメトリは **全属性がビット単位で一致する頂点** を溶接する（three の `mergeVertices` と違い
+    許容誤差なし）。溶接後の属性は元の配列型のまま（de-interleave して）返し、level ジオメトリはそれを参照する。
+- `src/simplify/simplifyGeometry.ts`: three.js 側の薄い層。
+  - `toRawGeometry(geometry, { forTransfer })`: `BufferGeometry` → `RawGeometry`。`forTransfer` のとき、
+    大きな buffer の一部を指す view（GLTFLoader で一般的）だけをコピーして transfer 対象にする
+    （そのまま postMessage すると下の buffer 全体が複製されるため）。
+  - `prepareGeometry` / `simplifyGeometry`: 同期版（`prepareArrays` を呼ぶだけ。Worker 版と同じコード）。
+  - `createLevelGeometry` / `createWeldedSource`: Worker の結果から level ジオメトリを組み立てる（コピーなし）。
   - 出力は **元の頂点属性を共有し、index だけ新しい** `BufferGeometry`（メモリ節約）。
+    index は頂点数が 65535 以下なら Worker 側で 16bit に変換して返す。
   - `ErrorAbsolute` を使うので、誤差は **ローカル座標の単位**。
   - material group ごとに簡略化し（`Sparse`）、group 間で共有される頂点はロックして隙間を防ぐ。
 - `src/lod/AutoLod.ts`: `THREE.LOD` のサブクラス。`levelErrors`（ローカル単位の誤差）から
@@ -48,10 +58,13 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
   同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / Instanced / Batched / morph /
   小さいメッシュはスキップし、`stats.skipped` に理由ごとの件数を記録する。
   `buildLod`（同期）と `buildLodAsync`（Worker）は計画（`createPlan`）と適用（`applyPlan`）を共有し、
-  簡略化の実行場所だけが違う。両者の結果は一致する（テストで確認）。
+  準備と簡略化の実行場所だけが違う。両者の結果は一致する（テストとブラウザで確認）。
+  `buildLodAsync` ではメインスレッドは `toRawGeometry` + postMessage と、結果のラップだけを行う。
 - `src/worker/`: Worker 関連。
-  - `SimplifyWorkerPool`: Worker を遅延生成して最大 `size` 個で並列処理するキュー。入力の typed array は
-    **transfer** する（呼び出し側では使えなくなる）。Worker がクラッシュしたらそのタスクを reject して作り直す。
+  - `SimplifyWorkerPool`: Worker を遅延生成して最大 `size` 個で並列処理するキュー。
+    - `prepareAndSimplify(raw, ratios, options, transfer)`: 準備と簡略化を Worker で行う（`buildLodAsync` が使う）。
+    - `simplify(input, ratios)`: 準備済み配列の簡略化のみ。入力の typed array は transfer される。
+    - Worker がクラッシュしたらそのタスクを reject して作り直す。
   - `createSimplifyWorker()`: `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })`。
     この形は Vite / webpack 5 が解釈する。Vite の開発サーバでは `.js` 指定でも `.ts` に解決される。
     特殊なバンドラ構成では `new SimplifyWorkerPool({ createWorker })` で差し替える。
@@ -67,6 +80,12 @@ PoC で分かったこと:
   あり 約 0.55 ms/frame（22 万三角形）。
 - LoD 生成（同サンプル, 4 ジオメトリ, 計 83 万三角形）: メインスレッド 約 1.4〜1.8 秒（その間 UI 停止）→
   Worker x4 で 約 0.6〜0.8 秒、50ms 超のメインスレッド占有（Long Task）は 0 件。
+- 巨大な単一メッシュでのメインスレッド占有（最長 Long Task）:
+  インデックス付き 420 万三角形 270 ms → 63 ms、非インデックス 100 万三角形 345 ms → 66 ms
+  （準備をメインスレッドで行っていた版 → Worker で行う版）。残りはほぼ postMessage の構造化複製（memcpy）。
+  さらに減らすには SharedArrayBuffer（COOP/COEP ヘッダが必要）か、ジオメトリ単位より細かい分割が要る。
+- 1 ジオメトリは 1 Worker で処理するため、巨大な単一メッシュはビルド全体が遅い
+  （420 万三角形 x 4 レベルで約 20 秒）。レベルごとに Worker を分ける並列化は未実装。
 - 隠れたタブでは `requestAnimationFrame` が間引かれるため、メインスレッドのブロック計測は
   フレーム間隔ではなく Long Tasks API で行う（ビューアの HUD もそうしている）。
 

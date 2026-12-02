@@ -4,7 +4,16 @@ import {
   type RawLevel,
   type SimplifyInput,
 } from '../simplify/simplifyCore.js';
-import type { SimplifyRequest, SimplifyResponse } from './protocol.js';
+import type { PrepareOptions, RawGeometry } from '../simplify/prepareCore.js';
+import type {
+  PrepareAndSimplifyRequest,
+  PreparedLevels,
+  SimplifyArraysRequest,
+  SimplifyRequest,
+  SimplifyResponse,
+} from './protocol.js';
+
+type RequestBody = Omit<SimplifyArraysRequest, 'id'> | Omit<PrepareAndSimplifyRequest, 'id'>;
 
 /** The subset of the `Worker` API used by the pool (allows fakes in tests). */
 export interface WorkerLike {
@@ -29,7 +38,8 @@ export interface SimplifyWorkerPoolOptions {
 
 interface Task {
   request: SimplifyRequest;
-  resolve: (levels: RawLevel[]) => void;
+  transfer: ArrayBuffer[];
+  resolve: (result: unknown) => void;
   reject: (error: Error) => void;
 }
 
@@ -80,29 +90,45 @@ export class SimplifyWorkerPool {
     ratios: readonly number[],
     options: CoreSimplifyOptions = {},
   ): Promise<RawLevel[]> {
-    if (this.disposed) return Promise.reject(new Error('SimplifyWorkerPool is disposed.'));
-    return new Promise<RawLevel[]>((resolve, reject) => {
-      const request: SimplifyRequest = {
-        id: this.nextId++,
-        input: {
-          indices: input.indices,
-          positions: input.positions,
-          attributes: input.attributes,
-          attributeStride: input.attributeStride,
-          attributeWeights: [...input.attributeWeights],
-          vertexLock: input.vertexLock,
-          ranges: input.ranges.map(({ start, count }) => ({ start, count })),
-        },
-        ratios: [...ratios],
-        options: {
-          ...(options.maxError !== undefined && { maxError: options.maxError }),
-          ...(options.lockBorder !== undefined && { lockBorder: options.lockBorder }),
-          ...(options.prune !== undefined && { prune: options.prune }),
-        },
-      };
-      this.queue.push({ request, resolve, reject });
-      this.dispatch();
-    });
+    const request: RequestBody = {
+      kind: 'simplify',
+      input: {
+        indices: input.indices,
+        positions: input.positions,
+        attributes: input.attributes,
+        attributeStride: input.attributeStride,
+        attributeWeights: [...input.attributeWeights],
+        vertexLock: input.vertexLock,
+        ranges: input.ranges.map(({ start, count }) => ({ start, count })),
+      },
+      ratios: [...ratios],
+      options: pickOptions(options),
+    };
+    return this.run<RawLevel[]>(request, transferablesOf(input));
+  }
+
+  /**
+   * Prepares (decodes, welds) and simplifies a raw geometry in a worker, once per ratio.
+   * Buffers listed in `transfer` are moved to the worker; everything else is cloned.
+   * Use `toRawGeometry(geometry, { forTransfer: true })` to build both arguments.
+   */
+  prepareAndSimplify(
+    geometry: RawGeometry,
+    ratios: readonly number[],
+    options: CoreSimplifyOptions & PrepareOptions = {},
+    transfer: readonly ArrayBuffer[] = [],
+  ): Promise<PreparedLevels> {
+    const request: RequestBody = {
+      kind: 'prepareAndSimplify',
+      geometry,
+      ratios: [...ratios],
+      options: {
+        ...pickOptions(options),
+        ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
+        ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
+      },
+    };
+    return this.run<PreparedLevels>(request, [...transfer]);
   }
 
   /** Number of requests waiting for a worker. */
@@ -122,13 +148,22 @@ export class SimplifyWorkerPool {
     }
   }
 
+  private run<T>(body: RequestBody, transfer: ArrayBuffer[]): Promise<T> {
+    if (this.disposed) return Promise.reject(new Error('SimplifyWorkerPool is disposed.'));
+    return new Promise<T>((resolve, reject) => {
+      const request = { ...body, id: this.nextId++ };
+      this.queue.push({ request, transfer, resolve: resolve as (r: unknown) => void, reject });
+      this.dispatch();
+    });
+  }
+
   private dispatch(): void {
     while (this.queue.length > 0) {
       const slot = this.idleSlot();
       if (!slot) return;
       const task = this.queue.shift() as Task;
       slot.task = task;
-      slot.worker.postMessage(task.request, transferablesOf(task.request.input));
+      slot.worker.postMessage(task.request, task.transfer);
     }
   }
 
@@ -151,7 +186,7 @@ export class SimplifyWorkerPool {
     const task = slot.task;
     slot.task = null;
     if (task && task.request.id === response.id) {
-      if (response.ok) task.resolve(response.levels);
+      if (response.ok) task.resolve(response.result);
       else task.reject(new Error(response.error));
     }
     this.dispatch();
@@ -165,4 +200,13 @@ export class SimplifyWorkerPool {
     this.slots.splice(this.slots.indexOf(slot), 1);
     this.dispatch();
   }
+}
+
+/** Copies only the core options (drops unrelated properties such as build options). */
+function pickOptions(options: CoreSimplifyOptions): CoreSimplifyOptions {
+  return {
+    ...(options.maxError !== undefined && { maxError: options.maxError }),
+    ...(options.lockBorder !== undefined && { lockBorder: options.lockBorder }),
+    ...(options.prune !== undefined && { prune: options.prune }),
+  };
 }

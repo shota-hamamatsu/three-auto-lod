@@ -41,10 +41,24 @@ describe('simplifyGeometry', () => {
   it('welds non-indexed geometry before simplifying', () => {
     const geometry = new SphereGeometry(1, 64, 32).toNonIndexed();
     const prepared = prepareGeometry(geometry);
+    expect(prepared.welded).not.toBeNull();
     expect(prepared.source).not.toBe(geometry);
-    expect(prepared.source.getIndex()).not.toBeNull();
+    // Welding merges the duplicated vertices of the non-indexed sphere.
+    const indexed = new SphereGeometry(1, 64, 32);
+    expect(prepared.vertexCount).toBeLessThanOrEqual(indexed.getAttribute('position').count);
+    expect(prepared.source.getAttribute('position').count).toBe(prepared.vertexCount);
+    expect(prepared.source.getAttribute('uv')).toBeDefined();
+
     const level = simplifyPrepared(prepared, 0.25);
     expect(level.triangleCount).toBeLessThan(countGeometryTriangles(geometry) * 0.3);
+    expect(level.geometry.getAttribute('position')).toBe(prepared.source.getAttribute('position'));
+  });
+
+  it('does not weld indexed geometry', () => {
+    const geometry = new SphereGeometry(1, 16, 8);
+    const prepared = prepareGeometry(geometry);
+    expect(prepared.welded).toBeNull();
+    expect(prepared.source).toBe(geometry);
   });
 
   it('keeps material groups and simplifies each group', () => {

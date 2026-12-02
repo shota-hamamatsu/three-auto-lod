@@ -1,5 +1,6 @@
 export { countGeometryTriangles, countTriangles } from './utils/countTriangles.js';
 export {
+  compactIndices,
   initSimplifier,
   simplifyArrays,
   type CoreSimplifyOptions,
@@ -8,13 +9,25 @@ export {
   type SimplifyRange,
 } from './simplify/simplifyCore.js';
 export {
+  prepareArrays,
+  type PreparedArrays,
+  type PreparedRange,
+  type PrepareOptions,
+  type RawAttribute,
+  type RawGeometry,
+  type TypedArray,
+  type WeldedAttribute,
+} from './simplify/prepareCore.js';
+export {
+  createLevelGeometry,
+  createWeldedSource,
   isSimplifiable,
   levelFromRaw,
   prepareGeometry,
   simplifyGeometry,
   simplifyPrepared,
+  toRawGeometry,
   type PreparedGeometry,
-  type PreparedRange,
   type SimplifiedLevel,
   type SimplifyOptions,
 } from './simplify/simplifyGeometry.js';
@@ -34,6 +47,7 @@ export {
   type BuildLodStats,
   type SkipReason,
 } from './lod/buildLod.js';
+export type { PreparedLevels } from './worker/protocol.js';
 export {
   SimplifyWorkerPool,
   createSimplifyWorker,

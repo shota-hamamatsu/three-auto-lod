@@ -51,7 +51,7 @@ export interface CoreSimplifyOptions {
 /** Simplification result on plain arrays. */
 export interface RawLevel {
   /** New indices of all ranges, concatenated in range order. */
-  indices: Uint32Array;
+  indices: Uint16Array | Uint32Array;
   /** Index count per input range (same order as `SimplifyInput.ranges`). */
   rangeCounts: number[];
   /** Approximate geometric deviation, in local units. */
@@ -128,4 +128,10 @@ export function transferablesOf(input: SimplifyInput): ArrayBuffer[] {
     if (array && array.buffer instanceof ArrayBuffer) buffers.add(array.buffer);
   }
   return [...buffers];
+}
+
+/** Converts the indices of `level` to 16 bit when every vertex index fits. */
+export function compactIndices(level: RawLevel, vertexCount: number): RawLevel {
+  if (vertexCount > 65535 || level.indices instanceof Uint16Array) return level;
+  return { ...level, indices: Uint16Array.from(level.indices) };
 }

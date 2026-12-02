@@ -1,0 +1,333 @@
+// Geometry preparation on plain typed arrays. Must not import three.js:
+// this module runs inside the simplification worker.
+import type { SimplifyInput, SimplifyRange } from './simplifyCore.js';
+
+export type TypedArray =
+  | Int8Array
+  | Uint8Array
+  | Uint8ClampedArray
+  | Int16Array
+  | Uint16Array
+  | Int32Array
+  | Uint32Array
+  | Float32Array
+  | Float64Array;
+
+/**
+ * A vertex attribute as stored in a three.js `BufferAttribute` / `InterleavedBufferAttribute`,
+ * without the three.js classes. Values are read as `array[offset + i * stride + c]`.
+ */
+export interface RawAttribute {
+  array: TypedArray;
+  itemSize: number;
+  normalized: boolean;
+  /** Elements between consecutive vertices (`itemSize` unless interleaved). */
+  stride: number;
+  /** Element offset of the first component (0 unless interleaved). */
+  offset: number;
+  /** Number of vertices. */
+  count: number;
+  /** `true` for `Float16BufferAttribute` (half floats stored in a Uint16Array). */
+  float16: boolean;
+}
+
+/** A `BufferGeometry` reduced to plain data that can be posted to a worker. */
+export interface RawGeometry {
+  attributes: Record<string, RawAttribute>;
+  index: Uint8Array | Uint16Array | Uint32Array | null;
+  groups: { start: number; count: number; materialIndex?: number | undefined }[];
+  drawRange: { start: number; count: number };
+}
+
+/** A welded (de-interleaved) attribute, ready to be wrapped in a `BufferAttribute`. */
+export interface WeldedAttribute {
+  array: TypedArray;
+  itemSize: number;
+  normalized: boolean;
+  float16: boolean;
+}
+
+export interface PrepareOptions {
+  /**
+   * Weight of vertex normals in the error metric. 0 disables normal-aware simplification.
+   * @default 0.5
+   */
+  normalWeight?: number;
+  /**
+   * Weight of vertex colors (`color` attribute) in the error metric. 0 disables it.
+   * @default 1
+   */
+  colorWeight?: number;
+}
+
+/** An index range with its material index. */
+export interface PreparedRange extends SimplifyRange {
+  materialIndex: number | undefined;
+}
+
+export interface PreparedArrays extends SimplifyInput {
+  ranges: PreparedRange[];
+  triangleCount: number;
+  /** Vertex count of the geometry the indices refer to (after welding). */
+  vertexCount: number;
+  /**
+   * Set when the input had no index and was welded: the level geometries must use these
+   * attributes instead of the original ones.
+   */
+  welded: Record<string, WeldedAttribute> | null;
+}
+
+const DEFAULT_NORMAL_WEIGHT = 0.5;
+const DEFAULT_COLOR_WEIGHT = 1;
+
+/**
+ * Converts a raw geometry into simplifier input: welds non-indexed geometry
+ * (vertices with bit-identical attributes are merged), decodes positions / normals / colors
+ * into Float32 arrays, splits material groups into ranges and locks vertices shared by groups.
+ */
+export function prepareArrays(geometry: RawGeometry, options: PrepareOptions = {}): PreparedArrays {
+  const position = geometry.attributes.position;
+  if (!position || position.itemSize < 3) throw new Error('Geometry has no 3D position.');
+
+  let attributes = geometry.attributes;
+  let indices: Uint32Array;
+  let welded: Record<string, WeldedAttribute> | null = null;
+  let indexCount: number;
+
+  if (geometry.index) {
+    indices = Uint32Array.from(geometry.index);
+    indexCount = indices.length;
+  } else {
+    const result = weld(geometry.attributes);
+    indices = result.remap;
+    indexCount = indices.length;
+    welded = result.attributes;
+    attributes = Object.fromEntries(
+      Object.entries(welded).map(([name, a]) => [name, rawFromWelded(a)]),
+    );
+  }
+
+  const weldedPosition = attributes.position as RawAttribute;
+  const vertexCount = weldedPosition.count;
+  const positions = decode(weldedPosition, 3);
+
+  const normalWeight = options.normalWeight ?? DEFAULT_NORMAL_WEIGHT;
+  const colorWeight = options.colorWeight ?? DEFAULT_COLOR_WEIGHT;
+  const streams: { data: Float32Array; weight: number }[] = [];
+  if (attributes.normal && normalWeight > 0) {
+    streams.push({ data: decode(attributes.normal, 3), weight: normalWeight });
+  }
+  if (attributes.color && colorWeight > 0) {
+    streams.push({ data: decode(attributes.color, 3), weight: colorWeight });
+  }
+  const attributeStride = streams.length * 3;
+  const attributeData = new Float32Array(vertexCount * attributeStride);
+  const attributeWeights: number[] = [];
+  streams.forEach((stream, s) => {
+    attributeWeights.push(stream.weight, stream.weight, stream.weight);
+    for (let v = 0; v < vertexCount; v++) {
+      const dst = v * attributeStride + s * 3;
+      const src = v * 3;
+      attributeData[dst] = stream.data[src] as number;
+      attributeData[dst + 1] = stream.data[src + 1] as number;
+      attributeData[dst + 2] = stream.data[src + 2] as number;
+    }
+  });
+
+  const drawStart = Math.max(0, geometry.drawRange.start);
+  const drawEnd = Math.min(indexCount, drawStart + geometry.drawRange.count);
+  const ranges = computeRanges(geometry.groups, drawStart, drawEnd);
+  const vertexLock = ranges.length > 1 ? lockSharedVertices(indices, ranges, vertexCount) : null;
+  const triangleCount = ranges.reduce((sum, r) => sum + Math.floor(r.count / 3), 0);
+
+  return {
+    indices,
+    positions,
+    attributes: attributeData,
+    attributeStride,
+    attributeWeights,
+    vertexLock,
+    ranges,
+    triangleCount,
+    vertexCount,
+    welded,
+  };
+}
+
+/** Reads `components` values per vertex as Float32 (decoding normalized / half-float data). */
+export function decode(attribute: RawAttribute, components: number): Float32Array {
+  const { array, count, stride, offset, itemSize } = attribute;
+  const out = new Float32Array(count * components);
+  const n = Math.min(components, itemSize);
+  const scale = attribute.normalized ? normalizationScale(array) : 0;
+  const signed =
+    array instanceof Int8Array || array instanceof Int16Array || array instanceof Int32Array;
+  for (let i = 0; i < count; i++) {
+    const base = offset + i * stride;
+    for (let c = 0; c < n; c++) {
+      let value = array[base + c] as number;
+      if (attribute.float16) value = halfToFloat(value);
+      else if (scale) value = signed ? Math.max(value / scale, -1) : value / scale;
+      out[i * components + c] = value;
+    }
+  }
+  return out;
+}
+
+function normalizationScale(array: TypedArray): number {
+  if (array instanceof Uint8Array || array instanceof Uint8ClampedArray) return 255;
+  if (array instanceof Int8Array) return 127;
+  if (array instanceof Uint16Array) return 65535;
+  if (array instanceof Int16Array) return 32767;
+  if (array instanceof Uint32Array) return 4294967295;
+  if (array instanceof Int32Array) return 2147483647;
+  return 0;
+}
+
+const halfBuffer = new DataView(new ArrayBuffer(4));
+function halfToFloat(h: number): number {
+  const sign = (h & 0x8000) << 16;
+  const exponent = (h >> 10) & 0x1f;
+  const mantissa = h & 0x3ff;
+  if (exponent === 0) return (sign ? -1 : 1) * mantissa * 2 ** -24;
+  if (exponent === 31) return mantissa ? NaN : sign ? -Infinity : Infinity;
+  halfBuffer.setUint32(0, sign | ((exponent + 112) << 23) | (mantissa << 13));
+  return halfBuffer.getFloat32(0);
+}
+
+function rawFromWelded(a: WeldedAttribute): RawAttribute {
+  return {
+    array: a.array,
+    itemSize: a.itemSize,
+    normalized: a.normalized,
+    stride: a.itemSize,
+    offset: 0,
+    count: a.array.length / a.itemSize,
+    float16: a.float16,
+  };
+}
+
+const hashScratch = new Float64Array(1);
+const hashBits = new Uint32Array(hashScratch.buffer);
+
+/**
+ * Merges vertices whose attribute values are all identical.
+ * Returns the remap (original vertex -> welded vertex, usable as index buffer)
+ * and de-interleaved attributes of the welded vertices, keeping each array type.
+ */
+function weld(attributes: Record<string, RawAttribute>): {
+  remap: Uint32Array;
+  attributes: Record<string, WeldedAttribute>;
+} {
+  const list = Object.entries(attributes);
+  const count = (attributes.position as RawAttribute).count;
+
+  const hashOf = (v: number): number => {
+    let h = 2166136261;
+    for (const [, a] of list) {
+      const base = a.offset + v * a.stride;
+      for (let c = 0; c < a.itemSize; c++) {
+        const value = a.array[base + c] as number;
+        hashScratch[0] = value === 0 ? 0 : value; // treat -0 as 0
+        h = Math.imul(h ^ (hashBits[0] as number), 16777619);
+        h = Math.imul(h ^ (hashBits[1] as number), 16777619);
+      }
+    }
+    return h >>> 0;
+  };
+  const equal = (v: number, w: number): boolean => {
+    for (const [, a] of list) {
+      const bv = a.offset + v * a.stride;
+      const bw = a.offset + w * a.stride;
+      for (let c = 0; c < a.itemSize; c++) {
+        if (a.array[bv + c] !== a.array[bw + c]) return false;
+      }
+    }
+    return true;
+  };
+
+  let size = 1;
+  while (size < count * 2) size <<= 1;
+  const mask = size - 1;
+  const table = new Int32Array(size).fill(-1);
+  const remap = new Uint32Array(count);
+  const unique: number[] = [];
+
+  for (let v = 0; v < count; v++) {
+    let slot = hashOf(v) & mask;
+    for (;;) {
+      const entry = table[slot] as number;
+      if (entry === -1) {
+        table[slot] = v;
+        remap[v] = unique.length;
+        unique.push(v);
+        break;
+      }
+      if (equal(v, entry)) {
+        remap[v] = remap[entry] as number;
+        break;
+      }
+      slot = (slot + 1) & mask;
+    }
+  }
+
+  const welded: Record<string, WeldedAttribute> = {};
+  for (const [name, a] of list) {
+    const Ctor = a.array.constructor as new (length: number) => TypedArray;
+    const out = new Ctor(unique.length * a.itemSize);
+    unique.forEach((v, u) => {
+      const base = a.offset + v * a.stride;
+      for (let c = 0; c < a.itemSize; c++) out[u * a.itemSize + c] = a.array[base + c] as number;
+    });
+    welded[name] = {
+      array: out,
+      itemSize: a.itemSize,
+      normalized: a.normalized,
+      float16: a.float16,
+    };
+  }
+  return { remap, attributes: welded };
+}
+
+function computeRanges(
+  groups: RawGeometry['groups'],
+  drawStart: number,
+  drawEnd: number,
+): PreparedRange[] {
+  const clip = (
+    start: number,
+    count: number,
+    materialIndex: number | undefined,
+  ): PreparedRange | null => {
+    const s = Math.max(start, drawStart);
+    const e = Math.min(start + count, drawEnd);
+    const c = Math.floor(Math.max(0, e - s) / 3) * 3;
+    return c > 0 ? { start: s, count: c, materialIndex } : null;
+  };
+  if (groups.length === 0) {
+    const r = clip(drawStart, drawEnd - drawStart, undefined);
+    return r ? [r] : [];
+  }
+  return groups
+    .map((g) => clip(g.start, g.count, g.materialIndex))
+    .filter((r): r is PreparedRange => r !== null);
+}
+
+/** Locks vertices referenced by more than one range so that groups stay stitched together. */
+function lockSharedVertices(
+  indices: Uint32Array,
+  ranges: readonly SimplifyRange[],
+  vertexCount: number,
+): Uint8Array {
+  const owner = new Int32Array(vertexCount).fill(-1);
+  const lock = new Uint8Array(vertexCount);
+  ranges.forEach((range, r) => {
+    for (let i = range.start; i < range.start + range.count; i++) {
+      const v = indices[i] as number;
+      const o = owner[v] as number;
+      if (o === -1) owner[v] = r;
+      else if (o !== r) lock[v] = 1;
+    }
+  });
+  return lock;
+}

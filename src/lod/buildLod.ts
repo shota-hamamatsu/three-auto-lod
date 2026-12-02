@@ -3,9 +3,12 @@ import type { BufferGeometry, Object3D } from 'three';
 import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { simplifyArrays, type RawLevel } from '../simplify/simplifyCore.js';
 import {
+  createLevelGeometry,
+  createWeldedSource,
   isSimplifiable,
   levelFromRaw,
   prepareGeometry,
+  toRawGeometry,
   type SimplifiedLevel,
   type SimplifyOptions,
 } from '../simplify/simplifyGeometry.js';
@@ -128,9 +131,10 @@ export function buildLod(root: Object3D, options: BuildLodOptions = {}): BuildLo
 }
 
 /**
- * Same as {@link buildLod}, but runs the simplification in Web Workers so that
- * the main thread keeps rendering. Geometries are simplified in parallel.
- * Vertex data is read on the main thread; the simplifier itself only runs in workers.
+ * Same as {@link buildLod}, but runs preparation (attribute decoding, welding) and
+ * simplification in Web Workers so that the main thread keeps rendering.
+ * Geometries are processed in parallel. The main thread only hands over the attribute
+ * arrays (copying views into larger buffers) and wraps the returned indices.
  */
 export async function buildLodAsync(
   root: Object3D,
@@ -145,14 +149,15 @@ export async function buildLodAsync(
   try {
     const jobs: Promise<[BufferGeometry, SimplifiedLevel[]]>[] = [];
     for (const [geometry, triangles] of plan.geometries) {
-      // Reading vertex data is synchronous; yield between geometries to keep frames flowing.
+      // Posting copies the attribute arrays; yield between geometries to keep frames flowing.
       await yieldToEventLoop();
-      const prepared = prepareGeometry(geometry, options);
+      const { raw, transfer } = toRawGeometry(geometry, { forTransfer: true });
       jobs.push(
-        pool.simplify(prepared, plan.ratios, options).then((raws) => {
-          const kept = selectLevels(raws, triangles, plan.minReduction);
+        pool.prepareAndSimplify(raw, plan.ratios, options, transfer).then((result) => {
+          const source = result.welded ? createWeldedSource(geometry, result.welded) : geometry;
+          const kept = selectLevels(result.levels, triangles, plan.minReduction);
           options.onProgress?.(++done, total);
-          return [geometry, kept.map((raw) => levelFromRaw(prepared, raw))];
+          return [geometry, kept.map((level) => createLevelGeometry(source, result.ranges, level))];
         }),
       );
     }
