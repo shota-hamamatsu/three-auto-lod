@@ -23,13 +23,38 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 注意点:
 
 - スキニング / モーフを持つメッシュは簡略化で壊れやすいので、原則 LoD 対象外にする。
-- 簡略化は重い処理なので、ブラウザでは Web Worker + WASM で行う前提で設計する。
+- 簡略化は重い処理なので、ブラウザでは Web Worker + WASM で行う前提で設計する
+  （PoC 時点ではメインスレッドで同期実行している）。
 - UV シーム・法線などの頂点属性を壊さないこと（`simplifyWithAttributes` 等を検討）。
+
+### 現在の実装（段階 A）
+
+処理の流れ: `initSimplifier()` → `buildLod(root)` → `updateLodThresholds(root, camera, height, pixelError)`
+
+- `src/simplify/simplifyGeometry.ts`: meshoptimizer の `simplifyWithAttributes` のラッパー。
+  - 非インデックスジオメトリは `mergeVertices` で溶接してから簡略化する。
+  - 出力は **元の頂点属性を共有し、index だけ新しい** `BufferGeometry`（メモリ節約）。
+  - `ErrorAbsolute` を使うので、誤差は **ローカル座標の単位**。
+  - material group ごとに簡略化し（`Sparse`）、group 間で共有される頂点はロックして隙間を防ぐ。
+- `src/lod/AutoLod.ts`: `THREE.LOD` のサブクラス。`levelErrors`（ローカル単位の誤差）から
+  画面上の誤差（px）が `pixelError` 以下になる距離を計算し、`levels[i].distance` に入れる。
+  ワールドスケールも考慮する。`THREE.LOD.copy` はレベル以外の子を落とすので `copy` を上書きしている。
+- `src/lod/buildLod.ts`: 階層をたどり、対象の `Mesh` を `AutoLod` に置き換える（既定では clone に対して）。
+  同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / Instanced / Batched / morph /
+  小さいメッシュはスキップし、`stats.skipped` に理由ごとの件数を記録する。
+
+PoC で分かったこと:
+
+- meshoptimizer の誤差は幾何的な誤差なので、シェーディングの劣化（面の角張り）は過小評価されがち。
+  見た目の基準として `pixelError` は 1〜2px 程度から調整する。
+- 参考値（RTX 4060, 生成サンプル 3x3 = 約 740 万三角形）: LoD なし 約 1.6 ms/frame →
+  あり 約 0.55 ms/frame（22 万三角形）。LoD 生成は約 1.8 秒（4 ジオメトリ, 計 83 万三角形, メインスレッド）。
 
 ## コマンド
 
 ```sh
 npm install          # 依存関係のインストール
+npm run dev          # examples/ の開発サーバ（Vite, http://localhost:5173/gltf/）
 npm run build        # dist/ へビルド（tsconfig.build.json）
 npm run typecheck    # 型チェック（src + test）
 npm run lint         # ESLint
@@ -49,8 +74,20 @@ npm run check        # typecheck + lint + format:check + test（コミット前�
 src/            ライブラリ本体（公開 API は src/index.ts から export）
 test/           テスト（three.js と同様に src の外に置く）
   └ src と同じ階層構造をミラーする（src/utils/foo.ts → test/utils/foo.test.ts）
+examples/       動作確認用ページ（Vite の root。ライブラリは ../../src/index.js から直接 import）
+  └ gltf/       glTF PoC ビューア
 dist/           ビルド成果物（git 管理外）
 ```
+
+### glTF PoC ビューア（examples/gltf）
+
+- 起動時に高ポリゴンのサンプルシーンを生成し、GLTFExporter → GLTFLoader を通して読み込む
+  （外部アセット不要）。`.glb` はファイル選択またはドラッグ＆ドロップで差し替え可能。
+  `?url=<glbのURL>` でも読み込める。Draco / meshopt 圧縮の glTF にも対応。
+  外部ファイル参照のある `.gltf` はファイル選択では読めない（`.glb` を使う）。
+- GUI: LoD の on/off、pixel error、レベル別の色分け、ワイヤーフレーム、簡略化率、グリッド複製数。
+- 画面左下に、レベル別の三角形数、実際に描画された三角形数 / draw call、使用中のレベル分布を表示する。
+- ブラウザのコンソールから `window.lodDebug` で scene / camera / LoD の一覧を参照できる。
 
 ## コーディング規約
 
@@ -70,7 +107,7 @@ dist/           ビルド成果物（git 管理外）
 - フレームワークは Vitest。`test/**/*.test.ts` が対象。
 - 実行環境は `node`。**WebGL / WebGPU は使えない**ので、テストは
   ジオメトリ操作・LoD 選択ロジックなどレンダラ非依存の部分に対して書く。
-  レンダラが必要な確認は別途 examples（未作成）で行う。
+  レンダラが必要な確認は examples で行う。
 - テストから本体は `../../src/...js` のように相対パスで import する。
 - 新しい機能・バグ修正にはテストを追加する。
 

@@ -1,0 +1,356 @@
+import {
+  ACESFilmicToneMapping,
+  Box3,
+  Color,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  PMREMGenerator,
+  Scene,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import type { Material, Object3D } from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import Stats from 'three/addons/libs/stats.module.js';
+import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
+import {
+  buildLod,
+  initSimplifier,
+  isAutoLod,
+  updateLodThresholds,
+  type AutoLod,
+  type BuildLodStats,
+} from '../../src/index.js';
+import { createSampleGlb } from './sampleModel.js';
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+const params = {
+  lodEnabled: true,
+  pixelError: 2,
+  ratios: '0.5, 0.25, 0.1, 0.03',
+  normalWeight: 0.5,
+  hysteresis: 0.1,
+  grid: 3,
+  colorLevels: false,
+  wireframe: false,
+  autoRotate: false,
+  openFile: () => fileInput.click(),
+};
+
+const LEVEL_COLORS = ['#3cb44b', '#ffe119', '#f58231', '#e6194b', '#911eb4', '#4363d8'];
+
+const hud = document.getElementById('hud') as HTMLDivElement;
+const fileInput = document.getElementById('file') as HTMLInputElement;
+
+const renderer = new WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new Scene();
+scene.background = new Color('#20232a');
+scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.01, 1000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const stats = new Stats();
+document.body.appendChild(stats.dom);
+
+const dracoLoader = new DRACOLoader().setDecoderPath(
+  'https://www.gstatic.com/draco/versioned/decoders/1.5.7/',
+);
+const loader = new GLTFLoader().setDRACOLoader(dracoLoader).setMeshoptDecoder(MeshoptDecoder);
+
+const originalGrid = new Group();
+const lodGrid = new Group();
+scene.add(originalGrid, lodGrid);
+
+let modelName = '';
+let source: Object3D | null = null;
+let lodRoot: Object3D | null = null;
+let buildStats: BuildLodStats | null = null;
+let gridLods: AutoLod[] = [];
+const originalMaterials = new WeakMap<Mesh, Material | Material[]>();
+const debugMaterials = LEVEL_COLORS.map(
+  (c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.6 }),
+);
+
+// ---------------------------------------------------------------------------
+// Loading & building
+// ---------------------------------------------------------------------------
+
+async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
+  setStatus(`Loading ${name} ...`);
+  const gltf = await loader.parseAsync(buffer, '');
+  modelName = name;
+  source = gltf.scene;
+  frameCamera(source);
+  rebuild();
+}
+
+function rebuild(): void {
+  if (!source) return;
+  setStatus('Building LoD ...');
+  disposeLodGeometries();
+
+  const ratios = params.ratios
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0 && n < 1);
+
+  const result = buildLod(source, {
+    ratios,
+    normalWeight: params.normalWeight,
+    hysteresis: params.hysteresis,
+  });
+  lodRoot = result.root;
+  buildStats = result.stats;
+  console.info('buildLod stats', result.stats);
+
+  layoutGrids();
+  applyVisibility();
+  applyMaterials();
+  updateThresholds();
+}
+
+function layoutGrids(): void {
+  if (!source || !lodRoot) return;
+  originalGrid.clear();
+  lodGrid.clear();
+
+  const size = new Box3().setFromObject(source).getSize(new Vector3());
+  const spacing = Math.max(size.x, size.z) * 1.3;
+  const n = params.grid;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const offset = new Vector3((i - (n - 1) / 2) * spacing, 0, (j - (n - 1) / 2) * spacing);
+      const original = cloneHierarchy(source);
+      original.position.add(offset);
+      originalGrid.add(original);
+      const lod = cloneHierarchy(lodRoot);
+      lod.position.add(offset);
+      lodGrid.add(lod);
+    }
+  }
+
+  gridLods = [];
+  lodGrid.traverse((o) => {
+    if (isAutoLod(o)) gridLods.push(o);
+  });
+
+  camera.far = Math.max(1000, spacing * n * 20);
+  camera.updateProjectionMatrix();
+}
+
+function disposeLodGeometries(): void {
+  // Only levels > 0 own their geometry; level 0 is the original mesh shared with `source`.
+  const disposed = new Set<unknown>();
+  lodRoot?.traverse((o) => {
+    if (!isAutoLod(o)) return;
+    o.levels.slice(1).forEach((l) => {
+      const geometry = (l.object as Mesh).geometry;
+      if (!disposed.has(geometry)) {
+        geometry.dispose();
+        disposed.add(geometry);
+      }
+    });
+  });
+}
+
+function frameCamera(object: Object3D): void {
+  const box = new Box3().setFromObject(object);
+  const size = box.getSize(new Vector3()).length();
+  const center = box.getCenter(new Vector3());
+  const n = params.grid;
+  camera.near = size / 1000;
+  camera.position
+    .copy(center)
+    .add(new Vector3(0.6, 0.5, 1).multiplyScalar(size * Math.max(1, n * 0.6)));
+  controls.target.copy(center);
+  camera.updateProjectionMatrix();
+  controls.update();
+}
+
+// ---------------------------------------------------------------------------
+// View options
+// ---------------------------------------------------------------------------
+
+function applyVisibility(): void {
+  originalGrid.visible = !params.lodEnabled;
+  lodGrid.visible = params.lodEnabled;
+}
+
+function updateThresholds(): void {
+  updateLodThresholds(lodGrid, camera, window.innerHeight, params.pixelError);
+}
+
+function applyMaterials(): void {
+  for (const lod of gridLods) {
+    lod.levels.forEach((level, i) => {
+      const mesh = level.object as Mesh;
+      if (!originalMaterials.has(mesh)) originalMaterials.set(mesh, mesh.material);
+      mesh.material = params.colorLevels
+        ? (debugMaterials[Math.min(i, debugMaterials.length - 1)] as Material)
+        : (originalMaterials.get(mesh) as Material | Material[]);
+    });
+  }
+  const setWireframe = (m: Material): void => {
+    if ('wireframe' in m) (m as MeshStandardMaterial).wireframe = params.wireframe;
+  };
+  debugMaterials.forEach(setWireframe);
+  scene.traverse((o) => {
+    if (o instanceof Mesh) {
+      const m = o.material as Material | Material[];
+      (Array.isArray(m) ? m : [m]).forEach(setWireframe);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+
+let statusText = '';
+function setStatus(text: string): void {
+  statusText = text;
+  hud.textContent = text;
+}
+
+function updateHud(): void {
+  if (!buildStats) {
+    hud.textContent = statusText;
+    return;
+  }
+  const s = buildStats;
+  const fmt = (n: number): string => n.toLocaleString();
+  const copies = params.grid * params.grid;
+  const skipped = Object.entries(s.skipped)
+    .filter(([, v]) => v > 0)
+    .map(([k, v]) => `${k}:${v}`)
+    .join(' ');
+
+  const distribution = new Array<number>(s.levelTriangles.length).fill(0);
+  for (const lod of gridLods) {
+    const level = lod.getCurrentLevel();
+    distribution[level] = (distribution[level] ?? 0) + 1;
+  }
+
+  const info = renderer.info.render;
+  hud.textContent = [
+    `model: ${modelName}  (x${copies} copies)`,
+    `meshes: ${s.meshes}  lod: ${s.lodMeshes}  skipped: ${skipped || '-'}`,
+    `build: ${s.buildTimeMs.toFixed(0)} ms  (${s.simplifiedGeometries} geometries)`,
+    '',
+    'triangles per copy at level:',
+    ...s.levelTriangles.map(
+      (t, i) =>
+        `  L${i}: ${fmt(t).padStart(11)}  (${((t / s.originalTriangles) * 100).toFixed(1)}%)`,
+    ),
+    '',
+    `rendered: ${fmt(info.triangles)} tris, ${info.calls} calls`,
+    `LoD in use: ${distribution.map((c, i) => `L${i}=${c}`).join(' ')}`,
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// GUI & events
+// ---------------------------------------------------------------------------
+
+const gui = new GUI();
+gui.add(params, 'openFile').name('Open .glb ...');
+gui.add(params, 'lodEnabled').name('LoD enabled').onChange(applyVisibility);
+gui.add(params, 'pixelError', 0.25, 32, 0.25).name('pixel error').onChange(updateThresholds);
+gui.add(params, 'colorLevels').name('color by level').onChange(applyMaterials);
+gui.add(params, 'wireframe').onChange(applyMaterials);
+gui.add(params, 'autoRotate').name('auto rotate');
+const build = gui.addFolder('Build');
+build.add(params, 'ratios').name('ratios').onFinishChange(rebuild);
+build.add(params, 'normalWeight', 0, 4, 0.1).name('normal weight').onFinishChange(rebuild);
+build.add(params, 'hysteresis', 0, 0.5, 0.01).onFinishChange(rebuild);
+build.add(params, 'grid', 1, 10, 1).name('grid N x N').onFinishChange(rebuild);
+
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files?.[0];
+  if (file) void openFile(file);
+  fileInput.value = '';
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files[0];
+  if (file) void openFile(file);
+});
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  updateThresholds();
+});
+
+async function openFile(file: File): Promise<void> {
+  try {
+    await loadGlb(await file.arrayBuffer(), file.name);
+  } catch (error) {
+    setStatus(`Failed to load ${file.name}: ${String(error)}`);
+    console.error(error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+// Exposed for debugging from the browser console.
+Object.assign(window, {
+  lodDebug: {
+    scene,
+    camera,
+    renderer,
+    params,
+    getLods: () => gridLods,
+    getStats: () => buildStats,
+  },
+});
+
+let lastHud = 0;
+renderer.setAnimationLoop((time) => {
+  controls.autoRotate = params.autoRotate;
+  controls.update();
+  renderer.render(scene, camera);
+  stats.update();
+  if (time - lastHud > 250) {
+    updateHud();
+    lastHud = time;
+  }
+});
+
+async function main(): Promise<void> {
+  setStatus('Initializing simplifier ...');
+  await initSimplifier();
+  const url = new URLSearchParams(location.search).get('url');
+  if (url) {
+    const response = await fetch(url);
+    await loadGlb(await response.arrayBuffer(), url.split('/').pop() ?? url);
+  } else {
+    setStatus('Generating sample model ...');
+    await loadGlb(await createSampleGlb(), 'sample (generated)');
+  }
+}
+
+main().catch((error: unknown) => {
+  setStatus(`Error: ${String(error)}`);
+  console.error(error);
+});
