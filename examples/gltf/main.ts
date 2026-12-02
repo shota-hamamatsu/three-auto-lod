@@ -22,10 +22,13 @@ import Stats from 'three/addons/libs/stats.module.js';
 import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import {
   buildLod,
+  buildLodAsync,
   initSimplifier,
+  SimplifyWorkerPool,
   isAutoLod,
   updateLodThresholds,
   type AutoLod,
+  type BuildLodResult,
   type BuildLodStats,
 } from '../../src/index.js';
 import { createSampleGlb } from './sampleModel.js';
@@ -44,6 +47,7 @@ const params = {
   colorLevels: false,
   wireframe: false,
   autoRotate: false,
+  useWorker: true,
   openFile: () => fileInput.click(),
 };
 
@@ -83,6 +87,19 @@ let source: Object3D | null = null;
 let lodRoot: Object3D | null = null;
 let buildStats: BuildLodStats | null = null;
 let gridLods: AutoLod[] = [];
+let buildMode = '';
+// Main-thread blocking during the last build, measured with the Long Tasks API
+// (independent of requestAnimationFrame, which is throttled in hidden tabs).
+const blocking = { measuring: false, longestTaskMs: 0, totalMs: 0, supported: false };
+const longTaskObserver = PerformanceObserver.supportedEntryTypes.includes('longtask')
+  ? new PerformanceObserver((list) => recordLongTasks(list.getEntries()))
+  : null;
+if (longTaskObserver) {
+  longTaskObserver.observe({ type: 'longtask' });
+  blocking.supported = true;
+}
+let buildGeneration = 0;
+const pool = new SimplifyWorkerPool();
 const originalMaterials = new WeakMap<Mesh, Material | Material[]>();
 const debugMaterials = LEVEL_COLORS.map(
   (c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.6 }),
@@ -98,24 +115,55 @@ async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
   modelName = name;
   source = gltf.scene;
   frameCamera(source);
-  rebuild();
+  await rebuild();
 }
 
-function rebuild(): void {
+async function rebuild(): Promise<void> {
   if (!source) return;
+  const generation = ++buildGeneration;
   setStatus('Building LoD ...');
-  disposeLodGeometries();
 
   const ratios = params.ratios
     .split(',')
     .map((s) => Number(s.trim()))
     .filter((n) => Number.isFinite(n) && n > 0 && n < 1);
 
-  const result = buildLod(source, {
+  const options = {
     ratios,
     normalWeight: params.normalWeight,
     hysteresis: params.hysteresis,
-  });
+  };
+  buildMode = params.useWorker ? `worker x${pool.size}` : 'main thread';
+  // Start measuring from a fresh task.
+  await nextTask();
+  blocking.measuring = true;
+  blocking.longestTaskMs = 0;
+  blocking.totalMs = 0;
+
+  let result: BuildLodResult;
+  try {
+    result = params.useWorker
+      ? await buildLodAsync(source, {
+          ...options,
+          pool,
+          onProgress: (done, total) => {
+            if (generation === buildGeneration) setStatus(`Building LoD ... ${done}/${total}`);
+          },
+        })
+      : buildLod(source, options);
+  } finally {
+    // A synchronous build is reported once its task has ended.
+    await nextTask();
+    if (longTaskObserver) recordLongTasks(longTaskObserver.takeRecords());
+    blocking.measuring = false;
+  }
+  if (generation !== buildGeneration) {
+    // A newer build was started meanwhile; drop this result.
+    disposeLodGeometries(result.root);
+    return;
+  }
+
+  disposeLodGeometries(lodRoot);
   lodRoot = result.root;
   buildStats = result.stats;
   console.info('buildLod stats', result.stats);
@@ -155,10 +203,10 @@ function layoutGrids(): void {
   camera.updateProjectionMatrix();
 }
 
-function disposeLodGeometries(): void {
+function disposeLodGeometries(root: Object3D | null): void {
   // Only levels > 0 own their geometry; level 0 is the original mesh shared with `source`.
   const disposed = new Set<unknown>();
-  lodRoot?.traverse((o) => {
+  root?.traverse((o) => {
     if (!isAutoLod(o)) return;
     o.levels.slice(1).forEach((l) => {
       const geometry = (l.object as Mesh).geometry;
@@ -252,7 +300,10 @@ function updateHud(): void {
   hud.textContent = [
     `model: ${modelName}  (x${copies} copies)`,
     `meshes: ${s.meshes}  lod: ${s.lodMeshes}  skipped: ${skipped || '-'}`,
-    `build: ${s.buildTimeMs.toFixed(0)} ms  (${s.simplifiedGeometries} geometries)`,
+    `build: ${s.buildTimeMs.toFixed(0)} ms on ${buildMode}  (${s.simplifiedGeometries} geometries)`,
+    blocking.supported
+      ? `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`
+      : 'main thread blocked: (Long Tasks API unavailable)',
     '',
     'triangles per copy at level:',
     ...s.levelTriangles.map(
@@ -276,11 +327,14 @@ gui.add(params, 'pixelError', 0.25, 32, 0.25).name('pixel error').onChange(updat
 gui.add(params, 'colorLevels').name('color by level').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'autoRotate').name('auto rotate');
+gui.add(params, 'useWorker').name('build in worker');
+const requestRebuild = (): void => void rebuild().catch(reportError);
 const build = gui.addFolder('Build');
-build.add(params, 'ratios').name('ratios').onFinishChange(rebuild);
-build.add(params, 'normalWeight', 0, 4, 0.1).name('normal weight').onFinishChange(rebuild);
-build.add(params, 'hysteresis', 0, 0.5, 0.01).onFinishChange(rebuild);
-build.add(params, 'grid', 1, 10, 1).name('grid N x N').onFinishChange(rebuild);
+build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
+build.add(params, 'ratios').name('ratios').onFinishChange(requestRebuild);
+build.add(params, 'normalWeight', 0, 4, 0.1).name('normal weight').onFinishChange(requestRebuild);
+build.add(params, 'hysteresis', 0, 0.5, 0.01).onFinishChange(requestRebuild);
+build.add(params, 'grid', 1, 10, 1).name('grid N x N').onFinishChange(requestRebuild);
 
 fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
@@ -322,6 +376,8 @@ Object.assign(window, {
     params,
     getLods: () => gridLods,
     getStats: () => buildStats,
+    getBlocking: () => ({ ...blocking }),
+    rebuild,
   },
 });
 
@@ -354,3 +410,25 @@ main().catch((error: unknown) => {
   setStatus(`Error: ${String(error)}`);
   console.error(error);
 });
+
+/** Resolves in a new macrotask (MessageChannel is not throttled in hidden tabs). */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
+}
+
+function recordLongTasks(entries: PerformanceEntryList): void {
+  if (!blocking.measuring) return;
+  for (const entry of entries) {
+    blocking.longestTaskMs = Math.max(blocking.longestTaskMs, entry.duration);
+    blocking.totalMs += entry.duration;
+  }
+}
+
+function reportError(error: unknown): void {
+  setStatus(`Error: ${String(error)}`);
+  console.error(error);
+}

@@ -9,8 +9,11 @@ import {
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { AutoLod, isAutoLod } from '../../src/lod/AutoLod.js';
-import { buildLod } from '../../src/lod/buildLod.js';
-import { initSimplifier } from '../../src/simplify/simplifyGeometry.js';
+import { buildLod, buildLodAsync } from '../../src/lod/buildLod.js';
+import { prepareGeometry } from '../../src/simplify/simplifyGeometry.js';
+import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
+import { FakeWorker } from '../helpers/FakeWorker.js';
+import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 
 beforeAll(async () => {
   await initSimplifier();
@@ -99,6 +102,47 @@ describe('buildLod', () => {
     expect(stats.levelTriangles[0]).toBe(stats.originalTriangles);
     expect(stats.levelTriangles[1]).toBeLessThan(stats.levelTriangles[0]!);
     expect(stats.levelTriangles[2]).toBeLessThan(stats.levelTriangles[1]!);
+  });
+
+  it('buildLodAsync matches buildLod using a worker pool', async () => {
+    const { root } = createScene();
+    const sync = buildLod(root, { ratios: [0.5, 0.1] });
+
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    const progress: [number, number][] = [];
+    const result = await buildLodAsync(root, {
+      ratios: [0.5, 0.1],
+      pool,
+      onProgress: (done, total) => progress.push([done, total]),
+    });
+
+    expect(result.stats.levelTriangles).toEqual(sync.stats.levelTriangles);
+    expect(result.lods[0]!.levelErrors).toEqual(sync.lods[0]!.levelErrors);
+    expect(result.root.getObjectByName('parent')!.children.map((c) => c.name)).toEqual([
+      'small',
+      'knot',
+    ]);
+    expect(progress).toEqual([
+      [0, 1],
+      [1, 1],
+    ]);
+    // A pool passed by the caller stays usable.
+    await expect(
+      pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]),
+    ).resolves.toHaveLength(1);
+    pool.dispose();
+  });
+
+  it('buildLodAsync disposes its own pool and propagates worker errors', async () => {
+    FakeWorker.reset();
+    const crashing = (): FakeWorker => {
+      const worker = new FakeWorker();
+      worker.crashNext = true;
+      return worker;
+    };
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: crashing });
+    await expect(buildLodAsync(createScene().root, { pool })).rejects.toThrow('boom');
+    pool.dispose();
   });
 
   it('works in place', () => {

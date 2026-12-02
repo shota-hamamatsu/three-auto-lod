@@ -23,15 +23,20 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 注意点:
 
 - スキニング / モーフを持つメッシュは簡略化で壊れやすいので、原則 LoD 対象外にする。
-- 簡略化は重い処理なので、ブラウザでは Web Worker + WASM で行う前提で設計する
-  （PoC 時点ではメインスレッドで同期実行している）。
+- 簡略化は重い処理なので、ブラウザでは Web Worker（`buildLodAsync`）で行う。
 - UV シーム・法線などの頂点属性を壊さないこと（`simplifyWithAttributes` 等を検討）。
 
 ### 現在の実装（段階 A）
 
-処理の流れ: `initSimplifier()` → `buildLod(root)` → `updateLodThresholds(root, camera, height, pixelError)`
+処理の流れ（ブラウザ推奨）:
+`buildLodAsync(root, { pool })` → `updateLodThresholds(root, camera, height, pixelError)`
 
-- `src/simplify/simplifyGeometry.ts`: meshoptimizer の `simplifyWithAttributes` のラッパー。
+同期版（Node・テスト用）: `await initSimplifier()` → `buildLod(root)` → `updateLodThresholds(...)`
+
+- `src/simplify/simplifyCore.ts`: meshoptimizer 呼び出し本体。**typed array だけを扱い three.js を import しない**
+  （Worker と共有するため。ここに three を import すると Worker バンドルに three が入る）。
+- `src/simplify/simplifyGeometry.ts`: three.js 側。`BufferGeometry` → typed array への変換（`prepareGeometry`）と、
+  結果から level ジオメトリを作る処理（`levelFromRaw`）。
   - 非インデックスジオメトリは `mergeVertices` で溶接してから簡略化する。
   - 出力は **元の頂点属性を共有し、index だけ新しい** `BufferGeometry`（メモリ節約）。
   - `ErrorAbsolute` を使うので、誤差は **ローカル座標の単位**。
@@ -42,13 +47,28 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 - `src/lod/buildLod.ts`: 階層をたどり、対象の `Mesh` を `AutoLod` に置き換える（既定では clone に対して）。
   同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / Instanced / Batched / morph /
   小さいメッシュはスキップし、`stats.skipped` に理由ごとの件数を記録する。
+  `buildLod`（同期）と `buildLodAsync`（Worker）は計画（`createPlan`）と適用（`applyPlan`）を共有し、
+  簡略化の実行場所だけが違う。両者の結果は一致する（テストで確認）。
+- `src/worker/`: Worker 関連。
+  - `SimplifyWorkerPool`: Worker を遅延生成して最大 `size` 個で並列処理するキュー。入力の typed array は
+    **transfer** する（呼び出し側では使えなくなる）。Worker がクラッシュしたらそのタスクを reject して作り直す。
+  - `createSimplifyWorker()`: `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })`。
+    この形は Vite / webpack 5 が解釈する。Vite の開発サーバでは `.js` 指定でも `.ts` に解決される。
+    特殊なバンドラ構成では `new SimplifyWorkerPool({ createWorker })` で差し替える。
+  - `simplify.worker.ts`: Worker のエントリ（薄いラッパー）。処理本体は `handleSimplifyRequest.ts`。
+  - Node には Web Worker がないので、テストでは `test/helpers/FakeWorker.ts`（`structuredClone` + transfer で
+    本物同様に buffer を detach する）を `createWorker` に渡す。
 
 PoC で分かったこと:
 
 - meshoptimizer の誤差は幾何的な誤差なので、シェーディングの劣化（面の角張り）は過小評価されがち。
   見た目の基準として `pixelError` は 1〜2px 程度から調整する。
 - 参考値（RTX 4060, 生成サンプル 3x3 = 約 740 万三角形）: LoD なし 約 1.6 ms/frame →
-  あり 約 0.55 ms/frame（22 万三角形）。LoD 生成は約 1.8 秒（4 ジオメトリ, 計 83 万三角形, メインスレッド）。
+  あり 約 0.55 ms/frame（22 万三角形）。
+- LoD 生成（同サンプル, 4 ジオメトリ, 計 83 万三角形）: メインスレッド 約 1.4〜1.8 秒（その間 UI 停止）→
+  Worker x4 で 約 0.6〜0.8 秒、50ms 超のメインスレッド占有（Long Task）は 0 件。
+- 隠れたタブでは `requestAnimationFrame` が間引かれるため、メインスレッドのブロック計測は
+  フレーム間隔ではなく Long Tasks API で行う（ビューアの HUD もそうしている）。
 
 ## コマンド
 
@@ -56,6 +76,7 @@ PoC で分かったこと:
 npm install          # 依存関係のインストール
 npm run dev          # examples/ の開発サーバ（Vite, http://localhost:5173/gltf/）
 npm run build        # dist/ へビルド（tsconfig.build.json）
+npm run build:examples # examples を dist-examples/ へ静的ビルド（Worker のバンドル確認用）
 npm run typecheck    # 型チェック（src + test）
 npm run lint         # ESLint
 npm run lint:fix     # ESLint 自動修正
@@ -76,7 +97,9 @@ test/           テスト（three.js と同様に src の外に置く）
   └ src と同じ階層構造をミラーする（src/utils/foo.ts → test/utils/foo.test.ts）
 examples/       動作確認用ページ（Vite の root。ライブラリは ../../src/index.js から直接 import）
   └ gltf/       glTF PoC ビューア
+  └ helpers/    テスト用ヘルパー（FakeWorker など。*.test.ts ではないので実行対象外）
 dist/           ビルド成果物（git 管理外）
+dist-examples/  examples の静的ビルド（git 管理外）
 ```
 
 ### glTF PoC ビューア（examples/gltf）
@@ -85,8 +108,10 @@ dist/           ビルド成果物（git 管理外）
   （外部アセット不要）。`.glb` はファイル選択またはドラッグ＆ドロップで差し替え可能。
   `?url=<glbのURL>` でも読み込める。Draco / meshopt 圧縮の glTF にも対応。
   外部ファイル参照のある `.gltf` はファイル選択では読めない（`.glb` を使う）。
-- GUI: LoD の on/off、pixel error、レベル別の色分け、ワイヤーフレーム、簡略化率、グリッド複製数。
-- 画面左下に、レベル別の三角形数、実際に描画された三角形数 / draw call、使用中のレベル分布を表示する。
+- GUI: LoD の on/off、pixel error、レベル別の色分け、ワイヤーフレーム、Worker 使用の切替、
+  簡略化率、グリッド複製数、再ビルド。
+- 画面左下に、ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task の最長 / 合計）、
+  レベル別の三角形数、実際に描画された三角形数 / draw call、使用中のレベル分布を表示する。
 - ブラウザのコンソールから `window.lodDebug` で scene / camera / LoD の一覧を参照できる。
 
 ## コーディング規約

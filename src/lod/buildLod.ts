@@ -1,14 +1,16 @@
 import { Mesh } from 'three';
 import type { BufferGeometry, Object3D } from 'three';
 import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
+import { simplifyArrays, type RawLevel } from '../simplify/simplifyCore.js';
 import {
   isSimplifiable,
+  levelFromRaw,
   prepareGeometry,
-  simplifyPrepared,
   type SimplifiedLevel,
   type SimplifyOptions,
 } from '../simplify/simplifyGeometry.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
+import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { AutoLod } from './AutoLod.js';
 
 export interface BuildLodOptions extends SimplifyOptions {
@@ -41,6 +43,16 @@ export interface BuildLodOptions extends SimplifyOptions {
   inPlace?: boolean;
 }
 
+export interface BuildLodAsyncOptions extends BuildLodOptions {
+  /**
+   * Worker pool to run simplification in. When omitted, a temporary pool is created
+   * and disposed after the build. Pass a shared pool to avoid worker start-up per build.
+   */
+  pool?: SimplifyWorkerPool;
+  /** Called after each distinct geometry has been simplified. */
+  onProgress?: (done: number, total: number) => void;
+}
+
 /** Why a mesh was not converted to an {@link AutoLod}. */
 export type SkipReason =
   'skinned' | 'instanced' | 'batched' | 'morph' | 'unsupported' | 'small' | 'noReduction';
@@ -61,7 +73,7 @@ export interface BuildLodStats {
    * (meshes with fewer levels contribute their coarsest level; skipped meshes their original).
    */
   levelTriangles: number[];
-  /** Wall-clock time spent in {@link buildLod}, in milliseconds. */
+  /** Wall-clock time of the build, in milliseconds. */
   buildTimeMs: number;
 }
 
@@ -75,27 +87,113 @@ export interface BuildLodResult {
 
 const DEFAULT_RATIOS = [0.5, 0.25, 0.1, 0.03] as const;
 
+interface MeshEntry {
+  mesh: Mesh;
+  triangles: number;
+  reason: SkipReason | null;
+}
+
+interface BuildPlan {
+  startTime: number;
+  target: Object3D;
+  entries: MeshEntry[];
+  /** Distinct eligible geometries and their triangle count. */
+  geometries: Map<BufferGeometry, number>;
+  ratios: number[];
+  minReduction: number;
+  hysteresis: number;
+}
+
 /**
  * Replaces every eligible `Mesh` under `root` with an {@link AutoLod} holding the
  * original mesh as level 0 and simplified meshes as further levels.
  *
+ * Runs synchronously on the calling thread; prefer {@link buildLodAsync} in the browser.
  * `initSimplifier()` must have resolved before calling this.
  * Call `updateLodThresholds()` afterwards (and on resize / fov change) to set switch distances.
  */
 export function buildLod(root: Object3D, options: BuildLodOptions = {}): BuildLodResult {
-  const startTime = performance.now();
-  const ratios = [...(options.ratios ?? DEFAULT_RATIOS)].sort((a, b) => b - a);
-  const minTriangles = options.minTriangles ?? 256;
-  const minReduction = options.minReduction ?? 0.8;
-  const hysteresis = options.hysteresis ?? 0.1;
+  const plan = createPlan(root, options);
+  const levels = new Map<BufferGeometry, SimplifiedLevel[]>();
+  for (const [geometry, triangles] of plan.geometries) {
+    const prepared = prepareGeometry(geometry, options);
+    const raws = plan.ratios.map((ratio) => simplifyArrays(prepared, ratio, options));
+    const kept = selectLevels(raws, triangles, plan.minReduction);
+    levels.set(
+      geometry,
+      kept.map((raw) => levelFromRaw(prepared, raw)),
+    );
+  }
+  return applyPlan(plan, levels);
+}
 
+/**
+ * Same as {@link buildLod}, but runs the simplification in Web Workers so that
+ * the main thread keeps rendering. Geometries are simplified in parallel.
+ * Vertex data is read on the main thread; the simplifier itself only runs in workers.
+ */
+export async function buildLodAsync(
+  root: Object3D,
+  options: BuildLodAsyncOptions = {},
+): Promise<BuildLodResult> {
+  const plan = createPlan(root, options);
+  const pool = options.pool ?? new SimplifyWorkerPool();
+  const total = plan.geometries.size;
+  let done = 0;
+  options.onProgress?.(0, total);
+
+  try {
+    const jobs: Promise<[BufferGeometry, SimplifiedLevel[]]>[] = [];
+    for (const [geometry, triangles] of plan.geometries) {
+      // Reading vertex data is synchronous; yield between geometries to keep frames flowing.
+      await yieldToEventLoop();
+      const prepared = prepareGeometry(geometry, options);
+      jobs.push(
+        pool.simplify(prepared, plan.ratios, options).then((raws) => {
+          const kept = selectLevels(raws, triangles, plan.minReduction);
+          options.onProgress?.(++done, total);
+          return [geometry, kept.map((raw) => levelFromRaw(prepared, raw))];
+        }),
+      );
+    }
+    const levels = new Map(await Promise.all(jobs));
+    return applyPlan(plan, levels);
+  } finally {
+    if (!options.pool) pool.dispose();
+  }
+}
+
+function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan {
+  const startTime = performance.now();
+  const minTriangles = options.minTriangles ?? 256;
   const target = options.inPlace ? root : cloneHierarchy(root);
 
-  const meshes: Mesh[] = [];
+  const entries: MeshEntry[] = [];
+  const geometries = new Map<BufferGeometry, number>();
   target.traverse((object) => {
-    if (object instanceof Mesh) meshes.push(object as Mesh);
+    if (!(object instanceof Mesh)) return;
+    const mesh = object as Mesh;
+    const triangles = countGeometryTriangles(mesh.geometry);
+    const reason = checkEligibility(mesh, triangles, minTriangles);
+    entries.push({ mesh, triangles, reason });
+    if (!reason) geometries.set(mesh.geometry, triangles);
   });
 
+  return {
+    startTime,
+    target,
+    entries,
+    geometries,
+    ratios: [...(options.ratios ?? DEFAULT_RATIOS)].sort((a, b) => b - a),
+    minReduction: options.minReduction ?? 0.8,
+    hysteresis: options.hysteresis ?? 0.1,
+  };
+}
+
+function applyPlan(
+  plan: BuildPlan,
+  levelsByGeometry: ReadonlyMap<BufferGeometry, SimplifiedLevel[]>,
+): BuildLodResult {
   const skipped: Record<SkipReason, number> = {
     skinned: 0,
     instanced: 0,
@@ -105,11 +203,9 @@ export function buildLod(root: Object3D, options: BuildLodOptions = {}): BuildLo
     small: 0,
     noReduction: 0,
   };
-  const cache = new Map<BufferGeometry, SimplifiedLevel[]>();
   const lods: AutoLod[] = [];
   let originalTriangles = 0;
-  const levelTriangles = new Array<number>(ratios.length + 1).fill(0);
-
+  const levelTriangles = new Array<number>(plan.ratios.length + 1).fill(0);
   const addSceneTriangles = (perLevel: readonly number[]): void => {
     for (let i = 0; i < levelTriangles.length; i++) {
       levelTriangles[i] =
@@ -117,47 +213,32 @@ export function buildLod(root: Object3D, options: BuildLodOptions = {}): BuildLo
     }
   };
 
-  for (const mesh of meshes) {
-    const geometry = mesh.geometry;
-    const triangles = countGeometryTriangles(geometry);
+  for (const { mesh, triangles, reason } of plan.entries) {
     originalTriangles += triangles;
-
-    const reason = checkEligibility(mesh, triangles, minTriangles);
-    if (reason) {
-      skipped[reason]++;
+    const levels = reason ? undefined : levelsByGeometry.get(mesh.geometry);
+    if (reason || !levels || levels.length === 0) {
+      skipped[reason ?? 'noReduction']++;
       addSceneTriangles([triangles]);
       continue;
     }
-
-    let levels = cache.get(geometry);
-    if (!levels) {
-      levels = generateLevels(geometry, triangles, ratios, minReduction, options);
-      cache.set(geometry, levels);
-    }
-    if (levels.length === 0) {
-      skipped.noReduction++;
-      addSceneTriangles([triangles]);
-      continue;
-    }
-
-    lods.push(replaceWithLod(mesh, levels, hysteresis));
+    lods.push(replaceWithLod(mesh, levels, plan.hysteresis));
     addSceneTriangles([triangles, ...levels.map((l) => l.triangleCount)]);
   }
 
   let simplifiedGeometries = 0;
-  for (const levels of cache.values()) if (levels.length > 0) simplifiedGeometries++;
+  for (const levels of levelsByGeometry.values()) if (levels.length > 0) simplifiedGeometries++;
 
   return {
-    root: target,
+    root: plan.target,
     lods,
     stats: {
-      meshes: meshes.length,
+      meshes: plan.entries.length,
       lodMeshes: lods.length,
       skipped,
       simplifiedGeometries,
       originalTriangles,
       levelTriangles,
-      buildTimeMs: performance.now() - startTime,
+      buildTimeMs: performance.now() - plan.startTime,
     },
   };
 }
@@ -176,30 +257,45 @@ function checkEligibility(mesh: Mesh, triangles: number, minTriangles: number): 
   return null;
 }
 
-function generateLevels(
-  geometry: BufferGeometry,
+/**
+ * Keeps levels that reduce the triangle count enough, and makes errors non-decreasing
+ * (required for the distance ordering in THREE.LOD).
+ */
+function selectLevels(
+  raws: readonly RawLevel[],
   triangles: number,
-  ratios: readonly number[],
   minReduction: number,
-  options: SimplifyOptions,
-): SimplifiedLevel[] {
-  const prepared = prepareGeometry(geometry, options);
-  const kept: SimplifiedLevel[] = [];
+): RawLevel[] {
+  const kept: RawLevel[] = [];
   let previousTriangles = triangles;
   let previousError = 0;
-  for (const ratio of ratios) {
-    const level = simplifyPrepared(prepared, ratio, options);
-    if (level.triangleCount === 0 || level.triangleCount > previousTriangles * minReduction) {
-      level.geometry.dispose();
-      continue;
-    }
-    // Errors must be non-decreasing for the distance ordering in THREE.LOD.
-    level.error = Math.max(level.error, previousError);
-    kept.push(level);
-    previousTriangles = level.triangleCount;
-    previousError = level.error;
+  for (const raw of raws) {
+    if (raw.triangleCount === 0 || raw.triangleCount > previousTriangles * minReduction) continue;
+    const error = Math.max(raw.error, previousError);
+    kept.push({ ...raw, error });
+    previousTriangles = raw.triangleCount;
+    previousError = error;
   }
   return kept;
+}
+
+/**
+ * Resolves in a new macrotask so that rendering and input can run in between.
+ * Uses MessageChannel when available (setTimeout is clamped/throttled in background tabs).
+ */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof MessageChannel === 'undefined') {
+      setTimeout(resolve, 0);
+      return;
+    }
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
 }
 
 function replaceWithLod(

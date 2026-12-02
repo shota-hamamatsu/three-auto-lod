@@ -1,12 +1,12 @@
 import { BoxGeometry, SphereGeometry, TorusKnotGeometry } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  initSimplifier,
   isSimplifiable,
   prepareGeometry,
   simplifyGeometry,
   simplifyPrepared,
 } from '../../src/simplify/simplifyGeometry.js';
+import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
 
 beforeAll(async () => {

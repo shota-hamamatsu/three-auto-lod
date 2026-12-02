@@ -1,26 +1,17 @@
-import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
-import type { SimplifierFlags } from 'meshoptimizer/simplifier';
 import { BufferAttribute, BufferGeometry } from 'three';
 import type { InterleavedBufferAttribute } from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  simplifyArrays,
+  type CoreSimplifyOptions,
+  type RawLevel,
+  type SimplifyInput,
+  type SimplifyRange,
+} from './simplifyCore.js';
 
 type AnyAttribute = BufferAttribute | InterleavedBufferAttribute;
 
-/**
- * Waits until the meshoptimizer WASM module is ready.
- * Must be awaited once before calling any simplification function.
- */
-export function initSimplifier(): Promise<void> {
-  return MeshoptSimplifier.ready;
-}
-
-export interface SimplifyOptions {
-  /**
-   * Upper bound of the simplification error, in the geometry's local units.
-   * The simplifier stops before reaching the target triangle count when this is exceeded.
-   * @default Infinity (only the target ratio limits simplification)
-   */
-  maxError?: number;
+export interface SimplifyOptions extends CoreSimplifyOptions {
   /**
    * Weight of vertex normals in the error metric. 0 disables normal-aware simplification.
    * @default 0.5
@@ -31,17 +22,6 @@ export interface SimplifyOptions {
    * @default 1
    */
   colorWeight?: number;
-  /**
-   * Keep vertices on the open border of the mesh fixed.
-   * Useful when the mesh is a chunk of a larger surface (e.g. terrain tiles).
-   * @default false
-   */
-  lockBorder?: boolean;
-  /**
-   * Allow the simplifier to remove small disconnected components entirely.
-   * @default true
-   */
-  prune?: boolean;
 }
 
 /** One generated LoD level of a geometry. */
@@ -54,26 +34,20 @@ export interface SimplifiedLevel {
   triangleCount: number;
 }
 
-interface Range {
-  start: number;
-  count: number;
+/** An index range of the source geometry with its material index. */
+export interface PreparedRange extends SimplifyRange {
   materialIndex: number | undefined;
 }
 
 /**
  * Pre-computed data for repeated simplification of the same geometry.
  * Building this once and simplifying with several ratios avoids redundant work.
+ * The typed arrays (the {@link SimplifyInput} part) may be transferred to a worker.
  */
-export interface PreparedGeometry {
+export interface PreparedGeometry extends SimplifyInput {
   /** The (welded, indexed) geometry whose attributes the simplified levels reference. */
   readonly source: BufferGeometry;
-  readonly indices: Uint32Array;
-  readonly positions: Float32Array;
-  readonly attributes: Float32Array;
-  readonly attributeStride: number;
-  readonly attributeWeights: readonly number[];
-  readonly vertexLock: Uint8Array | null;
-  readonly ranges: readonly Range[];
+  readonly ranges: readonly PreparedRange[];
   readonly triangleCount: number;
 }
 
@@ -162,54 +136,7 @@ export function simplifyPrepared(
   ratio: number,
   options: SimplifyOptions = {},
 ): SimplifiedLevel {
-  if (!MeshoptSimplifier.supported) {
-    throw new Error('meshoptimizer simplifier is not supported in this environment.');
-  }
-  const clampedRatio = Math.min(1, Math.max(0, ratio));
-  const maxError = options.maxError ?? Number.POSITIVE_INFINITY;
-  const multiRange = prepared.ranges.length > 1;
-
-  const flags: SimplifierFlags[] = ['ErrorAbsolute'];
-  if (options.prune ?? true) flags.push('Prune');
-  if (options.lockBorder) flags.push('LockBorder');
-  if (multiRange) flags.push('Sparse');
-
-  const outIndices: Uint32Array[] = [];
-  const groups: Range[] = [];
-  let offset = 0;
-  let error = 0;
-
-  for (const range of prepared.ranges) {
-    const rangeIndices = prepared.indices.subarray(range.start, range.start + range.count);
-    const target = Math.max(3, Math.floor((range.count / 3) * clampedRatio) * 3);
-    const [result, rangeError] =
-      prepared.attributeStride > 0
-        ? MeshoptSimplifier.simplifyWithAttributes(
-            rangeIndices,
-            prepared.positions,
-            3,
-            prepared.attributes,
-            prepared.attributeStride,
-            [...prepared.attributeWeights],
-            prepared.vertexLock,
-            target,
-            maxError,
-            flags,
-          )
-        : MeshoptSimplifier.simplify(rangeIndices, prepared.positions, 3, target, maxError, flags);
-
-    error = Math.max(error, rangeError);
-    outIndices.push(result);
-    groups.push({ start: offset, count: result.length, materialIndex: range.materialIndex });
-    offset += result.length;
-  }
-
-  const geometry = createLevelGeometry(prepared.source, outIndices, offset);
-  if (prepared.source.groups.length > 0) {
-    for (const g of groups) geometry.addGroup(g.start, g.count, g.materialIndex ?? 0);
-  }
-
-  return { geometry, error, triangleCount: offset / 3 };
+  return levelFromRaw(prepared, simplifyArrays(prepared, ratio, options));
 }
 
 /**
@@ -225,6 +152,37 @@ export function simplifyGeometry(
   return ratios.map((ratio) => simplifyPrepared(prepared, ratio, options));
 }
 
+/**
+ * Builds a level geometry from a raw simplification result (e.g. returned by a worker).
+ * Only `prepared.source` and `prepared.ranges` are used, so the typed arrays of
+ * `prepared` may already have been transferred.
+ */
+export function levelFromRaw(prepared: PreparedGeometry, raw: RawLevel): SimplifiedLevel {
+  const source = prepared.source;
+  const geometry = new BufferGeometry();
+  geometry.name = source.name;
+  for (const [name, attribute] of Object.entries(source.attributes)) {
+    geometry.setAttribute(name, attribute);
+  }
+  const vertexCount = source.getAttribute('position').count;
+  const index = vertexCount > 65535 ? raw.indices : Uint16Array.from(raw.indices);
+  geometry.setIndex(new BufferAttribute(index, 1));
+
+  if (source.groups.length > 0) {
+    let offset = 0;
+    prepared.ranges.forEach((range, i) => {
+      const count = raw.rangeCounts[i] ?? 0;
+      geometry.addGroup(offset, count, range.materialIndex ?? 0);
+      offset += count;
+    });
+  }
+
+  if (source.boundingBox) geometry.boundingBox = source.boundingBox.clone();
+  if (source.boundingSphere) geometry.boundingSphere = source.boundingSphere.clone();
+  geometry.userData = { ...source.userData };
+  return { geometry, error: raw.error, triangleCount: raw.triangleCount };
+}
+
 function readAttribute(attribute: AnyAttribute, components: number): Float32Array {
   const out = new Float32Array(attribute.count * components);
   for (let i = 0; i < attribute.count; i++) {
@@ -235,8 +193,16 @@ function readAttribute(attribute: AnyAttribute, components: number): Float32Arra
   return out;
 }
 
-function computeRanges(source: BufferGeometry, drawStart: number, drawEnd: number): Range[] {
-  const clip = (start: number, count: number, materialIndex: number | undefined): Range | null => {
+function computeRanges(
+  source: BufferGeometry,
+  drawStart: number,
+  drawEnd: number,
+): PreparedRange[] {
+  const clip = (
+    start: number,
+    count: number,
+    materialIndex: number | undefined,
+  ): PreparedRange | null => {
     const s = Math.max(start, drawStart);
     const e = Math.min(start + count, drawEnd);
     const c = Math.floor(Math.max(0, e - s) / 3) * 3;
@@ -248,13 +214,13 @@ function computeRanges(source: BufferGeometry, drawStart: number, drawEnd: numbe
   }
   return source.groups
     .map((g) => clip(g.start, g.count, g.materialIndex))
-    .filter((r): r is Range => r !== null);
+    .filter((r): r is PreparedRange => r !== null);
 }
 
 /** Locks vertices referenced by more than one range so that groups stay stitched together. */
 function lockSharedVertices(
   indices: Uint32Array,
-  ranges: readonly Range[],
+  ranges: readonly SimplifyRange[],
   vertexCount: number,
 ): Uint8Array {
   const owner = new Int32Array(vertexCount).fill(-1);
@@ -268,28 +234,4 @@ function lockSharedVertices(
     }
   });
   return lock;
-}
-
-function createLevelGeometry(
-  source: BufferGeometry,
-  parts: readonly Uint32Array[],
-  indexCount: number,
-): BufferGeometry {
-  const geometry = new BufferGeometry();
-  geometry.name = source.name;
-  for (const [name, attribute] of Object.entries(source.attributes)) {
-    geometry.setAttribute(name, attribute);
-  }
-  const vertexCount = source.getAttribute('position').count;
-  const array = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
-  let offset = 0;
-  for (const part of parts) {
-    array.set(part, offset);
-    offset += part.length;
-  }
-  geometry.setIndex(new BufferAttribute(array, 1));
-  if (source.boundingBox) geometry.boundingBox = source.boundingBox.clone();
-  if (source.boundingSphere) geometry.boundingSphere = source.boundingSphere.clone();
-  geometry.userData = { ...source.userData };
-  return geometry;
 }
