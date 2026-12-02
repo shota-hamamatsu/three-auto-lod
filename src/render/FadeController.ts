@@ -1,0 +1,92 @@
+import { Mesh } from 'three';
+import type { Object3D } from 'three';
+import { FadeMaterials } from './crossFade.js';
+
+/** Current time in seconds used when no time is passed (overridable, e.g. in tests). */
+export const fadeClock = {
+  now: (): number => performance.now() / 1000,
+};
+
+/**
+ * Cross-fades between sets of objects: each {@link update} moves the opacity of the
+ * selected objects towards 1 and of all others towards 0 over {@link duration} seconds.
+ * Partly faded objects are drawn with dithering clones of their materials (every `Mesh` in
+ * their subtree, see `FadeMaterials`), so an object fading in and one fading out with the
+ * same progress cover complementary pixels.
+ *
+ * Objects never passed as selected are left alone; an object becomes managed once
+ * selected and is hidden (`visible = false`) when its opacity reaches 0.
+ */
+export class FadeController {
+  /** Fade duration in seconds. 0 switches instantly. */
+  duration = 0.25;
+  /** Number of objects that were partly faded after the last {@link update}. */
+  fading = 0;
+  private readonly opacity = new Map<Object3D, number>();
+  private readonly materials = new FadeMaterials();
+  private lastTime: number | null = null;
+
+  /**
+   * Advances the fades to `time` (seconds). The first call switches instantly.
+   * @param selected The objects that should be (fully) visible.
+   * @param all Optional: every object that may be shown. Those that are neither selected
+   *   nor fading are hidden (useful when objects start out visible, like `THREE.LOD` levels).
+   */
+  update(
+    selected: ReadonlySet<Object3D>,
+    time: number = fadeClock.now(),
+    all: Iterable<Object3D> = [],
+  ): void {
+    const dt = this.lastTime === null ? Infinity : Math.max(0, time - this.lastTime);
+    this.lastTime = time;
+    const step = this.duration > 0 ? dt / this.duration : Infinity;
+
+    const candidates = new Set<Object3D>([...this.opacity.keys(), ...selected, ...all]);
+    let fading = 0;
+    for (const object of candidates) {
+      const current = this.opacity.get(object) ?? 0;
+      // Selected objects move towards 1, others towards 0 (an object at its target stays).
+      const next = selected.has(object) ? Math.min(1, current + step) : Math.max(0, current - step);
+
+      if (next <= 0) {
+        this.opacity.delete(object);
+        this.restore(object);
+        object.visible = false;
+        continue;
+      }
+      this.opacity.set(object, next);
+      object.visible = true;
+      if (next >= 1) {
+        this.restore(object);
+      } else {
+        const mode = selected.has(object) ? 'in' : 'out';
+        forEachMesh(object, (mesh) => this.materials.apply(mesh, next, mode));
+        fading++;
+      }
+    }
+    this.fading = fading;
+  }
+
+  /** Opacity of `object` (0 when hidden or never selected). */
+  opacityOf(object: Object3D): number {
+    return this.opacity.get(object) ?? 0;
+  }
+
+  /** Restores all materials and disposes the dithering clones. */
+  dispose(): void {
+    this.materials.dispose();
+    this.opacity.clear();
+    this.lastTime = null;
+    this.fading = 0;
+  }
+
+  private restore(object: Object3D): void {
+    forEachMesh(object, (mesh) => this.materials.restore(mesh));
+  }
+}
+
+function forEachMesh(object: Object3D, callback: (mesh: Mesh) => void): void {
+  object.traverse((child) => {
+    if (child instanceof Mesh) callback(child as Mesh);
+  });
+}

@@ -1,7 +1,7 @@
 import { Frustum, Group, Matrix4, Object3D, Sphere, Vector3 } from 'three';
 import type { Box3, Camera, Material, Mesh } from 'three';
 import { distanceFactor } from '../lod/AutoLod.js';
-import { FadeMaterials } from './crossFade.js';
+import { FadeController, fadeClock } from '../render/FadeController.js';
 
 /** One node of the HLOD hierarchy. Bounds and errors are in the {@link Hlod}'s local space. */
 export interface HlodNode {
@@ -85,7 +85,12 @@ export class Hlod extends Object3D {
   /** When `false`, {@link update} shows all original meshes (for comparison). */
   enabled = true;
   /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
-  fadeDuration = 0.25;
+  get fadeDuration(): number {
+    return this.fader.duration;
+  }
+  set fadeDuration(value: number) {
+    this.fader.duration = value;
+  }
   readonly selection: HlodSelection = {
     proxiesPerDepth: [],
     bakedProxies: 0,
@@ -95,10 +100,7 @@ export class Hlod extends Object3D {
   };
   /** Every mesh managed by this HLOD (originals and proxy variants). */
   private readonly meshes: Mesh[] = [];
-  /** Opacity of every mesh that is (partly) visible; absent = hidden. */
-  private readonly opacity = new Map<Mesh, number>();
-  private readonly fade = new FadeMaterials();
-  private lastTime: number | null = null;
+  private readonly fader = new FadeController();
 
   constructor(root: HlodNode, materials: Material[]) {
     super();
@@ -132,12 +134,12 @@ export class Hlod extends Object3D {
    * refined (children, or original meshes at leaves). Changes are cross-faded.
    *
    * @param time Current time in seconds (e.g. from `renderer.setAnimationLoop`); defaults to
-   *   `performance.now() / 1000`. The first call switches instantly.
+   *   `fadeClock.now()` (`performance.now() / 1000`). The first call switches instantly.
    */
   update(
     camera: Camera & { fov?: number },
     viewportHeight: number,
-    time: number = performance.now() / 1000,
+    time: number = fadeClock.now(),
   ): void {
     const selected = new Set<Mesh>();
     const selection = this.selection;
@@ -149,14 +151,13 @@ export class Hlod extends Object3D {
     else for (const node of this.nodes) for (const mesh of node.originals) selected.add(mesh);
     if (!this.enabled) selection.originals = selected.size;
 
-    const dt = this.lastTime === null ? Infinity : Math.max(0, time - this.lastTime);
-    this.lastTime = time;
-    this.applyFades(selected, dt);
+    this.fader.update(selected, time);
+    selection.fading = this.fader.fading;
   }
 
   /** Restores all materials, disposes fade clones and proxy geometries, then fires `dispose`. */
   override dispose(): void {
-    this.fade.dispose();
+    this.fader.dispose();
     for (const node of this.nodes) {
       node.proxy?.geometry.dispose();
       node.bakedProxy?.geometry.dispose(); // shares attributes with the proxy
@@ -212,39 +213,6 @@ export class Hlod extends Object3D {
       node.children.forEach(visit);
     };
     visit(this.root);
-  }
-
-  /**
-   * Moves every mesh's opacity towards 1 (selected) or 0 (not selected) by `dt` /
-   * {@link fadeDuration}, shows partly faded meshes with dithering materials, and hides
-   * meshes that reached 0.
-   */
-  private applyFades(selected: ReadonlySet<Mesh>, dt: number): void {
-    const step = this.fadeDuration > 0 ? dt / this.fadeDuration : Infinity;
-    const candidates = new Set<Mesh>([...this.opacity.keys(), ...selected]);
-    let fading = 0;
-    for (const mesh of candidates) {
-      const target = selected.has(mesh) ? 1 : 0;
-      const current = this.opacity.get(mesh) ?? 0;
-      // Selected meshes move towards 1, others towards 0 (a mesh at its target stays there).
-      const next = target === 1 ? Math.min(1, current + step) : Math.max(0, current - step);
-
-      if (next <= 0) {
-        this.opacity.delete(mesh);
-        this.fade.restore(mesh);
-        mesh.visible = false;
-        continue;
-      }
-      this.opacity.set(mesh, next);
-      mesh.visible = true;
-      if (next >= 1) {
-        this.fade.restore(mesh);
-      } else {
-        this.fade.apply(mesh, next, target === 1 ? 'in' : 'out');
-        fading++;
-      }
-    }
-    this.selection.fading = fading;
   }
 }
 

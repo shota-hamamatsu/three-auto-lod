@@ -1,4 +1,11 @@
-import { Mesh, PerspectiveCamera } from 'three';
+import {
+  BoxGeometry,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  type Material,
+  type Object3D,
+} from 'three';
 import { describe, expect, it } from 'vitest';
 import { AutoLod, distanceFactor, updateLodThresholds } from '../../src/lod/AutoLod.js';
 
@@ -65,5 +72,84 @@ describe('AutoLod', () => {
     expect(levelAt(d1! * 0.5)).toBe(0);
     expect(levelAt((d1! + d2!) / 2)).toBe(1);
     expect(levelAt(d2! * 2)).toBe(2);
+  });
+});
+
+describe('AutoLod cross-fade', () => {
+  const material = new MeshStandardMaterial();
+  const createMeshLod = (): AutoLod =>
+    new AutoLod()
+      .addErrorLevel(new Mesh(new BoxGeometry(), material), 0)
+      .addErrorLevel(new Mesh(new BoxGeometry(), material), 0.01)
+      .addErrorLevel(new Mesh(new BoxGeometry(), material), 0.1);
+  const isFaded = (object: Object3D): boolean =>
+    ((object as Mesh).material as Material).name.endsWith('(fade)');
+
+  function setup(fadeDuration: number) {
+    const lod = createMeshLod();
+    lod.fadeDuration = fadeDuration;
+    const camera = new PerspectiveCamera(50, 1, 0.1, 1e6);
+    updateLodThresholds(lod, camera, 800, 1);
+    const [, d1, d2] = lod.levels.map((l) => l.distance);
+    const at = (distance: number, time: number): void => {
+      camera.position.set(0, 0, distance);
+      camera.updateMatrixWorld();
+      lod.update(camera, time);
+    };
+    return { lod, at, d1: d1!, d2: d2! };
+  }
+
+  it('shows only the selected level after the first update (all levels start visible)', () => {
+    const { lod, at, d1, d2 } = setup(1);
+    at((d1 + d2) / 2, 0);
+    expect(lod.levels.map((l) => l.object.visible)).toEqual([false, true, false]);
+    expect(lod.getCurrentLevel()).toBe(1);
+    expect(lod.isFading).toBe(false);
+  });
+
+  it('cross-fades from the old to the new level over fadeDuration', () => {
+    const { lod, at, d1, d2 } = setup(1);
+    at(d1 * 0.5, 0); // level 0
+    at(d2 * 2, 0.4); // level 2 selected, fading
+    expect(lod.getCurrentLevel()).toBe(2);
+    expect(lod.isFading).toBe(true);
+    const [l0, l1, l2] = lod.levels.map((l) => l.object);
+    expect(l0!.visible && l2!.visible).toBe(true);
+    expect(l1!.visible).toBe(false);
+    expect(isFaded(l0!) && isFaded(l2!)).toBe(true);
+
+    at(d2 * 2, 1.5);
+    expect(lod.levels.map((l) => l.object.visible)).toEqual([false, false, true]);
+    expect(isFaded(l2!)).toBe(false);
+    expect(lod.isFading).toBe(false);
+  });
+
+  it('applies hysteresis to the level being shown, like THREE.LOD', () => {
+    const lod = new AutoLod()
+      .addErrorLevel(new Mesh(new BoxGeometry(), material), 0)
+      .addErrorLevel(new Mesh(new BoxGeometry(), material), 0.01, 0.5);
+    lod.fadeDuration = 0;
+    const camera = new PerspectiveCamera(50, 1, 0.1, 1e6);
+    updateLodThresholds(lod, camera, 800, 1);
+    const d1 = lod.levels[1]!.distance;
+    const at = (distance: number, time: number): number => {
+      camera.position.set(0, 0, distance);
+      camera.updateMatrixWorld();
+      lod.update(camera, time);
+      return lod.getCurrentLevel();
+    };
+    expect(at(d1 * 0.9, 0)).toBe(0); // below the threshold
+    expect(at(d1 * 1.1, 1)).toBe(1); // above: switch
+    expect(at(d1 * 0.9, 2)).toBe(1); // within hysteresis (threshold lowered to 0.5 * d1)
+    expect(at(d1 * 0.4, 3)).toBe(0); // below the lowered threshold
+  });
+
+  it('copies fadeDuration and restores materials on dispose', () => {
+    const { lod, at, d1, d2 } = setup(1);
+    expect(lod.clone().fadeDuration).toBe(1);
+    at(d1 * 0.5, 0);
+    at(d2 * 2, 0.5);
+    lod.dispose();
+    expect(lod.levels.some((l) => isFaded(l.object))).toBe(false);
   });
 });

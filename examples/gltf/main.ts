@@ -41,6 +41,7 @@ import { createSampleGlb } from './sampleModel.js';
 const params = {
   lodEnabled: true,
   pixelError: 2,
+  fadeDuration: 0.25,
   ratios: '0.5, 0.25, 0.1, 0.03',
   normalWeight: 0.5,
   hysteresis: 0.1,
@@ -199,6 +200,7 @@ function layoutGrids(): void {
   lodGrid.traverse((o) => {
     if (isAutoLod(o)) gridLods.push(o);
   });
+  applyFadeDuration();
 
   camera.far = Math.max(1000, spacing * n * 20);
   camera.updateProjectionMatrix();
@@ -240,6 +242,10 @@ function frameCamera(object: Object3D): void {
 function applyVisibility(): void {
   originalGrid.visible = !params.lodEnabled;
   lodGrid.visible = params.lodEnabled;
+}
+
+function applyFadeDuration(): void {
+  for (const lod of gridLods) lod.fadeDuration = params.fadeDuration;
 }
 
 function updateThresholds(): void {
@@ -325,6 +331,7 @@ const gui = new GUI();
 gui.add(params, 'openFile').name('Open .glb ...');
 gui.add(params, 'lodEnabled').name('LoD enabled').onChange(applyVisibility);
 gui.add(params, 'pixelError', 0.25, 32, 0.25).name('pixel error').onChange(updateThresholds);
+gui.add(params, 'fadeDuration', 0, 2, 0.05).name('cross-fade (s)').onChange(applyFadeDuration);
 gui.add(params, 'colorLevels').name('color by level').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'autoRotate').name('auto rotate');

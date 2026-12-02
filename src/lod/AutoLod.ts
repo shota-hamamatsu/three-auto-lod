@@ -1,5 +1,6 @@
-import { LOD, MathUtils } from 'three';
+import { LOD, MathUtils, Vector3 } from 'three';
 import type { Camera, Object3D } from 'three';
+import { FadeController, fadeClock } from '../render/FadeController.js';
 
 /** Parameters for converting screen-space error into LoD switch distances. */
 export interface ScreenSpaceErrorParams {
@@ -24,17 +25,83 @@ export function distanceFactor({
   return viewportHeight / (2 * tanHalfFov * Math.max(pixelError, 1e-6));
 }
 
+const _cameraPosition = new Vector3();
+const _objectPosition = new Vector3();
+
 /**
  * A `THREE.LOD` whose switch distances are derived from each level's geometric error.
  *
  * `levelErrors[i]` is the deviation of level `i` from level 0, in the object's local units.
  * Call {@link AutoLod.updateThresholds} whenever the camera fov, viewport size,
  * pixel error or the object's world scale changes.
+ *
+ * Level switches are cross-faded over {@link fadeDuration} seconds with a screen-space
+ * dither (see `FadeController`); the level is chosen exactly like `THREE.LOD` (distance /
+ * zoom, per-level hysteresis). `update()` is called by the renderer as usual
+ * (`autoUpdate`) and uses `fadeClock.now()` as time.
  */
 export class AutoLod extends LOD {
   readonly isAutoLod = true;
   /** Geometric error per level in local units. `levelErrors[0]` is always 0. */
   levelErrors: number[] = [];
+  private readonly fader = new FadeController();
+  private selectedLevel = 0;
+
+  /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
+  get fadeDuration(): number {
+    return this.fader.duration;
+  }
+  set fadeDuration(value: number) {
+    this.fader.duration = value;
+  }
+
+  /** Whether a level switch is currently being cross-faded. */
+  get isFading(): boolean {
+    return this.fader.fading > 0;
+  }
+
+  /** The selected level (the one being faded in during a cross-fade). */
+  override getCurrentLevel(): number {
+    return this.selectedLevel;
+  }
+
+  /**
+   * Selects the level like `THREE.LOD.update` and cross-fades to it.
+   * @param time Current time in seconds; defaults to `fadeClock.now()`.
+   */
+  override update(camera: Camera & { zoom?: number }, time: number = fadeClock.now()): void {
+    const levels = this.levels;
+    if (levels.length <= 1) {
+      super.update(camera);
+      return;
+    }
+    _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
+    _objectPosition.setFromMatrixPosition(this.matrixWorld);
+    const distance = _cameraPosition.distanceTo(_objectPosition) / (camera.zoom ?? 1);
+
+    let i = 1;
+    for (; i < levels.length; i++) {
+      const level = levels[i] as (typeof levels)[number];
+      let levelDistance = level.distance;
+      // Hysteresis applies to the level currently shown (as in THREE.LOD).
+      if (i === this.selectedLevel) levelDistance -= levelDistance * level.hysteresis;
+      if (distance < levelDistance) break;
+    }
+    this.selectedLevel = i - 1;
+
+    const selected = (levels[this.selectedLevel] as (typeof levels)[number]).object;
+    this.fader.update(
+      new Set([selected]),
+      time,
+      levels.map((l) => l.object),
+    );
+  }
+
+  /** Restores materials, disposes the cross-fade clones and fires `dispose`. */
+  override dispose(): void {
+    this.fader.dispose();
+    super.dispose();
+  }
 
   addErrorLevel(object: Object3D, error: number, hysteresis = 0): this {
     // Use the error as a provisional distance so that levels stay ordered.
@@ -50,6 +117,7 @@ export class AutoLod extends LOD {
   override copy(source: this, recursive = true): this {
     super.copy(source, recursive);
     this.levelErrors = [...source.levelErrors];
+    this.fadeDuration = source.fadeDuration;
     if (recursive) {
       const levelObjects = new Set(source.levels.map((l) => l.object));
       for (const child of source.children) {

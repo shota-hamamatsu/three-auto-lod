@@ -54,6 +54,12 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 - `src/lod/AutoLod.ts`: `THREE.LOD` のサブクラス。`levelErrors`（ローカル単位の誤差）から
   画面上の誤差（px）が `pixelError` 以下になる距離を計算し、`levels[i].distance` に入れる。
   ワールドスケールも考慮する。`THREE.LOD.copy` はレベル以外の子を落とすので `copy` を上書きしている。
+  - `update(camera, time?)` を上書きし、レベル選択は `THREE.LOD` と同じ（距離 / zoom、表示中レベルにだけ
+    hysteresis）にしたうえで、レベル切り替えを **クロスフェード** する（`fadeDuration` 既定 0.25 秒、
+    HLOD と同じ仕組み、下記）。レンダラが `autoUpdate` で呼ぶので時刻は `fadeClock.now()`
+    （既定 `performance.now() / 1000`、テストでは差し替える）。
+  - `THREE.LOD` は表示中レベルを `visible` で判定するが、フェード中は複数レベルが見えるため、
+    選択中レベルを自前で持つ（`getCurrentLevel()` も上書き）。最初の `update` で選択外のレベルを隠す。
 - `src/lod/buildLod.ts`: 階層をたどり、対象の `Mesh` を `AutoLod` に置き換える（既定では clone に対して）。
   同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / Instanced / Batched / morph /
   小さいメッシュはスキップし、`stats.skipped` に理由ごとの件数を記録する。
@@ -159,7 +165,9 @@ PoC で分かったこと:
 - `Hlod.ts`: 実行時。ルートから辿り、ノード球の最近点で `bakedError` が `pixelError` px 以下なら焼き込み版、
   `error` が以下ならテクスチャ版の proxy を表示、どちらも駄目なら子へ（葉なら元メッシュ）。視錐台外のノードは丸ごとスキップ。ワールドスケールも考慮。
   選択は毎フレーム全ノードを辿る単純な実装（ノード数に比例）。
-- **クロスフェード**（`crossFade.ts`, `fadeDuration` 既定 0.25 秒, 0 で即時切り替え）:
+- **クロスフェード**（`src/render/`, `fadeDuration` 既定 0.25 秒, 0 で即時切り替え）: HLOD と `AutoLod` で共通。
+  - `FadeController`: オブジェクトごとの不透明度を管理し、`update(selected, time, all?)` で選択されたものを 1 へ、
+    それ以外を 0 へ進める。部分的に見えるオブジェクトは、その部分木の全 `Mesh` を `FadeMaterials` で差し替える。
   - 選択集合が変わると、外れたメッシュは不透明度 1→0、新しく選ばれたメッシュは 0→1 へ `fadeDuration` かけて
     変化する。途中で選択が戻ればその不透明度から逆向きに戻る。最初の `update` は即時。
   - 描画はアルファブレンドではなく **スクリーンドア（ディザ）**: 画面座標のノイズ（interleaved gradient noise）
@@ -208,6 +216,7 @@ HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 
 - クロスフェードの検証: カメラを固定して pixelError を 2→16 に変え、フェード前・半分・後の画像を比較。
   変化した画素のうち、半分時点の画素が「前」と一致 50%、「後」と一致 50%、どちらとも違う 0%（斜め上・地上近く）。
   → ディザが相補的に働き、穴や二重描画がないことを確認。シェーダのコンパイルエラーなし。
+  `AutoLod`（glTF ビューア）でも同様に、L3→L4 に切り替わる 12 個の LoD で 前 50% / 後 50% / どちらでもない 0%。
 - 実装中のバグ: 目標に達したメッシュの不透明度を「目標 > 現在なら増やす、そうでなければ減らす」で更新したため、
   表示し終えたメッシュが次の `update` で消えた。単体テストは「落ち着いた後にもう一度 update する」ケースが
   なかったので見逃した（回帰テスト追加済み）。
@@ -247,6 +256,11 @@ npm run check        # typecheck + lint + format:check + test（コミット前�
 
 ```
 src/            ライブラリ本体（公開 API は src/index.ts から export）
+  └ simplify/   簡略化（three 非依存の core と three 側）
+  └ worker/     Worker プール・プロトコル
+  └ lod/        メッシュ単位 LoD（AutoLod, buildLod）
+  └ hlod/       HLOD（buildHlod, Hlod, 結合, 焼き込み）
+  └ render/     描画補助（クロスフェード: FadeController, FadeMaterials）
 test/           テスト（three.js と同様に src の外に置く）
   └ src と同じ階層構造をミラーする（src/utils/foo.ts → test/utils/foo.test.ts）
   └ helpers/    テスト用ヘルパー（FakeWorker など。*.test.ts ではないので実行対象外）
@@ -263,7 +277,7 @@ dist-examples/  examples の静的ビルド（git 管理外）
   （外部アセット不要）。`.glb` はファイル選択またはドラッグ＆ドロップで差し替え可能。
   `?url=<glbのURL>` でも読み込める。Draco / meshopt 圧縮の glTF にも対応。
   外部ファイル参照のある `.gltf` はファイル選択では読めない（`.glb` を使う）。
-- GUI: LoD の on/off、pixel error、レベル別の色分け、ワイヤーフレーム、Worker 使用の切替、
+- GUI: LoD の on/off、pixel error、クロスフェード時間、レベル別の色分け、ワイヤーフレーム、Worker 使用の切替、
   簡略化率、グリッド複製数、再ビルド。
 - 画面左下に、ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task の最長 / 合計）、
   レベル別の三角形数、実際に描画された三角形数 / draw call、使用中のレベル分布を表示する。
