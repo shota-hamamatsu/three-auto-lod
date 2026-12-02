@@ -3,6 +3,7 @@ import {
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
   PerspectiveCamera,
   SphereGeometry,
   Vector3,
@@ -92,6 +93,38 @@ describe('buildHlod', () => {
     expect(clone.geometry).toBe(original.geometry);
     // The HLOD is in the root's local space: same local position as the original.
     expect(new Vector3().setFromMatrixPosition(clone.matrixWorld).toArray()).toEqual([30, 0, 50]);
+  });
+
+  it('folds standard materials into vertex colors: one draw call per proxy', async () => {
+    const root = new Group();
+    const geometry = new SphereGeometry(1, 24, 12);
+    const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00'].map(
+      (c) => new MeshStandardMaterial({ color: c, roughness: 0.5 }),
+    );
+    for (let i = 0; i < 32; i++) {
+      const mesh = new Mesh(geometry, colors[i % colors.length]);
+      mesh.position.set((i % 8) * 10, 0, Math.floor(i / 8) * 10);
+      root.add(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    const baked = await buildHlod(root, { pool, maxMeshesPerLeaf: 4 });
+    const grouped = await buildHlod(root, { pool, maxMeshesPerLeaf: 4, proxyVertexColors: false });
+    pool.dispose();
+
+    expect(baked.stats.bakedMaterials).toBe(4);
+    expect(baked.stats.drawCallsPerDepth.every((calls, d) => calls === 2 ** d)).toBe(true);
+    expect(grouped.stats.drawCallsPerDepth.at(-1)).toBeGreaterThan(
+      baked.stats.drawCallsPerDepth.at(-1)!,
+    );
+    const proxy = baked.hlod.root.proxy!;
+    expect(proxy.geometry.getAttribute('color')).toBeDefined();
+    const bakedMaterial = baked.hlod.materials[
+      proxy.geometry.groups[0]!.materialIndex!
+    ] as MeshStandardMaterial;
+    expect(bakedMaterial.vertexColors).toBe(true);
+    expect(bakedMaterial.roughness).toBeCloseTo(0.5);
+    // Originals keep their own materials.
+    expect((baked.hlod.originalsGroup.children[0] as Mesh).material).toBe(colors[0]);
   });
 
   it('skips unsupported meshes', async () => {

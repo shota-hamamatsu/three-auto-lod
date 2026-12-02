@@ -60,8 +60,15 @@ export {
 export { Hlod, isHlod, type HlodNode, type HlodSelection } from './hlod/Hlod.js';
 export {
   buildHlod,
+  canBakeMaterial,
   type BuildHlodOptions,
   type HlodBuildResult,
   type HlodBuildStats,
 } from './hlod/buildHlod.js';
-export { MaterialTable, mergeMeshes, type MergeItem } from './hlod/mergeMeshes.js';
+export {
+  MaterialTable,
+  mergeMeshes,
+  type MergeItem,
+  type MergeOptions,
+  type VertexColorBake,
+} from './hlod/mergeMeshes.js';

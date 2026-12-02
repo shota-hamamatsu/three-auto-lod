@@ -37,6 +37,7 @@ const params = {
   citySize: 40,
   maxMeshesPerLeaf: 16,
   proxyErrorRatio: 0.01,
+  proxyVertexColors: true,
   openFile: () => fileInput.click(),
 };
 
@@ -126,6 +127,7 @@ async function rebuild(): Promise<void> {
       pool,
       maxMeshesPerLeaf: params.maxMeshesPerLeaf,
       proxyErrorRatio: params.proxyErrorRatio,
+      proxyVertexColors: params.proxyVertexColors,
       onProgress: (done, total) => {
         if (generation === buildGeneration) status = `Building HLOD ... ${done}/${total} proxies`;
       },
@@ -224,7 +226,7 @@ function updateHud(): void {
       `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
       `build: ${(s.buildTimeMs / 1000).toFixed(2)} s on worker x${pool.size}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
       `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
-      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls`,
+      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials})`,
       'proxies per depth (whole scene):',
       ...s.trianglesPerDepth.map(
         (t, d) =>
@@ -261,6 +263,7 @@ gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'autoRotate').name('auto rotate');
 const build = gui.addFolder('Build');
 build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
+build.add(params, 'proxyVertexColors').name('proxy vertex colors').onChange(requestRebuild);
 build
   .add(params, 'citySize', 5, 100, 1)
   .name('city N x N')

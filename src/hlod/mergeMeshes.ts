@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, Matrix3 } from 'three';
-import type { InterleavedBufferAttribute, Material, Matrix4 } from 'three';
+import type { Color, InterleavedBufferAttribute, Material, Matrix4 } from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 type AnyAttribute = BufferAttribute | InterleavedBufferAttribute;
@@ -29,6 +29,22 @@ export interface MergeItem {
   material: Material | Material[];
 }
 
+/**
+ * Folds the colors of simple materials into a `color` vertex attribute so that triangles
+ * of different materials can share one material (and one draw call).
+ */
+export interface VertexColorBake {
+  /** The shared material baked triangles are drawn with (should use `vertexColors`). */
+  material: Material;
+  /** Whether a material can be represented by its color alone. */
+  canBake(material: Material): boolean;
+}
+
+export interface MergeOptions {
+  /** Bake material colors into vertex colors (see {@link VertexColorBake}). */
+  bake?: VertexColorBake | undefined;
+}
+
 /** Attributes carried over into merged geometries (when every input has them). */
 const MERGED_ATTRIBUTES = ['normal', 'uv', 'color'] as const;
 
@@ -43,11 +59,23 @@ const welded = new WeakMap<BufferGeometry, BufferGeometry>();
  * - Triangles are sorted by material: the result has one group per material, whose
  *   `materialIndex` refers to `table` (so all merged geometries share one material array).
  * - Non-indexed inputs are welded first (cached per geometry) so they can be simplified.
+ * - With `options.bake`, triangles of bakeable materials go into the single group of
+ *   `bake.material` and their color (times the vertex color when the material uses
+ *   `vertexColors`) is written to the `color` attribute, which is then always present.
+ *   Other materials keep their own group. A vertex shared by triangles of different
+ *   materials gets the color of the first one.
  */
-export function mergeMeshes(items: readonly MergeItem[], table: MaterialTable): BufferGeometry {
+export function mergeMeshes(
+  items: readonly MergeItem[],
+  table: MaterialTable,
+  options: MergeOptions = {},
+): BufferGeometry {
+  const bake = options.bake;
   const inputs = items.map((item) => ({ ...item, geometry: indexed(item.geometry) }));
-  const names = MERGED_ATTRIBUTES.filter((name) =>
-    inputs.every((i) => i.geometry.getAttribute(name) !== undefined),
+  const names = MERGED_ATTRIBUTES.filter(
+    (name) =>
+      (bake !== undefined && name === 'color') ||
+      inputs.every((i) => i.geometry.getAttribute(name) !== undefined),
   );
   const itemSizes = Object.fromEntries(
     names.map((name) => [name, name === 'uv' ? 2 : 3]),
@@ -79,10 +107,16 @@ export function mergeMeshes(items: readonly MergeItem[], table: MaterialTable): 
       );
     }
     if (extra.uv) copyComponents(geometry.getAttribute('uv'), 2, extra.uv, base);
-    if (extra.color) copyComponents(geometry.getAttribute('color'), 3, extra.color, base);
+    const ranges = trianglesByMaterial(geometry, input.material);
+    if (extra.color && bake) {
+      writeBakedColors(geometry, ranges, bake, extra.color, base);
+    } else if (extra.color) {
+      copyComponents(geometry.getAttribute('color'), 3, extra.color, base);
+    }
 
-    for (const { start, count: n, material } of trianglesByMaterial(geometry, input.material)) {
-      const global = table.indexOf(material);
+    for (const { start, count: n, material } of ranges) {
+      const baked = bake !== undefined && bake.canBake(material);
+      const global = table.indexOf(baked ? bake.material : material);
       let list = buckets.get(global);
       if (!list) buckets.set(global, (list = []));
       list.push([itemIndex, start, n]);
@@ -163,6 +197,48 @@ function trianglesByMaterial(
   }
   const [start, count] = clip(drawStart, drawEnd - drawStart);
   return count > 0 ? [{ start, count, material }] : [];
+}
+
+/**
+ * Writes per-vertex colors for one item: material color (bakeable materials only) times the
+ * vertex color (when the material uses `vertexColors`), white otherwise.
+ */
+function writeBakedColors(
+  geometry: BufferGeometry,
+  ranges: readonly { start: number; count: number; material: Material }[],
+  bake: VertexColorBake,
+  out: Float32Array,
+  base: number,
+): void {
+  const index = geometry.getIndex() as BufferAttribute;
+  const source = geometry.getAttribute('color') as AnyAttribute | undefined;
+  const count = geometry.getAttribute('position').count;
+  const written = new Uint8Array(count);
+  const write = (v: number, material: Material | null, baked: boolean): void => {
+    const useVertexColor = source !== undefined && (material === null || material.vertexColors);
+    let r = useVertexColor ? source.getX(v) : 1;
+    let g = useVertexColor ? source.getY(v) : 1;
+    let b = useVertexColor ? source.getZ(v) : 1;
+    const color = baked ? (material as Material & { color?: Color }).color : undefined;
+    if (color) {
+      r *= color.r;
+      g *= color.g;
+      b *= color.b;
+    }
+    const o = (base + v) * 3;
+    out[o] = r;
+    out[o + 1] = g;
+    out[o + 2] = b;
+    written[v] = 1;
+  };
+  for (const { start, count: n, material } of ranges) {
+    const baked = bake.canBake(material);
+    for (let i = start; i < start + n; i++) {
+      const v = index.getX(i);
+      if (!written[v]) write(v, material, baked);
+    }
+  }
+  for (let v = 0; v < count; v++) if (!written[v]) write(v, null, false);
 }
 
 function writePositions(

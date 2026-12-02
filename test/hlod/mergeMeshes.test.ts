@@ -1,13 +1,19 @@
 import {
   Box3,
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
+  DoubleSide,
   Matrix4,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
+  MeshStandardMaterial,
   PlaneGeometry,
+  Texture,
   Vector3,
 } from 'three';
 import { describe, expect, it } from 'vitest';
+import { canBakeMaterial } from '../../src/hlod/buildHlod.js';
 import { MaterialTable, mergeMeshes } from '../../src/hlod/mergeMeshes.js';
 import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
 
@@ -113,5 +119,89 @@ describe('mergeMeshes', () => {
     const merged = mergeMeshes([], new MaterialTable());
     expect(merged).toBeInstanceOf(BufferGeometry);
     expect(countGeometryTriangles(merged)).toBe(0);
+  });
+});
+
+describe('mergeMeshes with vertex color baking', () => {
+  const baked = new MeshStandardMaterial({ vertexColors: true });
+  const bake = { material: baked, canBake: canBakeMaterial };
+  const standard = (color: string) => new MeshStandardMaterial({ color });
+
+  it('folds bakeable materials into one group with per-vertex colors', () => {
+    const table = new MaterialTable();
+    const red = standard('#ff0000');
+    const blue = standard('#0000ff');
+    const box = new BoxGeometry();
+    const merged = mergeMeshes(
+      [
+        { geometry: box, matrix: null, material: red },
+        { geometry: box, matrix: new Matrix4().makeTranslation(5, 0, 0), material: blue },
+      ],
+      table,
+      { bake },
+    );
+    expect(merged.groups).toEqual([{ start: 0, count: 72, materialIndex: 0 }]);
+    expect(table.list).toEqual([baked]);
+    const color = merged.getAttribute('color');
+    const n = box.getAttribute('position').count;
+    expect([color.getX(0), color.getY(0), color.getZ(0)]).toEqual([1, 0, 0]);
+    expect([color.getX(n), color.getY(n), color.getZ(n)]).toEqual([0, 0, 1]);
+  });
+
+  it('keeps non-bakeable materials in their own group with white vertices', () => {
+    const table = new MaterialTable();
+    const glass = new MeshStandardMaterial({ color: '#00ff00', transparent: true });
+    const merged = mergeMeshes(
+      [
+        { geometry: new BoxGeometry(), matrix: null, material: standard('#ff0000') },
+        { geometry: new BoxGeometry(), matrix: null, material: glass },
+        { geometry: new BoxGeometry(), matrix: null, material: red },
+      ],
+      table,
+      { bake },
+    );
+    expect(merged.groups.map((g) => table.list[g.materialIndex!])).toEqual([baked, glass, red]);
+    const color = merged.getAttribute('color');
+    const n = new BoxGeometry().getAttribute('position').count;
+    expect([color.getX(n), color.getY(n), color.getZ(n)]).toEqual([1, 1, 1]);
+  });
+
+  it('multiplies existing vertex colors when the material uses them', () => {
+    const table = new MaterialTable();
+    const geometry = new BoxGeometry();
+    const count = geometry.getAttribute('position').count;
+    geometry.setAttribute('color', new BufferAttribute(new Float32Array(count * 3).fill(0.5), 3));
+    const material = new MeshStandardMaterial({ color: '#ffffff', vertexColors: true });
+    material.color.setRGB(1, 0.5, 0); // linear values
+    const merged = mergeMeshes([{ geometry, matrix: null, material }], table, { bake });
+    const color = merged.getAttribute('color');
+    expect([color.getX(0), color.getY(0), color.getZ(0)]).toEqual([0.5, 0.25, 0]);
+  });
+
+  it('passes baked colors through when proxies are merged again', () => {
+    const table = new MaterialTable();
+    const first = mergeMeshes(
+      [{ geometry: new BoxGeometry(), matrix: null, material: standard('#ff0000') }],
+      table,
+      { bake },
+    );
+    const second = mergeMeshes([{ geometry: first, matrix: null, material: table.list }], table, {
+      bake,
+    });
+    const color = second.getAttribute('color');
+    expect([color.getX(0), color.getY(0), color.getZ(0)]).toEqual([1, 0, 0]);
+    expect(second.groups).toHaveLength(1);
+  });
+});
+
+describe('canBakeMaterial', () => {
+  it('accepts plain opaque standard materials only', () => {
+    expect(canBakeMaterial(new MeshStandardMaterial())).toBe(true);
+    expect(canBakeMaterial(new MeshPhysicalMaterial())).toBe(true);
+    expect(canBakeMaterial(new MeshBasicMaterial())).toBe(false);
+    expect(canBakeMaterial(new MeshStandardMaterial({ transparent: true }))).toBe(false);
+    expect(canBakeMaterial(new MeshStandardMaterial({ side: DoubleSide }))).toBe(false);
+    expect(canBakeMaterial(new MeshStandardMaterial({ map: new Texture() }))).toBe(false);
+    expect(canBakeMaterial(new MeshStandardMaterial({ emissive: '#ff0000' }))).toBe(false);
   });
 });
