@@ -1,19 +1,22 @@
+import type { PrepareOptions, RawGeometry } from '../simplify/prepareCore.js';
 import {
   transferablesOf,
   type CoreSimplifyOptions,
   type RawLevel,
   type SimplifyInput,
 } from '../simplify/simplifyCore.js';
-import type { PrepareOptions, RawGeometry } from '../simplify/prepareCore.js';
 import type {
   PrepareAndSimplifyRequest,
   PreparedLevels,
   SimplifyArraysRequest,
-  SimplifyRequest,
+  SimplifyFromPortRequest,
   SimplifyResponse,
 } from './protocol.js';
 
-type RequestBody = Omit<SimplifyArraysRequest, 'id'> | Omit<PrepareAndSimplifyRequest, 'id'>;
+type RequestBody =
+  | Omit<SimplifyArraysRequest, 'id'>
+  | Omit<PrepareAndSimplifyRequest, 'id'>
+  | Omit<SimplifyFromPortRequest, 'id'>;
 
 /** The subset of the `Worker` API used by the pool (allows fakes in tests). */
 export interface WorkerLike {
@@ -34,18 +37,47 @@ export interface SimplifyWorkerPoolOptions {
    * @default createSimplifyWorker
    */
   createWorker?: () => WorkerLike;
+  /**
+   * Geometries with at least this many triangles have their levels simplified by several
+   * workers in parallel (as many as are idle when the geometry is dispatched, up to one
+   * per level). Smaller geometries use a single worker, leaving the others to other
+   * geometries. `Infinity` disables level parallelism.
+   * @default 100000
+   */
+  parallelLevelsMinTriangles?: number;
 }
 
-interface Task {
-  request: SimplifyRequest;
-  transfer: ArrayBuffer[];
+/** What one worker does for a job. */
+interface PartSpec {
+  body: RequestBody;
+  transfer: Transferable[];
+}
+
+/** A unit of work submitted by the caller; split into parts when dispatched. */
+interface Job {
+  /** Number of workers the job would like to use. */
+  desiredWorkers: number;
+  /** Splits the job for `workers` workers (1 <= workers <= desiredWorkers). */
+  split(workers: number): PartSpec[];
+  /** Combines the results of all parts (same order as `split`). */
+  assemble(results: unknown[]): unknown;
   resolve: (result: unknown) => void;
   reject: (error: Error) => void;
+  parts: Part[];
+  remaining: number;
+  settled: boolean;
+}
+
+interface Part {
+  id: number;
+  job: Job;
+  slot: Slot | null;
+  result: unknown;
 }
 
 interface Slot {
   worker: WorkerLike;
-  task: Task | null;
+  part: Part | null;
 }
 
 /**
@@ -66,23 +98,29 @@ function defaultPoolSize(): number {
 
 /**
  * Runs mesh simplification in a pool of Web Workers so that the main thread stays responsive.
- * Requests are queued and dispatched to idle workers; input buffers are transferred, not copied.
+ *
+ * Jobs are queued in FIFO order. When a job is dispatched it takes as many idle workers as it
+ * can use (it never waits for busy ones, so jobs cannot deadlock each other). A large
+ * geometry is prepared by one worker, which then hands the prepared arrays directly to the
+ * other workers of the job through `MessageChannel`s; each worker simplifies some levels.
  */
 export class SimplifyWorkerPool {
   readonly size: number;
+  readonly parallelLevelsMinTriangles: number;
   private readonly createWorker: () => WorkerLike;
   private readonly slots: Slot[] = [];
-  private readonly queue: Task[] = [];
+  private readonly queue: Job[] = [];
   private nextId = 1;
   private disposed = false;
 
   constructor(options: SimplifyWorkerPoolOptions = {}) {
     this.size = Math.max(1, options.size ?? defaultPoolSize());
     this.createWorker = options.createWorker ?? createSimplifyWorker;
+    this.parallelLevelsMinTriangles = options.parallelLevelsMinTriangles ?? 100_000;
   }
 
   /**
-   * Simplifies `input` once per ratio in a worker.
+   * Simplifies `input` once per ratio in a single worker.
    * The typed arrays of `input` are transferred and become unusable on the calling side.
    */
   simplify(
@@ -90,7 +128,7 @@ export class SimplifyWorkerPool {
     ratios: readonly number[],
     options: CoreSimplifyOptions = {},
   ): Promise<RawLevel[]> {
-    const request: RequestBody = {
+    const body: RequestBody = {
       kind: 'simplify',
       input: {
         indices: input.indices,
@@ -104,11 +142,17 @@ export class SimplifyWorkerPool {
       ratios: [...ratios],
       options: pickOptions(options),
     };
-    return this.run<RawLevel[]>(request, transferablesOf(input));
+    const transfer = transferablesOf(input);
+    return this.submit<RawLevel[]>({
+      desiredWorkers: 1,
+      split: () => [{ body, transfer }],
+      assemble: (results) => results[0],
+    });
   }
 
   /**
-   * Prepares (decodes, welds) and simplifies a raw geometry in a worker, once per ratio.
+   * Prepares (decodes, welds) and simplifies a raw geometry in workers, once per ratio.
+   * Large geometries (see `parallelLevelsMinTriangles`) are simplified by several workers.
    * Buffers listed in `transfer` are moved to the worker; everything else is cloned.
    * Use `toRawGeometry(geometry, { forTransfer: true })` to build both arguments.
    */
@@ -118,60 +162,122 @@ export class SimplifyWorkerPool {
     options: CoreSimplifyOptions & PrepareOptions = {},
     transfer: readonly ArrayBuffer[] = [],
   ): Promise<PreparedLevels> {
-    const request: RequestBody = {
-      kind: 'prepareAndSimplify',
-      geometry,
-      ratios: [...ratios],
-      options: {
-        ...pickOptions(options),
-        ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
-        ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
-      },
+    const coreOptions = pickOptions(options);
+    const prepareOptions = {
+      ...coreOptions,
+      ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
+      ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
     };
-    return this.run<PreparedLevels>(request, [...transfer]);
+    const parallel = estimateTriangles(geometry) >= this.parallelLevelsMinTriangles;
+    // Ratio indices handled by each worker; filled in by split().
+    let groups: number[][] = [];
+
+    return this.submit<PreparedLevels>({
+      desiredWorkers: parallel ? Math.max(1, Math.min(ratios.length, this.size)) : 1,
+      split: (workers) => {
+        groups = distribute(ratios.length, workers);
+        const channels = groups.slice(1).map(() => new MessageChannel());
+        const preparer: PartSpec = {
+          body: {
+            kind: 'prepareAndSimplify',
+            geometry,
+            ratios: (groups[0] ?? []).map((i) => ratios[i] as number),
+            options: prepareOptions,
+            shareWith: channels.map((c) => c.port1),
+          },
+          transfer: [...transfer, ...channels.map((c) => c.port1)],
+        };
+        const helpers = channels.map((channel, h): PartSpec => ({
+          body: {
+            kind: 'simplifyFromPort',
+            port: channel.port2,
+            ratios: (groups[h + 1] ?? []).map((i) => ratios[i] as number),
+            options: coreOptions,
+          },
+          transfer: [channel.port2],
+        }));
+        return [preparer, ...helpers];
+      },
+      assemble: (results) => {
+        const prepared = results[0] as PreparedLevels;
+        const levels = new Array<RawLevel>(ratios.length);
+        groups.forEach((indices, part) => {
+          const partLevels = part === 0 ? prepared.levels : (results[part] as RawLevel[]);
+          indices.forEach((ratioIndex, k) => {
+            levels[ratioIndex] = partLevels[k] as RawLevel;
+          });
+        });
+        return { ...prepared, levels };
+      },
+    });
   }
 
-  /** Number of requests waiting for a worker. */
+  /** Number of jobs waiting for a worker. */
   get pending(): number {
     return this.queue.length;
   }
 
-  /** Terminates all workers and rejects queued and running requests. */
+  /** Number of workers currently alive. */
+  get workerCount(): number {
+    return this.slots.length;
+  }
+
+  /** Terminates all workers and rejects queued and running jobs. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     const error = new Error('SimplifyWorkerPool was disposed.');
-    for (const task of this.queue.splice(0)) task.reject(error);
+    const jobs = new Set<Job>(this.queue.splice(0));
     for (const slot of this.slots.splice(0)) {
-      slot.task?.reject(error);
+      if (slot.part) jobs.add(slot.part.job);
       slot.worker.terminate();
+    }
+    for (const job of jobs) {
+      if (!job.settled) {
+        job.settled = true;
+        job.reject(error);
+      }
     }
   }
 
-  private run<T>(body: RequestBody, transfer: ArrayBuffer[]): Promise<T> {
+  private submit<T>(spec: Pick<Job, 'desiredWorkers' | 'split' | 'assemble'>): Promise<T> {
     if (this.disposed) return Promise.reject(new Error('SimplifyWorkerPool is disposed.'));
     return new Promise<T>((resolve, reject) => {
-      const request = { ...body, id: this.nextId++ };
-      this.queue.push({ request, transfer, resolve: resolve as (r: unknown) => void, reject });
+      this.queue.push({
+        ...spec,
+        resolve: resolve as (result: unknown) => void,
+        reject,
+        parts: [],
+        remaining: 0,
+        settled: false,
+      });
       this.dispatch();
     });
   }
 
   private dispatch(): void {
-    while (this.queue.length > 0) {
-      const slot = this.idleSlot();
-      if (!slot) return;
-      const task = this.queue.shift() as Task;
-      slot.task = task;
-      slot.worker.postMessage(task.request, task.transfer);
+    while (this.queue.length > 0 && !this.disposed) {
+      const available =
+        this.slots.filter((s) => s.part === null).length + (this.size - this.slots.length);
+      if (available === 0) return;
+      const job = this.queue.shift() as Job;
+      const specs = job.split(Math.max(1, Math.min(job.desiredWorkers, available)));
+      job.remaining = specs.length;
+      for (const spec of specs) {
+        const slot = this.idleSlot() as Slot;
+        const part: Part = { id: this.nextId++, job, slot, result: undefined };
+        job.parts.push(part);
+        slot.part = part;
+        slot.worker.postMessage({ ...spec.body, id: part.id }, spec.transfer);
+      }
     }
   }
 
   private idleSlot(): Slot | null {
-    const idle = this.slots.find((s) => s.task === null);
+    const idle = this.slots.find((s) => s.part === null);
     if (idle) return idle;
     if (this.slots.length >= this.size) return null;
-    const slot: Slot = { worker: this.createWorker(), task: null };
+    const slot: Slot = { worker: this.createWorker(), part: null };
     slot.worker.onmessage = (event: MessageEvent) => {
       this.onResponse(slot, event.data as SimplifyResponse);
     };
@@ -183,22 +289,63 @@ export class SimplifyWorkerPool {
   }
 
   private onResponse(slot: Slot, response: SimplifyResponse): void {
-    const task = slot.task;
-    slot.task = null;
-    if (task && task.request.id === response.id) {
-      if (response.ok) task.resolve(response.result);
-      else task.reject(new Error(response.error));
+    const part = slot.part;
+    if (!part || part.id !== response.id) return;
+    slot.part = null;
+    part.slot = null;
+    const job = part.job;
+    if (!response.ok) {
+      this.failJob(job, new Error(response.error));
+    } else if (!job.settled) {
+      part.result = response.result;
+      if (--job.remaining === 0) {
+        job.settled = true;
+        try {
+          job.resolve(job.assemble(job.parts.map((p) => p.result)));
+        } catch (error) {
+          job.reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      }
     }
     this.dispatch();
   }
 
   private onWorkerError(slot: Slot, event: ErrorEvent): void {
     // A crashed worker may be in an undefined state: drop it, a new one is created on demand.
-    slot.task?.reject(new Error(`Simplify worker failed: ${event.message || 'unknown error'}`));
-    slot.task = null;
-    slot.worker.terminate();
-    this.slots.splice(this.slots.indexOf(slot), 1);
+    this.removeSlot(slot);
+    const part = slot.part;
+    slot.part = null;
+    if (part) {
+      part.slot = null;
+      this.failJob(
+        part.job,
+        new Error(`Simplify worker failed: ${event.message || 'unknown error'}`),
+      );
+    }
     this.dispatch();
+  }
+
+  /**
+   * Rejects a job. Workers still running other parts of it are terminated: they may be
+   * waiting for input from the failed part and would never become idle otherwise.
+   */
+  private failJob(job: Job, error: Error): void {
+    if (job.settled) return;
+    job.settled = true;
+    job.reject(error);
+    for (const part of job.parts) {
+      const slot = part.slot;
+      if (!slot) continue;
+      part.slot = null;
+      slot.part = null;
+      this.removeSlot(slot);
+    }
+  }
+
+  private removeSlot(slot: Slot): void {
+    slot.worker.terminate();
+    const index = this.slots.indexOf(slot);
+    if (index !== -1) this.slots.splice(index, 1);
   }
 }
 
@@ -209,4 +356,23 @@ function pickOptions(options: CoreSimplifyOptions): CoreSimplifyOptions {
     ...(options.lockBorder !== undefined && { lockBorder: options.lockBorder }),
     ...(options.prune !== undefined && { prune: options.prune }),
   };
+}
+
+function estimateTriangles(geometry: RawGeometry): number {
+  if (geometry.index) return Math.floor(geometry.index.length / 3);
+  return Math.floor((geometry.attributes.position?.count ?? 0) / 3);
+}
+
+/**
+ * Splits `count` ratio indices over `workers` groups round-robin. Group 0 (the worker that
+ * also prepares the geometry) receives the smallest share.
+ */
+export function distribute(count: number, workers: number): number[][] {
+  const groups: number[][] = Array.from({ length: workers }, () => []);
+  for (let i = 0; i < count; i++) {
+    // Fill groups 1..workers-1 first, group 0 last.
+    const g = (i + 1) % workers;
+    (groups[g] as number[]).push(i);
+  }
+  return groups;
 }

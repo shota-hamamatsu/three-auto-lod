@@ -63,8 +63,17 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 - `src/worker/`: Worker 関連。
   - `SimplifyWorkerPool`: Worker を遅延生成して最大 `size` 個で並列処理するキュー。
     - `prepareAndSimplify(raw, ratios, options, transfer)`: 準備と簡略化を Worker で行う（`buildLodAsync` が使う）。
-    - `simplify(input, ratios)`: 準備済み配列の簡略化のみ。入力の typed array は transfer される。
-    - Worker がクラッシュしたらそのタスクを reject して作り直す。
+    - `simplify(input, ratios)`: 準備済み配列の簡略化のみ（1 Worker）。入力の typed array は transfer される。
+    - **レベル並列化**: 三角形数が `parallelLevelsMinTriangles`（既定 10 万）以上のジオメトリは、
+      レベル（ratio）を複数の Worker に分けて簡略化する。
+      - 1 つの Worker（preparer）が準備し、準備済み配列を `MessageChannel` 経由で他の Worker（helper）へ
+        直接送る。複製は preparer のスレッドで起きるので、メインスレッドの負荷は増えない。
+      - ジョブは FIFO。ジョブは dispatch 時点で **空いている Worker だけ** を（レベル数まで）使い、
+        busy な Worker を待たない。helper はポートの入力を待つため、待ち合わせると deadlock しうるので
+        この方針を崩さないこと。`distribute()` で ratio を割り振る（preparer の担当が最少）。
+      - preparer の準備失敗は helper に error を送って伝える。Worker のクラッシュ時は、そのジョブの
+        他の Worker（入力待ちのまま止まる可能性がある）を terminate してから reject する。
+    - `buildLodAsync` は大きいジオメトリから投入する（長いジョブを先に始め、並列化の効果を得るため）。
   - `createSimplifyWorker()`: `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })`。
     この形は Vite / webpack 5 が解釈する。Vite の開発サーバでは `.js` 指定でも `.ts` に解決される。
     特殊なバンドラ構成では `new SimplifyWorkerPool({ createWorker })` で差し替える。
@@ -84,8 +93,10 @@ PoC で分かったこと:
   インデックス付き 420 万三角形 270 ms → 63 ms、非インデックス 100 万三角形 345 ms → 66 ms
   （準備をメインスレッドで行っていた版 → Worker で行う版）。残りはほぼ postMessage の構造化複製（memcpy）。
   さらに減らすには SharedArrayBuffer（COOP/COEP ヘッダが必要）か、ジオメトリ単位より細かい分割が要る。
-- 1 ジオメトリは 1 Worker で処理するため、巨大な単一メッシュはビルド全体が遅い
-  （420 万三角形 x 4 レベルで約 20 秒）。レベルごとに Worker を分ける並列化は未実装。
+- 巨大な単一メッシュ（420 万三角形 x 4 レベル, Worker x4）のビルド時間: 1 Worker で約 16.4 秒 →
+  レベル並列化で約 6.1〜6.4 秒（約 2.6 倍）。結果は完全に一致。メインスレッドの最長タスクは
+  どちらも 70〜90 ms（Worker 起動直後の初回は Worker 生成分だけ長い）。
+  4 倍にならないのは、preparer が準備と helper への複製も担当することと、レベルごとに処理時間が違うため。
 - 隠れたタブでは `requestAnimationFrame` が間引かれるため、メインスレッドのブロック計測は
   フレーム間隔ではなく Long Tasks API で行う（ビューアの HUD もそうしている）。
 

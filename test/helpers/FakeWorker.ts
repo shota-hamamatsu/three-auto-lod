@@ -5,7 +5,7 @@ import type { WorkerLike } from '../../src/worker/SimplifyWorkerPool.js';
 /**
  * In-process stand-in for the simplification worker (Node has no Web Worker).
  * Messages go through `structuredClone` with transfer, so transferred buffers are
- * detached exactly like with a real worker.
+ * detached (and MessagePorts moved) exactly like with a real worker.
  */
 export class FakeWorker implements WorkerLike {
   static instances: FakeWorker[] = [];
@@ -14,8 +14,12 @@ export class FakeWorker implements WorkerLike {
   onerror: ((event: ErrorEvent) => void) | null = null;
   terminated = false;
   received = 0;
+  /** Kinds of the requests received, in order. */
+  kinds: SimplifyRequest['kind'][] = [];
   /** When set, the next message triggers `onerror` instead of a response. */
   crashNext = false;
+  /** Ports this worker owns; closed on terminate like a real worker would. */
+  private readonly ports: MessagePort[] = [];
 
   constructor() {
     FakeWorker.instances.push(this);
@@ -28,6 +32,9 @@ export class FakeWorker implements WorkerLike {
   postMessage(message: unknown, transfer: Transferable[]): void {
     const request = structuredClone(message, { transfer }) as SimplifyRequest;
     this.received++;
+    this.kinds.push(request.kind);
+    if (request.kind === 'simplifyFromPort') this.ports.push(request.port);
+    if (request.kind === 'prepareAndSimplify') this.ports.push(...request.shareWith);
     setTimeout(() => {
       if (this.terminated) return;
       if (this.crashNext) {
@@ -45,5 +52,6 @@ export class FakeWorker implements WorkerLike {
 
   terminate(): void {
     this.terminated = true;
+    for (const port of this.ports) port.close();
   }
 }

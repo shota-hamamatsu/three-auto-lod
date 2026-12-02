@@ -133,6 +133,22 @@ describe('buildLod', () => {
     pool.dispose();
   });
 
+  it('buildLodAsync matches buildLod with level parallelism', async () => {
+    const { root } = createScene();
+    const sync = buildLod(root);
+    FakeWorker.reset();
+    const pool = new SimplifyWorkerPool({
+      size: 3,
+      createWorker: () => new FakeWorker(),
+      parallelLevelsMinTriangles: 0,
+    });
+    const result = await buildLodAsync(root, { pool });
+    pool.dispose();
+    expect(FakeWorker.instances.some((w) => w.kinds.includes('simplifyFromPort'))).toBe(true);
+    expect(result.stats.levelTriangles).toEqual(sync.stats.levelTriangles);
+    expect(result.lods[0]!.levelErrors).toEqual(sync.lods[0]!.levelErrors);
+  });
+
   it('buildLodAsync disposes its own pool and propagates worker errors', async () => {
     FakeWorker.reset();
     const crashing = (): FakeWorker => {

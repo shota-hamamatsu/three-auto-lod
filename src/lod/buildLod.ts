@@ -148,7 +148,9 @@ export async function buildLodAsync(
 
   try {
     const jobs: Promise<[BufferGeometry, SimplifiedLevel[]]>[] = [];
-    for (const [geometry, triangles] of plan.geometries) {
+    // Largest first: they take longest and benefit most from level parallelism.
+    const ordered = [...plan.geometries].sort((a, b) => b[1] - a[1]);
+    for (const [geometry, triangles] of ordered) {
       // Posting copies the attribute arrays; yield between geometries to keep frames flowing.
       await yieldToEventLoop();
       const { raw, transfer } = toRawGeometry(geometry, { forTransfer: true });

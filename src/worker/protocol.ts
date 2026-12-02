@@ -21,12 +21,32 @@ export interface PrepareAndSimplifyRequest {
   id: number;
   kind: 'prepareAndSimplify';
   geometry: RawGeometry;
+  /** Ratios simplified by this worker (may be empty when all levels go to helpers). */
   ratios: number[];
   options: CoreSimplifyOptions & PrepareOptions;
+  /**
+   * Ports to helper workers. After preparing, the worker posts a {@link SharedInputMessage}
+   * to each port so that helpers can simplify other levels in parallel.
+   */
+  shareWith: MessagePort[];
 }
 
+/** Simplify input that another worker prepares and sends through `port`. */
+export interface SimplifyFromPortRequest {
+  id: number;
+  kind: 'simplifyFromPort';
+  port: MessagePort;
+  ratios: number[];
+  options: CoreSimplifyOptions;
+}
+
+/** Message sent worker-to-worker through a `shareWith` port. */
+export type SharedInputMessage =
+  { ok: true; input: SimplifyInput; vertexCount: number } | { ok: false; error: string };
+
 /** Message sent from the main thread to a simplification worker. */
-export type SimplifyRequest = SimplifyArraysRequest | PrepareAndSimplifyRequest;
+export type SimplifyRequest =
+  SimplifyArraysRequest | PrepareAndSimplifyRequest | SimplifyFromPortRequest;
 
 /** Result of a {@link PrepareAndSimplifyRequest}. */
 export interface PreparedLevels {

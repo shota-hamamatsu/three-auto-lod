@@ -3,58 +3,124 @@ import {
   compactIndices,
   initSimplifier,
   simplifyArrays,
+  type CoreSimplifyOptions,
   type RawLevel,
+  type SimplifyInput,
 } from '../simplify/simplifyCore.js';
-import type { PreparedLevels, SimplifyRequest, SimplifyResponse } from './protocol.js';
+import type {
+  PreparedLevels,
+  SharedInputMessage,
+  SimplifyRequest,
+  SimplifyResponse,
+} from './protocol.js';
+
+type Handled = { response: SimplifyResponse; transfer: ArrayBuffer[] };
 
 /**
  * Processes one {@link SimplifyRequest}. Runs inside the worker, but is kept free of
  * worker globals so that it can be tested (and used as an in-process fallback).
  */
-export async function handleSimplifyRequest(
-  request: SimplifyRequest,
-): Promise<{ response: SimplifyResponse; transfer: ArrayBuffer[] }> {
+export async function handleSimplifyRequest(request: SimplifyRequest): Promise<Handled> {
   try {
     await initSimplifier();
-    if (request.kind === 'simplify') {
-      const vertexCount = request.input.positions.length / 3;
-      const levels = request.ratios.map((ratio) =>
-        compactIndices(simplifyArrays(request.input, ratio, request.options), vertexCount),
-      );
-      return {
-        response: { id: request.id, ok: true, result: levels },
-        transfer: levelBuffers(levels),
-      };
+    switch (request.kind) {
+      case 'simplify':
+        return levelsResponse(
+          request.id,
+          simplifyAll(
+            request.input,
+            request.input.positions.length / 3,
+            request.ratios,
+            request.options,
+          ),
+        );
+      case 'simplifyFromPort': {
+        const message = await receive(request.port);
+        if (!message.ok) throw new Error(message.error);
+        return levelsResponse(
+          request.id,
+          simplifyAll(message.input, message.vertexCount, request.ratios, request.options),
+        );
+      }
+      case 'prepareAndSimplify':
+        return prepareAndSimplify(request);
     }
-
-    const prepared = prepareArrays(request.geometry, request.options);
-    const levels = request.ratios.map((ratio) =>
-      compactIndices(simplifyArrays(prepared, ratio, request.options), prepared.vertexCount),
-    );
-    const result: PreparedLevels = {
-      levels,
-      ranges: prepared.ranges,
-      triangleCount: prepared.triangleCount,
-      vertexCount: prepared.vertexCount,
-      welded: prepared.welded,
-    };
-    const transfer = levelBuffers(levels);
-    if (prepared.welded) {
-      for (const a of Object.values(prepared.welded)) transfer.push(a.array.buffer as ArrayBuffer);
-    }
-    return { response: { id: request.id, ok: true, result }, transfer };
   } catch (error) {
+    if (request.kind === 'prepareAndSimplify') {
+      // Unblock helpers waiting for the prepared input.
+      broadcast(request.shareWith, { ok: false, error: messageOf(error) });
+    }
     return {
-      response: {
-        id: request.id,
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      },
+      response: { id: request.id, ok: false, error: messageOf(error) },
       transfer: [],
     };
   }
 }
 
-function levelBuffers(levels: readonly RawLevel[]): ArrayBuffer[] {
-  return levels.map((l) => l.indices.buffer as ArrayBuffer);
+function prepareAndSimplify(
+  request: Extract<SimplifyRequest, { kind: 'prepareAndSimplify' }>,
+): Handled {
+  const prepared = prepareArrays(request.geometry, request.options);
+  const input: SimplifyInput = {
+    indices: prepared.indices,
+    positions: prepared.positions,
+    attributes: prepared.attributes,
+    attributeStride: prepared.attributeStride,
+    attributeWeights: prepared.attributeWeights,
+    vertexLock: prepared.vertexLock,
+    ranges: prepared.ranges.map(({ start, count }) => ({ start, count })),
+  };
+  // Cloning for helpers happens here, on this worker thread (not on the main thread).
+  broadcast(request.shareWith, { ok: true, input, vertexCount: prepared.vertexCount });
+
+  const levels = simplifyAll(input, prepared.vertexCount, request.ratios, request.options);
+  const result: PreparedLevels = {
+    levels,
+    ranges: prepared.ranges,
+    triangleCount: prepared.triangleCount,
+    vertexCount: prepared.vertexCount,
+    welded: prepared.welded,
+  };
+  const transfer = levels.map((l) => l.indices.buffer as ArrayBuffer);
+  if (prepared.welded) {
+    for (const a of Object.values(prepared.welded)) transfer.push(a.array.buffer as ArrayBuffer);
+  }
+  return { response: { id: request.id, ok: true, result }, transfer };
+}
+
+function simplifyAll(
+  input: SimplifyInput,
+  vertexCount: number,
+  ratios: readonly number[],
+  options: CoreSimplifyOptions,
+): RawLevel[] {
+  return ratios.map((ratio) => compactIndices(simplifyArrays(input, ratio, options), vertexCount));
+}
+
+function levelsResponse(id: number, levels: RawLevel[]): Handled {
+  return {
+    response: { id, ok: true, result: levels },
+    transfer: levels.map((l) => l.indices.buffer as ArrayBuffer),
+  };
+}
+
+function broadcast(ports: readonly MessagePort[], message: SharedInputMessage): void {
+  for (const port of ports) {
+    port.postMessage(message);
+    port.close();
+  }
+}
+
+function receive(port: MessagePort): Promise<SharedInputMessage> {
+  return new Promise((resolve) => {
+    port.onmessage = (event: MessageEvent<SharedInputMessage>) => {
+      port.close();
+      resolve(event.data);
+    };
+    port.start();
+  });
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
