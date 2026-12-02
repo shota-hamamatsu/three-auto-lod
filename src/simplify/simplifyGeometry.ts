@@ -49,17 +49,25 @@ export function isSimplifiable(geometry: BufferGeometry): boolean {
  * With `forTransfer`, typed arrays that are views into a larger buffer (common with
  * GLTFLoader) are copied to their own buffer and listed in `transfer`, so that posting
  * to a worker does not clone the whole underlying buffer. Arrays that own their buffer
- * are left as-is (they are cloned by `postMessage`, the geometry keeps using them).
+ * are left as-is (they are cloned by `postMessage`, the geometry keeps using them),
+ * unless `transferOwned` is set: then they are transferred too and the geometry must not
+ * be used afterwards (for temporary geometries such as merged HLOD inputs).
  */
 export function toRawGeometry(
   geometry: BufferGeometry,
-  options: { forTransfer?: boolean } = {},
+  options: { forTransfer?: boolean; transferOwned?: boolean } = {},
 ): { raw: RawGeometry; transfer: ArrayBuffer[] } {
   const transfer: ArrayBuffer[] = [];
   const copies = new Map<TypedArray, TypedArray>();
   const own = <T extends TypedArray>(array: T): T => {
     if (!options.forTransfer) return array;
-    if (array.byteOffset === 0 && array.byteLength === array.buffer.byteLength) return array;
+    if (array.byteOffset === 0 && array.byteLength === array.buffer.byteLength) {
+      // Owned buffers are only transferred when the caller gives up the geometry.
+      if (options.transferOwned && !transfer.includes(array.buffer as ArrayBuffer)) {
+        transfer.push(array.buffer as ArrayBuffer);
+      }
+      return array;
+    }
     let copy = copies.get(array) as T | undefined;
     if (!copy) {
       copy = array.slice() as T;

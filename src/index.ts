@@ -9,7 +9,10 @@ export {
   type SimplifyRange,
 } from './simplify/simplifyCore.js';
 export {
+  compactVertices,
   prepareArrays,
+  rawAttributesOf,
+  type CompactedMesh,
   type PreparedArrays,
   type PreparedRange,
   type PrepareOptions,
@@ -54,3 +57,11 @@ export {
   type SimplifyWorkerPoolOptions,
   type WorkerLike,
 } from './worker/SimplifyWorkerPool.js';
+export { Hlod, isHlod, type HlodNode, type HlodSelection } from './hlod/Hlod.js';
+export {
+  buildHlod,
+  type BuildHlodOptions,
+  type HlodBuildResult,
+  type HlodBuildStats,
+} from './hlod/buildHlod.js';
+export { MaterialTable, mergeMeshes, type MergeItem } from './hlod/mergeMeshes.js';

@@ -1,0 +1,364 @@
+import {
+  ACESFilmicToneMapping,
+  Box3,
+  Color,
+  DirectionalLight,
+  Fog,
+  HemisphereLight,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import type { Material, Object3D } from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import Stats from 'three/addons/libs/stats.module.js';
+import * as lib from '../../src/index.js';
+import { buildHlod, SimplifyWorkerPool, type Hlod, type HlodBuildStats } from '../../src/index.js';
+import { createCity } from './cityScene.js';
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+const params = {
+  hlodEnabled: true,
+  pixelError: 2,
+  colorByDepth: false,
+  wireframe: false,
+  autoRotate: false,
+  citySize: 40,
+  maxMeshesPerLeaf: 16,
+  proxyErrorRatio: 0.01,
+  openFile: () => fileInput.click(),
+};
+
+const DEPTH_COLORS = [
+  '#e6194b',
+  '#f58231',
+  '#ffe119',
+  '#bfef45',
+  '#3cb44b',
+  '#42d4f4',
+  '#4363d8',
+  '#911eb4',
+  '#f032e6',
+  '#a9a9a9',
+  '#9a6324',
+  '#800000',
+];
+
+const hud = document.getElementById('hud') as HTMLDivElement;
+const fileInput = document.getElementById('file') as HTMLInputElement;
+
+const renderer = new WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new Scene();
+scene.background = new Color('#9fb8cc');
+scene.fog = new Fog('#9fb8cc', 400, 1500);
+scene.add(new HemisphereLight('#ffffff', '#5a6b4a', 1.6));
+const sun = new DirectionalLight('#ffffff', 2);
+sun.position.set(1, 2, 0.5);
+scene.add(sun);
+
+const ground = new Mesh(
+  new PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2),
+  new MeshStandardMaterial({ color: '#7d8c6a', roughness: 1 }),
+);
+ground.position.y = -0.01;
+scene.add(ground);
+
+const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 4000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const stats = new Stats();
+document.body.appendChild(stats.dom);
+
+const loader = new GLTFLoader()
+  .setDRACOLoader(
+    new DRACOLoader().setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/'),
+  )
+  .setMeshoptDecoder(MeshoptDecoder);
+
+const pool = new SimplifyWorkerPool();
+let source: Object3D | null = null;
+let sourceName = '';
+let hlod: Hlod | null = null;
+let buildStats: HlodBuildStats | null = null;
+let buildGeneration = 0;
+let status = '';
+
+// Main-thread blocking during the last build (Long Tasks API, independent of rAF throttling).
+const blocking = { measuring: false, longestTaskMs: 0, totalMs: 0 };
+const longTaskObserver = PerformanceObserver.supportedEntryTypes.includes('longtask')
+  ? new PerformanceObserver((list) => recordLongTasks(list.getEntries()))
+  : null;
+longTaskObserver?.observe({ type: 'longtask' });
+
+// ---------------------------------------------------------------------------
+// Building
+// ---------------------------------------------------------------------------
+
+async function rebuild(): Promise<void> {
+  if (!source) return;
+  const generation = ++buildGeneration;
+  status = 'Building HLOD ...';
+  await nextTask();
+  blocking.measuring = true;
+  blocking.longestTaskMs = 0;
+  blocking.totalMs = 0;
+
+  let result: Awaited<ReturnType<typeof buildHlod>>;
+  try {
+    result = await buildHlod(source, {
+      pool,
+      maxMeshesPerLeaf: params.maxMeshesPerLeaf,
+      proxyErrorRatio: params.proxyErrorRatio,
+      onProgress: (done, total) => {
+        if (generation === buildGeneration) status = `Building HLOD ... ${done}/${total} proxies`;
+      },
+    });
+  } finally {
+    await nextTask();
+    if (longTaskObserver) recordLongTasks(longTaskObserver.takeRecords());
+    blocking.measuring = false;
+  }
+  if (generation !== buildGeneration) {
+    disposeHlod(result.hlod);
+    return;
+  }
+
+  if (hlod) {
+    scene.remove(hlod);
+    disposeHlod(hlod);
+  }
+  hlod = result.hlod;
+  buildStats = result.stats;
+  status = '';
+  console.info('buildHlod stats', result.stats);
+  scene.add(hlod);
+  applyMaterials();
+}
+
+function disposeHlod(target: Hlod): void {
+  // Proxies own their geometry; originals share geometry with `source`.
+  for (const node of target.nodes) node.proxy?.geometry.dispose();
+}
+
+function loadCity(): void {
+  source = createCity(params.citySize);
+  sourceName = `generated city ${params.citySize}x${params.citySize}`;
+  frameCamera(params.citySize * 6);
+}
+
+async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
+  status = `Loading ${name} ...`;
+  const gltf = await loader.parseAsync(buffer, '');
+  source = gltf.scene;
+  sourceName = name;
+  const size = new Box3().setFromObject(source).getSize(new Vector3());
+  frameCamera(Math.max(size.x, size.z, 1));
+  await rebuild();
+}
+
+function frameCamera(extent: number): void {
+  camera.position.set(-extent * 0.45, extent * 0.06, -extent * 0.45);
+  controls.target.set(extent * 0.1, 0, extent * 0.1);
+  camera.far = Math.max(4000, extent * 4);
+  camera.updateProjectionMatrix();
+  controls.update();
+}
+
+// ---------------------------------------------------------------------------
+// View options
+// ---------------------------------------------------------------------------
+
+const depthMaterials = DEPTH_COLORS.map(
+  (c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.8 }),
+);
+const originalDebugMaterial = new MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 });
+const originalMaterials = new WeakMap<Mesh, Material | Material[]>();
+
+function applyMaterials(): void {
+  if (!hlod) return;
+  for (const node of hlod.nodes) {
+    if (node.proxy) {
+      const debug = depthMaterials[node.depth % depthMaterials.length] as Material;
+      node.proxy.material = params.colorByDepth ? hlod.materials.map(() => debug) : hlod.materials;
+    }
+    for (const mesh of node.originals) {
+      if (!originalMaterials.has(mesh)) originalMaterials.set(mesh, mesh.material);
+      mesh.material = params.colorByDepth
+        ? originalDebugMaterial
+        : (originalMaterials.get(mesh) as Material | Material[]);
+    }
+  }
+  const all = new Set<Material>([...hlod.materials, ...depthMaterials, originalDebugMaterial]);
+  for (const m of all) (m as MeshStandardMaterial).wireframe = params.wireframe;
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+
+function updateHud(): void {
+  const lines: string[] = [];
+  lines.push(`scene: ${sourceName}`);
+  if (status) lines.push(status);
+  if (buildStats && hlod) {
+    const s = buildStats;
+    const fmt = (n: number): string => n.toLocaleString();
+    lines.push(
+      `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
+      `build: ${(s.buildTimeMs / 1000).toFixed(2)} s on worker x${pool.size}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
+      `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
+      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls`,
+      'proxies per depth (whole scene):',
+      ...s.trianglesPerDepth.map(
+        (t, d) =>
+          `  d${String(d).padEnd(2)} ${fmt(t).padStart(10)} tris  ${String(s.drawCallsPerDepth[d] ?? 0).padStart(5)} calls`,
+      ),
+      '',
+    );
+    const sel = hlod.selection;
+    const info = renderer.info.render;
+    lines.push(
+      `rendered: ${fmt(info.triangles)} tris, ${info.calls} calls`,
+      `selected: ${sel.originals} originals, proxies ${
+        sel.proxiesPerDepth
+          .map((c, d) => (c ? `d${d}=${c}` : ''))
+          .filter(Boolean)
+          .join(' ') || '-'
+      }, culled nodes ${sel.culledNodes}`,
+    );
+  }
+  hud.textContent = lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// GUI & events
+// ---------------------------------------------------------------------------
+
+const requestRebuild = (): void => void rebuild().catch(reportError);
+const gui = new GUI();
+gui.add(params, 'openFile').name('Open .glb ...');
+gui.add(params, 'hlodEnabled').name('HLOD enabled');
+gui.add(params, 'pixelError', 0.25, 64, 0.25).name('pixel error');
+gui.add(params, 'colorByDepth').name('color by depth').onChange(applyMaterials);
+gui.add(params, 'wireframe').onChange(applyMaterials);
+gui.add(params, 'autoRotate').name('auto rotate');
+const build = gui.addFolder('Build');
+build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
+build
+  .add(params, 'citySize', 5, 100, 1)
+  .name('city N x N')
+  .onFinishChange(() => {
+    loadCity();
+    requestRebuild();
+  });
+build
+  .add(params, 'maxMeshesPerLeaf', 1, 128, 1)
+  .name('meshes per leaf')
+  .onFinishChange(requestRebuild);
+build
+  .add(params, 'proxyErrorRatio', 0.001, 0.1, 0.001)
+  .name('proxy error / radius')
+  .onFinishChange(requestRebuild);
+
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files?.[0];
+  if (file) void openFile(file);
+  fileInput.value = '';
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files[0];
+  if (file) void openFile(file);
+});
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+async function openFile(file: File): Promise<void> {
+  try {
+    await loadGlb(await file.arrayBuffer(), file.name);
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+Object.assign(window, {
+  hlodDebug: {
+    scene,
+    camera,
+    controls,
+    renderer,
+    params,
+    lib,
+    pool,
+    rebuild,
+    getHlod: () => hlod,
+    getStats: () => buildStats,
+    getBlocking: () => ({ ...blocking }),
+  },
+});
+
+let lastHud = 0;
+renderer.setAnimationLoop((time) => {
+  controls.autoRotate = params.autoRotate;
+  controls.update();
+  if (hlod) {
+    hlod.enabled = params.hlodEnabled;
+    hlod.pixelError = params.pixelError;
+    hlod.update(camera, window.innerHeight);
+  }
+  renderer.render(scene, camera);
+  stats.update();
+  if (time - lastHud > 250) {
+    updateHud();
+    lastHud = time;
+  }
+});
+
+loadCity();
+requestRebuild();
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
+}
+
+function recordLongTasks(entries: PerformanceEntryList): void {
+  if (!blocking.measuring) return;
+  for (const entry of entries) {
+    blocking.longestTaskMs = Math.max(blocking.longestTaskMs, entry.duration);
+    blocking.totalMs += entry.duration;
+  }
+}
+
+function reportError(error: unknown): void {
+  status = `Error: ${String(error)}`;
+  console.error(error);
+}

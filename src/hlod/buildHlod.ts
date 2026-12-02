@@ -1,0 +1,324 @@
+import {
+  Box3,
+  BufferAttribute,
+  BufferGeometry,
+  Float16BufferAttribute,
+  Matrix4,
+  Mesh,
+  Sphere,
+  Vector3,
+} from 'three';
+import type { Material, Object3D } from 'three';
+import type { WeldedAttribute } from '../simplify/prepareCore.js';
+import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
+import { countGeometryTriangles } from '../utils/countTriangles.js';
+import type { PreparedLevels } from '../worker/protocol.js';
+import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
+import { Hlod, type HlodNode } from './Hlod.js';
+import { MaterialTable, mergeMeshes, type MergeItem } from './mergeMeshes.js';
+
+export interface BuildHlodOptions extends SimplifyOptions {
+  /**
+   * Maximum number of meshes in a leaf node.
+   * @default 16
+   */
+  maxMeshesPerLeaf?: number;
+  /**
+   * Error budget of a proxy, as a fraction of its node's bounding-sphere radius.
+   * A proxy is simplified as far as this budget allows (small objects are dropped
+   * entirely once they are below it), like the geometric error of a 3D Tiles tile.
+   * Larger values give lighter proxies that switch in later (closer to the camera).
+   * @default 0.01
+   */
+  proxyErrorRatio?: number;
+  /**
+   * Proxies are not simplified below this fraction of their (merged) input triangles.
+   * @default 0 (only the error budget limits simplification)
+   */
+  minProxyRatio?: number;
+  /**
+   * Proxies are not simplified below this many triangles.
+   * @default 64
+   */
+  minProxyTriangles?: number;
+  /**
+   * Worker pool to simplify proxies in. A temporary pool is created when omitted.
+   */
+  pool?: SimplifyWorkerPool;
+  /** Called after each proxy has been generated. */
+  onProgress?: (done: number, total: number) => void;
+}
+
+export interface HlodBuildStats {
+  /** Meshes placed in the hierarchy. */
+  meshes: number;
+  /** Meshes ignored (skinned, instanced, batched, morph targets, invisible). */
+  skippedMeshes: number;
+  nodes: number;
+  leaves: number;
+  /** Depth of the deepest node (root = 0). */
+  depth: number;
+  originalTriangles: number;
+  /** Total proxy triangles per depth (the whole scene at that depth). */
+  trianglesPerDepth: number[];
+  /** Total proxy draw calls (material groups) per depth. */
+  drawCallsPerDepth: number[];
+  /** Time spent merging meshes on the main thread, in milliseconds. */
+  mergeTimeMs: number;
+  buildTimeMs: number;
+}
+
+export interface HlodBuildResult {
+  hlod: Hlod;
+  stats: HlodBuildStats;
+}
+
+interface Item {
+  mesh: Mesh;
+  /** Mesh transform relative to the HLOD root. */
+  matrix: Matrix4;
+  box: Box3;
+  center: Vector3;
+}
+
+/**
+ * Builds a hierarchical LoD for all meshes under `root`.
+ *
+ * The meshes are partitioned into a binary hierarchy (median split along the longest axis
+ * of the mesh centers). Every node gets a proxy: the merged representation of its children
+ * (original meshes for leaves, child proxies otherwise), simplified in a worker and
+ * compacted to its own vertex buffers. Proxies are built bottom-up, all nodes of a depth
+ * in parallel.
+ *
+ * The input is not modified: originals in the result are clones sharing geometry and
+ * materials. Non-mesh objects (lights, cameras, ...) are not carried over.
+ */
+export async function buildHlod(
+  root: Object3D,
+  options: BuildHlodOptions = {},
+): Promise<HlodBuildResult> {
+  const startTime = performance.now();
+  const maxPerLeaf = Math.max(1, options.maxMeshesPerLeaf ?? 16);
+  const errorRatio = options.proxyErrorRatio ?? 0.01;
+  const minRatio = options.minProxyRatio ?? 0;
+  const minProxyTriangles = options.minProxyTriangles ?? 64;
+
+  root.updateMatrixWorld(true);
+  const inverseRoot = new Matrix4().copy(root.matrixWorld).invert();
+  const items: Item[] = [];
+  let skippedMeshes = 0;
+  let originalTriangles = 0;
+  root.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const mesh = object as Mesh;
+    if (!isSupported(mesh)) {
+      skippedMeshes++;
+      return;
+    }
+    const geometry = mesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const matrix = new Matrix4().multiplyMatrices(inverseRoot, mesh.matrixWorld);
+    const box = (geometry.boundingBox as Box3).clone().applyMatrix4(matrix);
+    items.push({ mesh, matrix, box, center: box.getCenter(new Vector3()) });
+    originalTriangles += countGeometryTriangles(geometry);
+  });
+
+  const nodes: HlodNode[] = [];
+  const nodeItems = new Map<HlodNode, Item[]>();
+  const rootNode = partition(items, 0, maxPerLeaf, nodes, nodeItems);
+
+  // Originals: clones with their transform relative to the HLOD root.
+  for (const [node, list] of nodeItems) {
+    node.originals = list.map(({ mesh, matrix }) => {
+      const clone = mesh.clone(false);
+      clone.matrixAutoUpdate = false;
+      clone.matrix.copy(matrix);
+      clone.matrixWorldNeedsUpdate = true;
+      return clone;
+    });
+  }
+
+  const table = new MaterialTable();
+  const pool = options.pool ?? new SimplifyWorkerPool();
+  const depth = nodes.reduce((max, n) => Math.max(max, n.depth), 0);
+  let mergeTimeMs = 0;
+  let done = 0;
+  options.onProgress?.(0, nodes.length);
+
+  try {
+    for (let d = depth; d >= 0; d--) {
+      const jobs: Promise<void>[] = [];
+      for (const node of nodes.filter((n) => n.depth === d)) {
+        await yieldToEventLoop();
+        const mergeStart = performance.now();
+        const inputs: MergeItem[] =
+          node.children.length === 0
+            ? node.originals.map((m) => ({
+                geometry: m.geometry,
+                matrix: m.matrix,
+                material: m.material,
+              }))
+            : node.children
+                .filter((c) => c.proxy)
+                .map((c) => ({
+                  geometry: (c.proxy as Mesh).geometry,
+                  matrix: null,
+                  material: table.list,
+                }));
+        const merged = mergeMeshes(inputs, table);
+        const inputTriangles = countGeometryTriangles(merged);
+        // Simplify down to the floor; the error budget decides where it actually stops.
+        const target = Math.max(minProxyTriangles, Math.floor(inputTriangles * minRatio));
+        const budget = node.sphere.radius * errorRatio;
+        const { raw, transfer } = toRawGeometry(merged, { forTransfer: true, transferOwned: true });
+        mergeTimeMs += performance.now() - mergeStart;
+
+        const childError = Math.max(0, ...node.children.map((c) => c.error));
+        jobs.push(
+          pool
+            .prepareAndSimplify(
+              raw,
+              [Math.min(1, target / Math.max(1, inputTriangles))],
+              {
+                ...options,
+                // An unbounded error lets Prune drop whole objects even for mild targets.
+                maxError: budget,
+                compact: true,
+              },
+              transfer,
+            )
+            .then((result) => {
+              node.proxy = createProxy(result, node, table.list);
+              node.error = childError + (result.levels[0]?.error ?? 0);
+              options.onProgress?.(++done, nodes.length);
+            }),
+        );
+      }
+      await Promise.all(jobs);
+    }
+  } finally {
+    if (!options.pool) pool.dispose();
+  }
+
+  const trianglesPerDepth = new Array<number>(depth + 1).fill(0);
+  const drawCallsPerDepth = new Array<number>(depth + 1).fill(0);
+  for (const node of nodes) {
+    if (!node.proxy) continue;
+    trianglesPerDepth[node.depth] =
+      (trianglesPerDepth[node.depth] ?? 0) + countGeometryTriangles(node.proxy.geometry);
+    drawCallsPerDepth[node.depth] =
+      (drawCallsPerDepth[node.depth] ?? 0) + node.proxy.geometry.groups.length;
+  }
+
+  const hlod = new Hlod(rootNode, table.list);
+  hlod.name = root.name ? `${root.name} (HLOD)` : 'HLOD';
+  return {
+    hlod,
+    stats: {
+      meshes: items.length,
+      skippedMeshes,
+      nodes: nodes.length,
+      leaves: nodes.filter((n) => n.children.length === 0).length,
+      depth,
+      originalTriangles,
+      trianglesPerDepth,
+      drawCallsPerDepth,
+      mergeTimeMs,
+      buildTimeMs: performance.now() - startTime,
+    },
+  };
+}
+
+function isSupported(mesh: Mesh): boolean {
+  const flags = mesh as Partial<
+    Record<'isSkinnedMesh' | 'isInstancedMesh' | 'isBatchedMesh', boolean>
+  >;
+  if (flags.isSkinnedMesh || flags.isInstancedMesh || flags.isBatchedMesh) return false;
+  if (!mesh.visible) return false;
+  const geometry = mesh.geometry;
+  if (Object.keys(geometry.morphAttributes).length > 0) return false;
+  return geometry.getAttribute('position') !== undefined;
+}
+
+/** Median split along the longest axis of the item centers. */
+function partition(
+  items: Item[],
+  depth: number,
+  maxPerLeaf: number,
+  nodes: HlodNode[],
+  leafItems: Map<HlodNode, Item[]>,
+): HlodNode {
+  const box = new Box3();
+  for (const item of items) box.union(item.box);
+  const node: HlodNode = {
+    depth,
+    box,
+    sphere: box.getBoundingSphere(new Sphere()),
+    error: 0,
+    proxy: null,
+    children: [],
+    originals: [],
+  };
+  nodes.push(node);
+
+  if (items.length <= maxPerLeaf) {
+    leafItems.set(node, items);
+    return node;
+  }
+  const centers = new Box3();
+  for (const item of items) centers.expandByPoint(item.center);
+  const size = centers.getSize(new Vector3());
+  const axis = size.x >= size.y && size.x >= size.z ? 'x' : size.y >= size.z ? 'y' : 'z';
+  const sorted = [...items].sort((a, b) => a.center[axis] - b.center[axis]);
+  const half = Math.ceil(sorted.length / 2);
+  node.children = [
+    partition(sorted.slice(0, half), depth + 1, maxPerLeaf, nodes, leafItems),
+    partition(sorted.slice(half), depth + 1, maxPerLeaf, nodes, leafItems),
+  ];
+  return node;
+}
+
+function createProxy(result: PreparedLevels, node: HlodNode, materials: Material[]): Mesh {
+  const level = result.levels[0];
+  const attributes = result.levelAttributes?.[0];
+  if (!level || !attributes) throw new Error('Worker did not return a compacted proxy.');
+
+  const geometry = new BufferGeometry();
+  for (const [name, a] of Object.entries(attributes)) geometry.setAttribute(name, toAttribute(a));
+  geometry.setIndex(new BufferAttribute(level.indices, 1));
+  let offset = 0;
+  result.ranges.forEach((range, i) => {
+    const count = level.rangeCounts[i] ?? 0;
+    if (count > 0) geometry.addGroup(offset, count, range.materialIndex ?? 0);
+    offset += count;
+  });
+  geometry.boundingBox = node.box.clone();
+  geometry.boundingSphere = node.sphere.clone();
+
+  const proxy = new Mesh(geometry, materials);
+  proxy.name = `hlod-proxy-d${node.depth}`;
+  proxy.matrixAutoUpdate = false;
+  proxy.visible = false;
+  return proxy;
+}
+
+function toAttribute(a: WeldedAttribute): BufferAttribute {
+  return a.float16
+    ? new Float16BufferAttribute(a.array as Uint16Array, a.itemSize, a.normalized)
+    : new BufferAttribute(a.array, a.itemSize, a.normalized);
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof MessageChannel === 'undefined') {
+      setTimeout(resolve, 0);
+      return;
+    }
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+}

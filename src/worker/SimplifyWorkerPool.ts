@@ -159,16 +159,18 @@ export class SimplifyWorkerPool {
   prepareAndSimplify(
     geometry: RawGeometry,
     ratios: readonly number[],
-    options: CoreSimplifyOptions & PrepareOptions = {},
+    options: CoreSimplifyOptions & PrepareOptions & { compact?: boolean } = {},
     transfer: readonly ArrayBuffer[] = [],
   ): Promise<PreparedLevels> {
+    const compact = options.compact ?? false;
     const coreOptions = pickOptions(options);
     const prepareOptions = {
       ...coreOptions,
       ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
       ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
     };
-    const parallel = estimateTriangles(geometry) >= this.parallelLevelsMinTriangles;
+    // Compaction needs the raw attributes, which only the preparing worker has.
+    const parallel = !compact && estimateTriangles(geometry) >= this.parallelLevelsMinTriangles;
     // Ratio indices handled by each worker; filled in by split().
     let groups: number[][] = [];
 
@@ -184,6 +186,7 @@ export class SimplifyWorkerPool {
             ratios: (groups[0] ?? []).map((i) => ratios[i] as number),
             options: prepareOptions,
             shareWith: channels.map((c) => c.port1),
+            compact,
           },
           transfer: [...transfer, ...channels.map((c) => c.port1)],
         };

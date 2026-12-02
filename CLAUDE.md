@@ -17,7 +17,7 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 | 段階 | 方式                                                                                         | 状態           |
 | ---- | -------------------------------------------------------------------------------------------- | -------------- |
 | A    | メッシュ単位の離散 LoD（meshoptimizer で簡略化 → `THREE.LOD` 相当で切替）                    | PoC 対象       |
-| B    | HLOD（空間分割 + 遠景はまとめて簡略化）。大規模時は 3D Tiles 出力 + 3DTilesRendererJS も検討 | 後続           |
+| B    | HLOD（空間分割 + 遠景はまとめて簡略化）。大規模時は 3D Tiles 出力 + 3DTilesRendererJS も検討 | PoC 済み       |
 | C    | クラスタ LoD（Nanite 風, meshoptimizer `clusterlod`, WebGPU）                                | 将来オプション |
 
 注意点:
@@ -100,11 +100,52 @@ PoC で分かったこと:
 - 隠れたタブでは `requestAnimationFrame` が間引かれるため、メインスレッドのブロック計測は
   フレーム間隔ではなく Long Tasks API で行う（ビューアの HUD もそうしている）。
 
+### HLOD（段階 B, `src/hlod/`）
+
+小さなメッシュが大量にあるシーン（街並み、プラント等）向け。メッシュ単位 LoD では draw call が減らないので、
+遠くの領域を「結合 + 簡略化した代理メッシュ（proxy）」1 つで描く。
+
+処理の流れ: `buildHlod(root, { pool })` → 毎フレーム `hlod.update(camera, viewportHeight)` → `renderer.render`
+
+- `buildHlod.ts`: 構築。
+  - 分割: メッシュ中心のバウンディングボックスの最長軸で中央値分割する 2 分木。葉は最大 `maxMeshesPerLeaf` 個。
+  - proxy: 各ノードで子の表現（葉 = 元メッシュ、内部 = 子の proxy）を `mergeMeshes` で結合し、Worker で簡略化。
+    下の階層から順に、同じ深さのノードは並列に作る。結果は `compact` で **proxy 専用の小さな頂点バッファ** にする
+    （結合入力の頂点を参照し続けるとメモリが深さ倍になるため）。
+  - **誤差予算**: proxy は「ノード半径 × `proxyErrorRatio`（既定 0.01）」の誤差まで簡略化する（三角形比率ではない）。
+    3D Tiles の geometric error と同じ考え方。`maxError` を与えないと meshoptimizer の `Prune` が
+    軽い目標でもオブジェクトを丸ごと消して誤差が跳ね上がる（実測: 比率 0.5 で誤差 2.26 → 予算方式で 0.11）。
+  - ノードの誤差 = 子の誤差の最大 + 自分の簡略化誤差（根に向かって単調増加）。
+  - 元メッシュは clone（geometry / material 共有）を HLOD ルートからの相対行列で配置する。入力は変更しない。
+    Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
+- `mergeMeshes.ts`: 結合（メインスレッド）。行列で座標と法線を変換（鏡映変換では巻き順を反転）、
+  `normal` / `uv` / `color` は全入力が持つときだけ残す。三角形をマテリアル順に並べ、`MaterialTable`
+  （HLOD 全体で共有するマテリアル配列）の番号で group を作る → proxy は **マテリアル数ぶんの draw call**。
+- `Hlod.ts`: 実行時。ルートから辿り、proxy の誤差がノード球の最近点で `pixelError` px 以下ならその proxy を表示、
+  そうでなければ子へ（葉なら元メッシュ）。視錐台外のノードは丸ごとスキップ。ワールドスケールも考慮。
+  毎フレーム全ノードの `visible` を書き換える単純な実装（ノード数に比例）。
+
+HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 183 万三角形, 7 マテリアル, RTX 4060）:
+
+- 構築: 1,023 proxy を約 0.9 秒（Worker x4）。メインスレッドでの結合は合計約 0.36 秒だが、
+  ノードごとに分けて yield しているため 50ms 超の Long Task は 0 件。
+- 描画（`update` + render + GPU 同期の 1 フレーム）:
+  俯瞰 11.5 ms / 5,650 calls → 1.3 ms / 129 calls、斜め上 13.2 ms → 2.4 ms / 474 calls、
+  地上近く 13.4 ms / 4,003 calls → 7.3 ms / 1,022 calls。
+- 見た目: HLOD なしとの画素差（RGB 差 > 30）は pixelError 2 で 0.13%、8 でも 0.22%。
+- 既知の制限:
+  - 隣接ノードの proxy は独立に簡略化するため、地形のような **連続した面** を分割すると境界に隙間が出うる
+    （今回の街のような独立オブジェクトの集まりでは問題にならない）。
+  - 葉の proxy はマテリアル数が多いと draw call が減りにくい（マテリアルのテクスチャアトラス化 /
+    頂点カラー化は未実装）。
+  - 結合はメインスレッドで行う（ノード単位に分割済み）。巨大な葉があると長いタスクになりうる。
+  - 切り替え時のポップ（クロスフェード等）は未対策。
+
 ## コマンド
 
 ```sh
 npm install          # 依存関係のインストール
-npm run dev          # examples/ の開発サーバ（Vite, http://localhost:5173/gltf/）
+npm run dev          # examples/ の開発サーバ（Vite, http://localhost:5173/gltf/ , /hlod/）
 npm run build        # dist/ へビルド（tsconfig.build.json）
 npm run build:examples # examples を dist-examples/ へ静的ビルド（Worker のバンドル確認用）
 npm run typecheck    # 型チェック（src + test）
@@ -125,9 +166,10 @@ npm run check        # typecheck + lint + format:check + test（コミット前�
 src/            ライブラリ本体（公開 API は src/index.ts から export）
 test/           テスト（three.js と同様に src の外に置く）
   └ src と同じ階層構造をミラーする（src/utils/foo.ts → test/utils/foo.test.ts）
-examples/       動作確認用ページ（Vite の root。ライブラリは ../../src/index.js から直接 import）
-  └ gltf/       glTF PoC ビューア
   └ helpers/    テスト用ヘルパー（FakeWorker など。*.test.ts ではないので実行対象外）
+examples/       動作確認用ページ（Vite の root。ライブラリは ../../src/index.js から直接 import）
+  └ gltf/       glTF PoC ビューア（メッシュ単位 LoD）
+  └ hlod/       HLOD PoC ビューア（生成した街）
 dist/           ビルド成果物（git 管理外）
 dist-examples/  examples の静的ビルド（git 管理外）
 ```
@@ -143,6 +185,15 @@ dist-examples/  examples の静的ビルド（git 管理外）
 - 画面左下に、ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task の最長 / 合計）、
   レベル別の三角形数、実際に描画された三角形数 / draw call、使用中のレベル分布を表示する。
 - ブラウザのコンソールから `window.lodDebug` で scene / camera / LoD の一覧を参照できる。
+
+### HLOD PoC ビューア（examples/hlod）
+
+- 起動時に街（建物・屋根・木）を生成して HLOD を構築する。`.glb` の読み込みも可（メッシュ数の多いモデル向け）。
+- GUI: HLOD の on/off、pixel error、深さ別の色分け（元メッシュは白）、ワイヤーフレーム、
+  街のサイズ、葉あたりのメッシュ数、proxy の誤差予算（半径比）、再ビルド。
+- HUD: 構築時間 / メインスレッドでの結合時間 / Long Task、深さ別の proxy 三角形数と draw call、
+  実際の描画量、選択状況（元メッシュ数、深さ別 proxy 数、カリングされたノード数）。
+- コンソールから `window.hlodDebug`（scene / camera / `getHlod()` / `lib` など）を参照できる。
 
 ## コーディング規約
 

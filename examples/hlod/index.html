@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HLOD PoC</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #9fb8cc;
+      }
+      #hud {
+        position: fixed;
+        left: 8px;
+        bottom: 8px;
+        padding: 8px 10px;
+        font:
+          12px/1.4 ui-monospace,
+          Consolas,
+          monospace;
+        color: #e8e8e8;
+        background: rgb(0 0 0 / 0.65);
+        border-radius: 4px;
+        white-space: pre;
+        pointer-events: none;
+      }
+      #file {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="hud"></div>
+    <input id="file" type="file" accept=".glb,.gltf" />
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

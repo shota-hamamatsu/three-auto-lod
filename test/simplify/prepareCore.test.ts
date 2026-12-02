@@ -8,7 +8,12 @@ import {
   SphereGeometry,
 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { decode, prepareArrays, type RawAttribute } from '../../src/simplify/prepareCore.js';
+import {
+  compactVertices,
+  decode,
+  prepareArrays,
+  type RawAttribute,
+} from '../../src/simplify/prepareCore.js';
 import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 
 const raw = (array: RawAttribute['array'], itemSize: number, extra: Partial<RawAttribute> = {}) =>
@@ -139,5 +144,23 @@ describe('toRawGeometry', () => {
     const { raw: r, transfer } = toRawGeometry(geometry, { forTransfer: true });
     const cloned = structuredClone(r, { transfer });
     expect(prepareArrays(cloned).triangleCount).toBe(prepareArrays(r).triangleCount);
+  });
+});
+
+describe('compactVertices', () => {
+  it('keeps only referenced vertices in first-use order', () => {
+    const positions = new Float32Array([0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3]);
+    const colors = new Uint8Array([10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42]);
+    const result = compactVertices(new Uint32Array([3, 1, 3]), {
+      position: raw(positions, 3),
+      color: raw(colors, 3, { normalized: true }),
+    });
+    expect(result.vertexCount).toBe(2);
+    expect(result.indices).toBeInstanceOf(Uint16Array);
+    expect(Array.from(result.indices)).toEqual([0, 1, 0]);
+    expect(Array.from(result.attributes.position!.array)).toEqual([3, 3, 3, 1, 1, 1]);
+    expect(result.attributes.color!.array).toBeInstanceOf(Uint8Array);
+    expect(Array.from(result.attributes.color!.array)).toEqual([40, 41, 42, 20, 21, 22]);
+    expect(result.attributes.color!.normalized).toBe(true);
   });
 });

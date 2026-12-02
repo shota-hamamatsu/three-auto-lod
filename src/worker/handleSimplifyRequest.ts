@@ -1,4 +1,4 @@
-import { prepareArrays } from '../simplify/prepareCore.js';
+import { compactVertices, prepareArrays, rawAttributesOf } from '../simplify/prepareCore.js';
 import {
   compactIndices,
   initSimplifier,
@@ -7,6 +7,7 @@ import {
   type RawLevel,
   type SimplifyInput,
 } from '../simplify/simplifyCore.js';
+import type { CompactedMesh } from '../simplify/prepareCore.js';
 import type {
   PreparedLevels,
   SharedInputMessage,
@@ -73,17 +74,30 @@ function prepareAndSimplify(
   // Cloning for helpers happens here, on this worker thread (not on the main thread).
   broadcast(request.shareWith, { ok: true, input, vertexCount: prepared.vertexCount });
 
-  const levels = simplifyAll(input, prepared.vertexCount, request.ratios, request.options);
+  let levels = simplifyAll(input, prepared.vertexCount, request.ratios, request.options);
+  let levelAttributes: PreparedLevels['levelAttributes'] = null;
+  if (request.compact) {
+    const source = prepared.welded ? rawAttributesOf(prepared.welded) : request.geometry.attributes;
+    const compacted = levels.map((level) => compactVertices(level.indices, source));
+    levels = levels.map((level, i) => ({
+      ...level,
+      indices: (compacted[i] as CompactedMesh).indices,
+    }));
+    levelAttributes = compacted.map((c) => c.attributes);
+  }
+  const welded = request.compact ? null : prepared.welded;
   const result: PreparedLevels = {
     levels,
     ranges: prepared.ranges,
     triangleCount: prepared.triangleCount,
     vertexCount: prepared.vertexCount,
-    welded: prepared.welded,
+    welded,
+    levelAttributes,
   };
   const transfer = levels.map((l) => l.indices.buffer as ArrayBuffer);
-  if (prepared.welded) {
-    for (const a of Object.values(prepared.welded)) transfer.push(a.array.buffer as ArrayBuffer);
+  for (const set of [welded, ...(levelAttributes ?? [])]) {
+    if (!set) continue;
+    for (const a of Object.values(set)) transfer.push(a.array.buffer as ArrayBuffer);
   }
   return { response: { id: request.id, ok: true, result }, transfer };
 }

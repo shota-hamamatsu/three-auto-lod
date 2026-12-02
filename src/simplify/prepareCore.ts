@@ -272,20 +272,7 @@ function weld(attributes: Record<string, RawAttribute>): {
   }
 
   const welded: Record<string, WeldedAttribute> = {};
-  for (const [name, a] of list) {
-    const Ctor = a.array.constructor as new (length: number) => TypedArray;
-    const out = new Ctor(unique.length * a.itemSize);
-    unique.forEach((v, u) => {
-      const base = a.offset + v * a.stride;
-      for (let c = 0; c < a.itemSize; c++) out[u * a.itemSize + c] = a.array[base + c] as number;
-    });
-    welded[name] = {
-      array: out,
-      itemSize: a.itemSize,
-      normalized: a.normalized,
-      float16: a.float16,
-    };
-  }
+  for (const [name, a] of list) welded[name] = gather(a, unique);
   return { remap, attributes: welded };
 }
 
@@ -330,4 +317,63 @@ function lockSharedVertices(
     }
   });
   return lock;
+}
+
+/** Result of {@link compactVertices}. */
+export interface CompactedMesh {
+  /** Indices into the compacted vertices (16 bit when possible). */
+  indices: Uint16Array | Uint32Array;
+  /** Only the vertices referenced by the indices, in first-use order. */
+  attributes: Record<string, WeldedAttribute>;
+  vertexCount: number;
+}
+
+/**
+ * Keeps only the vertices referenced by `indices` (in first-use order, which is also
+ * cache-friendly) and copies their attributes into new, de-interleaved arrays.
+ * Used for proxies, which must not keep the vertex data of the merged input alive.
+ */
+export function compactVertices(
+  indices: Uint16Array | Uint32Array,
+  attributes: Record<string, RawAttribute>,
+): CompactedMesh {
+  const count = (attributes.position as RawAttribute).count;
+  const remap = new Int32Array(count).fill(-1);
+  const order: number[] = [];
+  const remapped = new Uint32Array(indices.length);
+  for (let i = 0; i < indices.length; i++) {
+    const v = indices[i] as number;
+    let n = remap[v] as number;
+    if (n === -1) {
+      n = order.length;
+      remap[v] = n;
+      order.push(v);
+    }
+    remapped[i] = n;
+  }
+  const compacted: Record<string, WeldedAttribute> = {};
+  for (const [name, a] of Object.entries(attributes)) compacted[name] = gather(a, order);
+  return {
+    indices: order.length <= 65535 ? Uint16Array.from(remapped) : remapped,
+    attributes: compacted,
+    vertexCount: order.length,
+  };
+}
+
+/** Wraps welded / compacted attributes as raw attributes. */
+export function rawAttributesOf(
+  attributes: Record<string, WeldedAttribute>,
+): Record<string, RawAttribute> {
+  return Object.fromEntries(Object.entries(attributes).map(([n, a]) => [n, rawFromWelded(a)]));
+}
+
+/** Copies the given vertices of `a` into a new de-interleaved array of the same type. */
+function gather(a: RawAttribute, vertices: readonly number[]): WeldedAttribute {
+  const Ctor = a.array.constructor as new (length: number) => TypedArray;
+  const out = new Ctor(vertices.length * a.itemSize);
+  vertices.forEach((v, u) => {
+    const base = a.offset + v * a.stride;
+    for (let c = 0; c < a.itemSize; c++) out[u * a.itemSize + c] = a.array[base + c] as number;
+  });
+  return { array: out, itemSize: a.itemSize, normalized: a.normalized, float16: a.float16 };
 }

@@ -19,6 +19,7 @@ export default defineConfig({
       input: {
         index: page('./examples/index.html'),
         gltf: page('./examples/gltf/index.html'),
+        hlod: page('./examples/hlod/index.html'),
       },
     },
   },
