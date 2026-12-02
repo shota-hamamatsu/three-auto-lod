@@ -66,9 +66,19 @@ export {
 } from './hlod/buildHlod.js';
 export {
   MaterialTable,
+  materialRank,
   mergeMeshes,
   type MergeItem,
   type MergeOptions,
   type VertexColorBake,
 } from './hlod/mergeMeshes.js';
-export { averageTextureColor, bakedColorOf, canBakeMaterial } from './hlod/bakeMaterial.js';
+export {
+  analyzeTexture,
+  averageTextureColor,
+  bakedColorOf,
+  canBakeMaterial,
+  textureDetailError,
+  textureDetailSize,
+  uvWorldScale,
+  type TextureAnalysis,
+} from './hlod/bakeMaterial.js';

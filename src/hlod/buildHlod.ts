@@ -16,8 +16,14 @@ import { countGeometryTriangles } from '../utils/countTriangles.js';
 import type { PreparedLevels } from '../worker/protocol.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { Hlod, type HlodNode } from './Hlod.js';
-import { bakedColorOf } from './bakeMaterial.js';
-import { MaterialTable, mergeMeshes, type MergeItem, type VertexColorBake } from './mergeMeshes.js';
+import { bakedColorOf, textureDetailError } from './bakeMaterial.js';
+import {
+  MaterialTable,
+  materialRank,
+  mergeMeshes,
+  type MergeItem,
+  type VertexColorBake,
+} from './mergeMeshes.js';
 
 export interface BuildHlodOptions extends SimplifyOptions {
   /**
@@ -57,6 +63,15 @@ export interface BuildHlodOptions extends SimplifyOptions {
    */
   bakeTextures?: boolean;
   /**
+   * With baked textures, the lost texture detail is added to the proxy error: the
+   * world-space size of the texture's mip texels at the first mip level whose contrast
+   * (difference to the average color, linear units) is at most this value. Proxies of
+   * detailed textures therefore switch in only once that detail is below `pixelError`.
+   * `Infinity` ignores texture detail (error is purely geometric).
+   * @default 0.02
+   */
+  textureDetailTolerance?: number;
+  /**
    * Worker pool to simplify proxies in. A temporary pool is created when omitted.
    */
   pool?: SimplifyWorkerPool;
@@ -76,14 +91,21 @@ export interface HlodBuildStats {
   originalTriangles: number;
   /** Total proxy triangles per depth (the whole scene at that depth). */
   trianglesPerDepth: number[];
-  /** Total proxy draw calls (material groups) per depth. */
+  /** Total proxy draw calls per depth, using the baked variant where there is one. */
   drawCallsPerDepth: number[];
+  /** Total draw calls per depth of the textured (per-material) proxy variants. */
+  texturedDrawCallsPerDepth: number[];
   /** Time spent merging meshes on the main thread, in milliseconds. */
   mergeTimeMs: number;
   /** Distinct materials folded into proxy vertex colors. */
   bakedMaterials: number;
   /** Of those, materials with a color map baked as its average color. */
   bakedTexturedMaterials: number;
+  /**
+   * Nodes whose baked proxy has a larger error than the textured one because of lost
+   * texture detail (the baked proxy switches in farther away).
+   */
+  textureLimitedNodes: number;
   buildTimeMs: number;
 }
 
@@ -167,6 +189,10 @@ export async function buildHlod(
       : undefined;
   const bakedMaterials = bake?.count ?? 0;
   const bakedTexturedMaterials = bake?.textured ?? 0;
+  const textureTolerance = options.textureDetailTolerance ?? 0.02;
+  const measureTextures =
+    bake !== undefined && bakedTexturedMaterials > 0 && Number.isFinite(textureTolerance);
+  let textureLimitedNodes = 0;
   const pool = options.pool ?? new SimplifyWorkerPool();
   const depth = nodes.reduce((max, n) => Math.max(max, n.depth), 0);
   let mergeTimeMs = 0;
@@ -192,8 +218,11 @@ export async function buildHlod(
                   geometry: (c.proxy as Mesh).geometry,
                   matrix: null,
                   material: table.list,
+                  colorsBaked: true,
                 }));
-        const merged = mergeMeshes(inputs, table, { bake: bake?.bake });
+        // Per-material groups (textures intact) with baked vertex colors: the same buffers
+        // serve the textured proxy and, with other groups, the one-draw-call baked proxy.
+        const merged = mergeMeshes(inputs, table, { bake: bake?.bake, keepMaterialGroups: true });
         const inputTriangles = countGeometryTriangles(merged);
         // Simplify down to the floor; the error budget decides where it actually stops.
         const target = Math.max(minProxyTriangles, Math.floor(inputTriangles * minRatio));
@@ -202,6 +231,12 @@ export async function buildHlod(
         mergeTimeMs += performance.now() - mergeStart;
 
         const childError = Math.max(0, ...node.children.map((c) => c.error));
+        node.textureError =
+          node.children.length > 0
+            ? Math.max(0, ...node.children.map((c) => c.textureError))
+            : measureTextures && bake
+              ? leafTextureError(node.originals, bake.bake, textureTolerance)
+              : 0;
         jobs.push(
           pool
             .prepareAndSimplify(
@@ -217,7 +252,10 @@ export async function buildHlod(
             )
             .then((result) => {
               node.proxy = createProxy(result, node, table.list);
+              node.bakedProxy = bake ? applyBakeLayouts(node.proxy, bake.bake, table) : null;
               node.error = childError + (result.levels[0]?.error ?? 0);
+              node.bakedError = Math.max(node.error, node.textureError);
+              if (node.bakedProxy && node.textureError > node.error) textureLimitedNodes++;
               options.onProgress?.(++done, nodes.length);
             }),
         );
@@ -230,12 +268,16 @@ export async function buildHlod(
 
   const trianglesPerDepth = new Array<number>(depth + 1).fill(0);
   const drawCallsPerDepth = new Array<number>(depth + 1).fill(0);
+  const texturedDrawCallsPerDepth = new Array<number>(depth + 1).fill(0);
   for (const node of nodes) {
     if (!node.proxy) continue;
+    const cheapest = node.bakedProxy ?? node.proxy;
     trianglesPerDepth[node.depth] =
       (trianglesPerDepth[node.depth] ?? 0) + countGeometryTriangles(node.proxy.geometry);
     drawCallsPerDepth[node.depth] =
-      (drawCallsPerDepth[node.depth] ?? 0) + node.proxy.geometry.groups.length;
+      (drawCallsPerDepth[node.depth] ?? 0) + cheapest.geometry.groups.length;
+    texturedDrawCallsPerDepth[node.depth] =
+      (texturedDrawCallsPerDepth[node.depth] ?? 0) + node.proxy.geometry.groups.length;
   }
 
   const hlod = new Hlod(rootNode, table.list);
@@ -251,9 +293,11 @@ export async function buildHlod(
       originalTriangles,
       trianglesPerDepth,
       drawCallsPerDepth,
+      texturedDrawCallsPerDepth,
       mergeTimeMs,
       bakedMaterials,
       bakedTexturedMaterials,
+      textureLimitedNodes,
       buildTimeMs: performance.now() - startTime,
     },
   };
@@ -285,7 +329,10 @@ function partition(
     box,
     sphere: box.getBoundingSphere(new Sphere()),
     error: 0,
+    textureError: 0,
+    bakedError: 0,
     proxy: null,
+    bakedProxy: null,
     children: [],
     originals: [],
   };
@@ -389,4 +436,77 @@ function createBake(
   });
   // The baked material can itself be baked again when child proxies are merged.
   return { bake: { material, colorOf }, count: seen.size, textured };
+}
+
+/**
+ * Largest texture detail (world units) lost by baking the textured materials of these
+ * meshes as average colors. Materials that are not baked contribute nothing.
+ */
+function leafTextureError(
+  meshes: readonly Mesh[],
+  bake: VertexColorBake,
+  tolerance: number,
+): number {
+  let error = 0;
+  for (const mesh of meshes) {
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of new Set(list)) {
+      if (!(material as Partial<MeshStandardMaterial>).map || bake.colorOf(material) === null)
+        continue;
+      const e = textureDetailError(material, mesh.geometry, mesh.matrix, tolerance);
+      if (e !== null) error = Math.max(error, e);
+    }
+  }
+  return error;
+}
+
+type Group = BufferGeometry['groups'][number];
+
+/**
+ * Sets up the two draw layouts of a proxy whose groups are per material, ordered by
+ * `materialRank` (see `keepMaterialGroups`):
+ *
+ * - `proxy` (textured): untextured bakeable materials in one vertex-colored group,
+ *   textured and non-bakeable materials in their own groups (textures intact).
+ * - returned baked variant: all bakeable materials, including textured ones baked as their
+ *   average color, in one group. It shares attributes and index with `proxy` (same GPU
+ *   buffers). `null` when there is no textured bakeable material (it would equal `proxy`).
+ */
+function applyBakeLayouts(proxy: Mesh, bake: VertexColorBake, table: MaterialTable): Mesh | null {
+  const source = proxy.geometry;
+  const perMaterial = source.groups.map((g) => ({ ...g }));
+  const bakedIndex = table.indexOf(bake.material);
+  const collapse = (maxRank: number): Group[] => {
+    let end = 0;
+    let first = 0;
+    for (const group of perMaterial) {
+      if (materialRank(table.list[group.materialIndex ?? 0], bake) > maxRank) break;
+      end = group.start + group.count;
+      first++;
+    }
+    if (first === 0) return perMaterial;
+    return [{ start: 0, count: end, materialIndex: bakedIndex }, ...perMaterial.slice(first)];
+  };
+
+  const textured = collapse(0);
+  source.clearGroups();
+  for (const g of textured) source.addGroup(g.start, g.count, g.materialIndex);
+
+  const baked = collapse(1);
+  if (baked.length >= textured.length) return null;
+
+  const geometry = new BufferGeometry();
+  for (const [name, attribute] of Object.entries(source.attributes)) {
+    geometry.setAttribute(name, attribute);
+  }
+  geometry.setIndex(source.getIndex());
+  for (const g of baked) geometry.addGroup(g.start, g.count, g.materialIndex);
+  geometry.boundingBox = source.boundingBox?.clone() ?? null;
+  geometry.boundingSphere = source.boundingSphere?.clone() ?? null;
+
+  const variant = new Mesh(geometry, proxy.material);
+  variant.name = proxy.name + '-baked';
+  variant.matrixAutoUpdate = false;
+  variant.visible = false;
+  return variant;
 }

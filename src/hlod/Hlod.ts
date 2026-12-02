@@ -12,8 +12,24 @@ export interface HlodNode {
    * (accumulated over the levels below, so it never decreases towards the root).
    */
   error: number;
-  /** Merged and simplified stand-in for everything below this node. */
+  /**
+   * World-space size of texture detail lost in this node's proxy because textured materials
+   * were baked as their average color (0 when none). Included in `bakedError`.
+   */
+  textureError: number;
+  /**
+   * Merged and simplified stand-in for everything below this node. Textured materials keep
+   * their textures (one draw call each); untextured bakeable materials share one draw call.
+   */
   proxy: Mesh | null;
+  /**
+   * The same proxy with textured materials baked as their average color too, so all
+   * bakeable materials share one draw call (shares the buffers of `proxy`). `null` when
+   * nothing textured was baked (it would equal `proxy`).
+   */
+  bakedProxy: Mesh | null;
+  /** Error of `bakedProxy`: `max(error, textureError)`. */
+  bakedError: number;
   children: HlodNode[];
   /** Original meshes (leaf nodes only). */
   originals: Mesh[];
@@ -21,8 +37,10 @@ export interface HlodNode {
 
 /** What the last {@link Hlod.update} selected. */
 export interface HlodSelection {
-  /** Visible proxies per node depth. */
+  /** Visible proxies (either variant) per node depth. */
   proxiesPerDepth: number[];
+  /** Of those, how many are baked (one-draw-call) variants. */
+  bakedProxies: number;
   /** Number of visible original meshes. */
   originals: number;
   /** Nodes skipped because they are outside the frustum. */
@@ -58,7 +76,12 @@ export class Hlod extends Object3D {
   frustumCulling = true;
   /** When `false`, {@link update} shows all original meshes (for comparison). */
   enabled = true;
-  readonly selection: HlodSelection = { proxiesPerDepth: [], originals: 0, culledNodes: 0 };
+  readonly selection: HlodSelection = {
+    proxiesPerDepth: [],
+    bakedProxies: 0,
+    originals: 0,
+    culledNodes: 0,
+  };
 
   constructor(root: HlodNode, materials: Material[]) {
     super();
@@ -68,6 +91,7 @@ export class Hlod extends Object3D {
     const visit = (node: HlodNode): void => {
       this.nodes.push(node);
       if (node.proxy) this.proxiesGroup.add(node.proxy);
+      if (node.bakedProxy) this.proxiesGroup.add(node.bakedProxy);
       for (const mesh of node.originals) this.originalsGroup.add(mesh);
       node.children.forEach(visit);
     };
@@ -85,10 +109,12 @@ export class Hlod extends Object3D {
   update(camera: Camera & { fov?: number }, viewportHeight: number): void {
     for (const node of this.nodes) {
       if (node.proxy) node.proxy.visible = false;
+      if (node.bakedProxy) node.bakedProxy.visible = false;
       for (const mesh of node.originals) mesh.visible = !this.enabled;
     }
     const selection = this.selection;
     selection.proxiesPerDepth = [];
+    selection.bakedProxies = 0;
     selection.originals = this.enabled ? 0 : this.originalsGroup.children.length;
     selection.culledNodes = 0;
     if (!this.enabled) return;
@@ -113,8 +139,16 @@ export class Hlod extends Object3D {
         return;
       }
       const distance = Math.max(_sphere.distanceToPoint(_cameraPosition), 0);
-      if (node.proxy && node.error * worldScale * k <= distance) {
-        node.proxy.visible = true;
+      // Prefer the one-draw-call baked proxy; it may need more distance (lost texture detail).
+      const proxy =
+        node.bakedProxy && node.bakedError * worldScale * k <= distance
+          ? node.bakedProxy
+          : node.proxy && node.error * worldScale * k <= distance
+            ? node.proxy
+            : null;
+      if (proxy) {
+        proxy.visible = true;
+        if (proxy === node.bakedProxy) selection.bakedProxies++;
         selection.proxiesPerDepth[node.depth] = (selection.proxiesPerDepth[node.depth] ?? 0) + 1;
         return;
       }

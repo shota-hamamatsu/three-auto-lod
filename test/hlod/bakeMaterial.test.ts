@@ -3,17 +3,29 @@ import {
   DataTexture,
   FloatType,
   Group,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
   NoColorSpace,
+  PerspectiveCamera,
+  PlaneGeometry,
   RGBAFormat,
   SphereGeometry,
   SRGBColorSpace,
   Texture,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { averageTextureColor, bakedColorOf, canBakeMaterial } from '../../src/hlod/bakeMaterial.js';
+import {
+  analyzeTexture,
+  averageTextureColor,
+  bakedColorOf,
+  canBakeMaterial,
+  textureDetailError,
+  textureDetailSize,
+  uvWorldScale,
+} from '../../src/hlod/bakeMaterial.js';
 import { buildHlod } from '../../src/hlod/buildHlod.js';
+import { distanceFactor } from '../../src/lod/AutoLod.js';
 import { MaterialTable, mergeMeshes } from '../../src/hlod/mergeMeshes.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
@@ -121,5 +133,181 @@ describe('texture baking in proxies', () => {
     expect(withTextures.stats.drawCallsPerDepth.every((c, d) => c === 2 ** d)).toBe(true);
     expect(without.stats.bakedMaterials).toBe(1);
     expect(without.stats.drawCallsPerDepth.at(-1)).toBe(2 * 2 ** without.stats.depth);
+  });
+});
+
+/** 8x8 black/white checkerboard of 2x2 blocks (linear 8-bit). */
+function checkerTexture(): DataTexture {
+  const data = new Uint8Array(8 * 8 * 4);
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const v = (Math.floor(x / 2) + Math.floor(y / 2)) % 2 ? 255 : 0;
+      data.set([v, v, v, 255], (y * 8 + x) * 4);
+    }
+  }
+  const texture = new DataTexture(data, 8, 8);
+  texture.colorSpace = NoColorSpace;
+  return texture;
+}
+
+describe('analyzeTexture / textureDetailSize', () => {
+  it('measures contrast per mip level down to 1x1', () => {
+    const analysis = analyzeTexture(checkerTexture())!;
+    expect(analysis.baseSize).toBe(8);
+    expect(analysis.contrast).toHaveLength(4); // 8, 4, 2, 1
+    expect(analysis.contrast[0]).toBeCloseTo(0.5);
+    expect(analysis.contrast[1]).toBeCloseTo(0.5); // 2x2 blocks survive one level
+    expect(analysis.contrast[2]).toBeCloseTo(0); // each texel covers a whole 2x2 block pair
+    expect(analysis.contrast[3]).toBe(0);
+  });
+
+  it('reports the texel size of the first level within tolerance', () => {
+    const texture = checkerTexture();
+    expect(textureDetailSize(texture, 0.05)).toBe(0.5); // level 2: 4 of 8 texels
+    expect(textureDetailSize(texture, 0.6)).toBe(0); // contrast acceptable even at full res
+    const uniform = new DataTexture(new Uint8Array(4 * 4 * 4).fill(200), 4, 4);
+    expect(textureDetailSize(uniform, 0.01)).toBe(0);
+    expect(textureDetailSize(new Texture(), 0.05)).toBeNull();
+  });
+});
+
+describe('uvWorldScale', () => {
+  it('returns world units per UV unit, including the transform', () => {
+    const plane = new PlaneGeometry(4, 2);
+    expect(uvWorldScale(plane, null)).toBeCloseTo(Math.sqrt(8));
+    expect(uvWorldScale(plane, new Matrix4().makeScale(2, 2, 2))).toBeCloseTo(2 * Math.sqrt(8));
+    expect(uvWorldScale(plane, null, 'uv1')).toBeNull();
+  });
+});
+
+describe('textureDetailError', () => {
+  it('converts the detail size into world units using UV scale and repeat', () => {
+    const plane = new PlaneGeometry(4, 2);
+    const map = checkerTexture();
+    const material = new MeshStandardMaterial({ map });
+    expect(textureDetailError(material, plane, null, 0.05)).toBeCloseTo(0.5 * Math.sqrt(8));
+    map.repeat.set(2, 2);
+    expect(textureDetailError(material, plane, null, 0.05)).toBeCloseTo(0.25 * Math.sqrt(8));
+    // A black tint hides the texture completely.
+    expect(
+      textureDetailError(new MeshStandardMaterial({ map, color: '#000000' }), plane, null, 0.05),
+    ).toBe(0);
+    expect(textureDetailError(new MeshStandardMaterial(), plane, null, 0.05)).toBe(0);
+  });
+});
+
+describe('texture detail in HLOD errors', () => {
+  async function buildPlanes(options: Parameters<typeof buildHlod>[1] = {}) {
+    const root = new Group();
+    // Two textured materials: the baked variant saves a draw call over the textured one.
+    const materials = [checkerTexture(), checkerTexture()].map(
+      (map) => new MeshStandardMaterial({ map }),
+    );
+    const geometry = new PlaneGeometry(4, 2, 8, 8);
+    for (let i = 0; i < 16; i++) {
+      const mesh = new Mesh(geometry, materials[i % 2]);
+      mesh.position.set(i * 6, 0, 0);
+      root.add(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    try {
+      return await buildHlod(root, { pool, maxMeshesPerLeaf: 4, ...options });
+    } finally {
+      pool.dispose();
+    }
+  }
+
+  it('raises proxy errors to the lost texture detail', async () => {
+    const { hlod, stats } = await buildPlanes();
+    const expected = 0.5 * Math.sqrt(8);
+    for (const node of hlod.nodes) {
+      expect(node.textureError).toBeCloseTo(expected);
+      // The textured proxy keeps its (geometric) error; only the baked variant pays for it.
+      expect(node.bakedError).toBeGreaterThanOrEqual(expected - 1e-9);
+      expect(node.error).toBeLessThan(expected);
+    }
+    // Flat planes simplify with (almost) no geometric error, so texture detail is what
+    // limits every baked proxy.
+    expect(stats.textureLimitedNodes).toBe(stats.nodes);
+  });
+
+  it('ignores texture detail when disabled or when textures are not baked', async () => {
+    const off = await buildPlanes({ textureDetailTolerance: Infinity });
+    expect(off.hlod.nodes.every((n) => n.textureError === 0)).toBe(true);
+    const notBaked = await buildPlanes({ bakeTextures: false });
+    expect(notBaked.hlod.nodes.every((n) => n.textureError === 0)).toBe(true);
+  });
+});
+
+describe('Hlod.update with baked and textured proxies', () => {
+  it('uses the baked proxy far away, the textured proxy in between, originals up close', async () => {
+    const root = new Group();
+    const materials = [checkerTexture(), checkerTexture()].map(
+      (map) => new MeshStandardMaterial({ map }),
+    );
+    const geometry = new PlaneGeometry(4, 2, 8, 8);
+    for (let i = 0; i < 8; i++) {
+      const mesh = new Mesh(geometry, materials[i % 2]);
+      mesh.position.set(i * 6, 0, 0);
+      root.add(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    const { hlod } = await buildHlod(root, { pool, maxMeshesPerLeaf: 8 }); // a single leaf
+    pool.dispose();
+    const node = hlod.root;
+    expect(node.bakedProxy).not.toBeNull();
+    expect(node.bakedError).toBeGreaterThan(node.error);
+
+    const camera = new PerspectiveCamera(50, 1, 0.01, 1e6);
+    const k = distanceFactor({ fov: 50, viewportHeight: 800, pixelError: hlod.pixelError });
+    const showAt = (distanceToSphere: number): string => {
+      const center = node.sphere.center;
+      camera.position.set(center.x, center.y, center.z + node.sphere.radius + distanceToSphere);
+      camera.lookAt(center);
+      camera.updateMatrixWorld();
+      hlod.update(camera, 800);
+      if (node.bakedProxy!.visible) return 'baked';
+      if (node.proxy!.visible) return 'textured';
+      return node.originals.every((m) => m.visible) ? 'originals' : 'none';
+    };
+    expect(showAt(node.bakedError * k * 1.1)).toBe('baked');
+    expect(showAt((node.error * k + node.bakedError * k) / 2)).toBe('textured');
+    expect(showAt(node.error * k * 0.5)).toBe('originals');
+    expect(hlod.selection.bakedProxies).toBe(0);
+  });
+});
+
+describe('proxy draw layouts', () => {
+  it('merges untextured materials in the textured proxy and everything in the baked one', async () => {
+    const root = new Group();
+    const textured = [checkerTexture(), checkerTexture()].map(
+      (map) => new MeshStandardMaterial({ map }),
+    );
+    const plain = ['#ff0000', '#00ff00'].map((color) => new MeshStandardMaterial({ color }));
+    const materials = [...textured, ...plain];
+    const geometry = new PlaneGeometry(4, 2, 4, 4);
+    for (let i = 0; i < 8; i++) {
+      const mesh = new Mesh(geometry, materials[i % materials.length]);
+      mesh.position.set(i * 6, 0, 0);
+      root.add(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    const { hlod, stats } = await buildHlod(root, { pool, maxMeshesPerLeaf: 8 });
+    pool.dispose();
+
+    const { proxy, bakedProxy } = hlod.root;
+    const nameOf = (index: number | undefined) => hlod.materials[index ?? 0]!.name || index;
+    const bakedIndex = hlod.materials.findIndex((m) => m.name === 'hlod-baked');
+    // Textured proxy: one vertex-colored group for the plain materials, then each texture.
+    expect(proxy!.geometry.groups.map((g) => g.materialIndex)).toEqual([
+      bakedIndex,
+      hlod.materials.indexOf(textured[0]!),
+      hlod.materials.indexOf(textured[1]!),
+    ]);
+    // Baked proxy: one group, sharing the index buffer.
+    expect(bakedProxy!.geometry.groups.map((g) => nameOf(g.materialIndex))).toEqual(['hlod-baked']);
+    expect(bakedProxy!.geometry.getIndex()).toBe(proxy!.geometry.getIndex());
+    expect(stats.drawCallsPerDepth).toEqual([1]);
+    expect(stats.texturedDrawCallsPerDepth).toEqual([3]);
   });
 });

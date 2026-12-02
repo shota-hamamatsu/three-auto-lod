@@ -39,6 +39,8 @@ const params = {
   proxyErrorRatio: 0.01,
   proxyVertexColors: true,
   bakeTextures: true,
+  textureDetail: true,
+  textureTolerance: 0.02,
   texturedCity: true,
   openFile: () => fileInput.click(),
 };
@@ -131,6 +133,7 @@ async function rebuild(): Promise<void> {
       proxyErrorRatio: params.proxyErrorRatio,
       proxyVertexColors: params.proxyVertexColors,
       bakeTextures: params.bakeTextures,
+      textureDetailTolerance: params.textureDetail ? params.textureTolerance : Infinity,
       onProgress: (done, total) => {
         if (generation === buildGeneration) status = `Building HLOD ... ${done}/${total} proxies`;
       },
@@ -159,7 +162,11 @@ async function rebuild(): Promise<void> {
 
 function disposeHlod(target: Hlod): void {
   // Proxies own their geometry; originals share geometry with `source`.
-  for (const node of target.nodes) node.proxy?.geometry.dispose();
+  // The baked variant shares the attributes of the proxy; disposing both is fine.
+  for (const node of target.nodes) {
+    node.proxy?.geometry.dispose();
+    node.bakedProxy?.geometry.dispose();
+  }
 }
 
 function loadCity(): void {
@@ -199,9 +206,10 @@ const originalMaterials = new WeakMap<Mesh, Material | Material[]>();
 function applyMaterials(): void {
   if (!hlod) return;
   for (const node of hlod.nodes) {
-    if (node.proxy) {
-      const debug = depthMaterials[node.depth % depthMaterials.length] as Material;
-      node.proxy.material = params.colorByDepth ? hlod.materials.map(() => debug) : hlod.materials;
+    const debug = depthMaterials[node.depth % depthMaterials.length] as Material;
+    for (const proxy of [node.proxy, node.bakedProxy]) {
+      if (proxy)
+        proxy.material = params.colorByDepth ? hlod.materials.map(() => debug) : hlod.materials;
     }
     for (const mesh of node.originals) {
       if (!originalMaterials.has(mesh)) originalMaterials.set(mesh, mesh.material);
@@ -229,11 +237,11 @@ function updateHud(): void {
       `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
       `build: ${(s.buildTimeMs / 1000).toFixed(2)} s on worker x${pool.size}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
       `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
-      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials}, textured: ${s.bakedTexturedMaterials})`,
-      'proxies per depth (whole scene):',
+      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials}, textured: ${s.bakedTexturedMaterials}, texture-limited nodes: ${s.textureLimitedNodes})`,
+      'proxies per depth (whole scene)   calls: baked / textured',
       ...s.trianglesPerDepth.map(
         (t, d) =>
-          `  d${String(d).padEnd(2)} ${fmt(t).padStart(10)} tris  ${String(s.drawCallsPerDepth[d] ?? 0).padStart(5)} calls`,
+          `  d${String(d).padEnd(2)} ${fmt(t).padStart(10)} tris  ${String(s.drawCallsPerDepth[d] ?? 0).padStart(5)} / ${String(s.texturedDrawCallsPerDepth[d] ?? 0).padStart(5)}`,
       ),
       '',
     );
@@ -246,7 +254,7 @@ function updateHud(): void {
           .map((c, d) => (c ? `d${d}=${c}` : ''))
           .filter(Boolean)
           .join(' ') || '-'
-      }, culled nodes ${sel.culledNodes}`,
+      } (baked ${sel.bakedProxies}), culled nodes ${sel.culledNodes}`,
     );
   }
   hud.textContent = lines.join('\n');
@@ -268,6 +276,11 @@ const build = gui.addFolder('Build');
 build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
 build.add(params, 'proxyVertexColors').name('proxy vertex colors').onChange(requestRebuild);
 build.add(params, 'bakeTextures').name('bake textures (avg color)').onChange(requestRebuild);
+build.add(params, 'textureDetail').name('texture detail in error').onChange(requestRebuild);
+build
+  .add(params, 'textureTolerance', 0.005, 0.5, 0.005)
+  .name('texture contrast tol.')
+  .onFinishChange(requestRebuild);
 build
   .add(params, 'texturedCity')
   .name('textured facades')

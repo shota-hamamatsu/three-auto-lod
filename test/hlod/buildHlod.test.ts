@@ -116,7 +116,10 @@ describe('buildHlod', () => {
     expect(grouped.stats.drawCallsPerDepth.at(-1)).toBeGreaterThan(
       baked.stats.drawCallsPerDepth.at(-1)!,
     );
+    // Untextured materials are already in one group of the proxy: no separate baked variant.
+    expect(baked.hlod.root.bakedProxy).toBeNull();
     const proxy = baked.hlod.root.proxy!;
+    expect(proxy.geometry.groups).toHaveLength(1);
     expect(proxy.geometry.getAttribute('color')).toBeDefined();
     const bakedMaterial = baked.hlod.materials[
       proxy.geometry.groups[0]!.materialIndex!

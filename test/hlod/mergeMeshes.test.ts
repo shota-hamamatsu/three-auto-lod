@@ -206,3 +206,51 @@ describe('canBakeMaterial', () => {
     expect(canBakeMaterial(new MeshStandardMaterial({ emissive: '#ff0000' }))).toBe(false);
   });
 });
+
+describe('mergeMeshes keepMaterialGroups / colorsBaked', () => {
+  const baked = new MeshStandardMaterial({ vertexColors: true });
+  const bake = { material: baked, colorOf: (m: Material) => bakedColorOf(m) };
+
+  it('keeps one group per material with bakeable ones first, still writing colors', () => {
+    const table = new MaterialTable();
+    const glass = new MeshStandardMaterial({ transparent: true });
+    const a = new MeshStandardMaterial({ color: '#ff0000' });
+    const b = new MeshStandardMaterial({ color: '#0000ff' });
+    table.indexOf(glass);
+    const box = new BoxGeometry();
+    const merged = mergeMeshes(
+      [
+        { geometry: box, matrix: null, material: glass },
+        { geometry: box, matrix: null, material: a },
+        { geometry: box, matrix: null, material: b },
+      ],
+      table,
+      { bake, keepMaterialGroups: true },
+    );
+    expect(merged.groups.map((g) => table.list[g.materialIndex!])).toEqual([a, b, glass]);
+    expect(table.list).not.toContain(baked);
+    const color = merged.getAttribute('color');
+    const n = box.getAttribute('position').count;
+    expect([color.getX(n), color.getY(n), color.getZ(n)]).toEqual([1, 0, 0]);
+  });
+
+  it('copies already baked colors instead of multiplying again', () => {
+    const table = new MaterialTable();
+    const tinted = new MeshStandardMaterial({ color: '#ffffff', vertexColors: true });
+    tinted.color.setRGB(0.5, 0.5, 0.5);
+    const geometry = new BoxGeometry();
+    const count = geometry.getAttribute('position').count;
+    geometry.setAttribute('color', new BufferAttribute(new Float32Array(count * 3).fill(0.5), 3));
+    const first = mergeMeshes([{ geometry, matrix: null, material: tinted }], table, {
+      bake,
+      keepMaterialGroups: true,
+    });
+    expect(first.getAttribute('color').getX(0)).toBe(0.25);
+    const second = mergeMeshes(
+      [{ geometry: first, matrix: null, material: table.list, colorsBaked: true }],
+      table,
+      { bake, keepMaterialGroups: true },
+    );
+    expect(second.getAttribute('color').getX(0)).toBe(0.25);
+  });
+});
