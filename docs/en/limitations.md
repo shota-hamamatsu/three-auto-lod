@@ -8,6 +8,13 @@
 - The error is geometric, so shading degradation tends to be underestimated. Start tuning `pixelError` at 1–2 px.
 - While in 0.x, the API may change in minor versions.
 
+## Saved data
+
+- `importLod` / `importHlod` need the same model as when the data was saved (matched by traversal order, vertex
+  and triangle counts; a mismatch throws).
+- The format of saved data may change with library updates (old data throws; build again).
+- HLOD data keeps the proxies' vertex attributes as Float32, so it is large (about 1/5 with gzip).
+
 ## HLOD
 
 - Proxies of neighboring nodes are simplified independently, so splitting a **continuous surface** such as

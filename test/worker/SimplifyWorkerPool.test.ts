@@ -87,6 +87,48 @@ describe('SimplifyWorkerPool', () => {
   it('rejects running and queued tasks on dispose and terminates workers', async () => {
     await disposeTest();
   });
+
+  it('cancels a queued task on abort without touching the running one', async () => {
+    const pool = createPool(1);
+    const running = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
+    const controller = new AbortController();
+    const queued = pool.simplify(
+      prepareGeometry(new SphereGeometry(1, 16, 8)),
+      [0.5],
+      {},
+      controller.signal,
+    );
+    expect(pool.pending).toBe(1);
+    controller.abort();
+    expect(pool.pending).toBe(0);
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(running).resolves.toHaveLength(1);
+    expect(FakeWorker.instances[0]!.terminated).toBe(false);
+    pool.dispose();
+  });
+
+  it('terminates the worker of a running task on abort and stays usable', async () => {
+    const pool = createPool(1);
+    const controller = new AbortController();
+    const running = pool.simplify(
+      prepareGeometry(new SphereGeometry(1, 16, 8)),
+      [0.5],
+      {},
+      controller.signal,
+    );
+    const next = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
+    controller.abort(new Error('stop'));
+    await expect(running).rejects.toThrow('stop');
+    await expect(next).resolves.toHaveLength(1);
+    expect(FakeWorker.instances[0]!.terminated).toBe(true);
+    expect(FakeWorker.instances).toHaveLength(2);
+    // Already aborted signals reject without dispatching.
+    await expect(
+      pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5], {}, AbortSignal.abort()),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(FakeWorker.instances).toHaveLength(2);
+    pool.dispose();
+  });
 });
 
 const ratios = [0.5, 0.25, 0.1, 0.03];

@@ -13,9 +13,11 @@ documented in its type definitions (TSDoc).
 | `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`               |
 | `isAutoLod(object)`                                     | Type guard                                                                          |
 | `distanceFactor({ fov, viewportHeight, pixelError })`   | Factor from error (world units) to switch distance                                  |
+| `exportLod(result)`                                     | Saves a build result (the generated levels) to an `ArrayBuffer`                     |
+| `importLod(root, data, options?)`                       | Rebuilds the LoD from saved data without simplifying. `BuildLodResult`              |
 
 Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lods`, `stats`),
-`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`
+`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions` (`inPlace`, `hysteresis`)
 
 ## HLOD
 
@@ -24,6 +26,8 @@ Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lod
 | `buildHlod(root, options?)`   | Builds an HLOD. `Promise<HlodBuildResult>` (`hlod`, `stats`)                                                                                  |
 | `class Hlod extends Object3D` | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
 | `isHlod(object)`              | Type guard                                                                                                                                    |
+| `exportHlod(hlod)`            | Saves the hierarchy, errors and proxies to an `ArrayBuffer`                                                                                   |
+| `importHlod(root, data)`      | Rebuilds the HLOD from saved data without merging or simplifying. `HlodBuildResult`                                                           |
 
 Types: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`
 

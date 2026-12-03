@@ -39,20 +39,21 @@ pool.dispose();
 
 ## Options (`BuildLodOptions`)
 
-| Option         | Default                  | Description                                                                   |
-| -------------- | ------------------------ | ----------------------------------------------------------------------------- |
-| `ratios`       | `[0.5, 0.25, 0.1, 0.03]` | Target triangle ratio of each level (relative to the original, fine → coarse) |
-| `minTriangles` | `256`                    | Meshes with fewer triangles are skipped                                       |
-| `minReduction` | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less         |
-| `hysteresis`   | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)             |
-| `inPlace`      | `false`                  | Modify the input directly                                                     |
-| `maxError`     | `Infinity`               | Upper limit of the simplification error (local units)                         |
-| `lockBorder`   | `false`                  | Do not move vertices on open borders                                          |
-| `prune`        | `true`                   | Remove small isolated parts below the error                                   |
-| `normalWeight` | `0.5`                    | How much normal differences count toward the error                            |
-| `colorWeight`  | `1`                      | How much vertex color differences count toward the error                      |
-| `pool`         | temporary pool           | (async only) The `SimplifyWorkerPool` to use                                  |
-| `onProgress`   | -                        | (async only) Called after each geometry is simplified                         |
+| Option         | Default                  | Description                                                                                              |
+| -------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `ratios`       | `[0.5, 0.25, 0.1, 0.03]` | Target triangle ratio of each level (relative to the original, fine → coarse)                            |
+| `minTriangles` | `256`                    | Meshes with fewer triangles are skipped                                                                  |
+| `minReduction` | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less                                    |
+| `hysteresis`   | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)                                        |
+| `inPlace`      | `false`                  | Modify the input directly                                                                                |
+| `maxError`     | `Infinity`               | Upper limit of the simplification error (local units)                                                    |
+| `lockBorder`   | `false`                  | Do not move vertices on open borders                                                                     |
+| `prune`        | `true`                   | Remove small isolated parts below the error                                                              |
+| `normalWeight` | `0.5`                    | How much normal differences count toward the error                                                       |
+| `colorWeight`  | `1`                      | How much vertex color differences count toward the error                                                 |
+| `pool`         | temporary pool           | (async only) The `SimplifyWorkerPool` to use                                                             |
+| `onProgress`   | -                        | (async only) Called after each geometry is simplified                                                    |
+| `signal`       | -                        | (async only) An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build)) |
 
 ## Skipped meshes
 

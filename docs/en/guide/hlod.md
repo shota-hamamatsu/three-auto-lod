@@ -48,6 +48,7 @@ hlod.dispose();
 | `bakeTextures`           | `true`  | Also bake textured materials as their average color                                                            |
 | `textureDetailTolerance` | `0.02`  | Tolerance for counting texture detail lost by baking as error. `Infinity` ignores it                           |
 | `pool` / `onProgress`    | -       | Worker pool / progress after each proxy                                                                        |
+| `signal`                 | -       | An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build))                    |
 
 Simplification options such as `maxError` / `normalWeight` work too ([Mesh LoD](./mesh-lod#options-buildlodoptions)).
 

@@ -23,11 +23,14 @@ import Stats from 'three/addons/libs/stats.module.js';
 import * as lib from '../../src/index.js';
 import {
   buildHlod,
+  exportHlod,
+  importHlod,
   precompileFade,
   SimplifyWorkerPool,
   type Hlod,
   type HlodBuildStats,
 } from '../../src/index.js';
+import { clearData, loadData, saveData } from '../shared/dataCache.js';
 import { createCity } from './cityScene.js';
 
 // ---------------------------------------------------------------------------
@@ -51,6 +54,7 @@ const params = {
   textureDetail: true,
   textureTolerance: 0.02,
   texturedCity: true,
+  cacheData: true,
   openFile: () => fileInput.click(),
 };
 
@@ -111,6 +115,11 @@ const loader = new GLTFLoader()
 const pool = new SimplifyWorkerPool();
 let source: Object3D | null = null;
 let sourceName = '';
+/** Identifies the source in the HLOD data cache. */
+let sourceKey = '';
+let buildMode = '';
+/** Aborts the build in progress when a newer one starts. */
+let buildAbort: AbortController | null = null;
 let hlod: Hlod | null = null;
 let buildStats: HlodBuildStats | null = null;
 let buildGeneration = 0;
@@ -130,7 +139,23 @@ longTaskObserver?.observe({ type: 'longtask' });
 async function rebuild(): Promise<void> {
   if (!source) return;
   const generation = ++buildGeneration;
+  buildAbort?.abort();
+  const abort = new AbortController();
+  buildAbort = abort;
   status = 'Building HLOD ...';
+  const options = {
+    maxMeshesPerLeaf: params.maxMeshesPerLeaf,
+    proxyErrorRatio: params.proxyErrorRatio,
+    proxyVertexColors: params.proxyVertexColors,
+    bakeTextures: params.bakeTextures,
+    textureDetailTolerance: params.textureDetail ? params.textureTolerance : Infinity,
+  };
+  const cacheKey = `hlod|${sourceKey}|${JSON.stringify(options)}`;
+  const cached = params.cacheData ? await loadData(cacheKey).catch(() => undefined) : undefined;
+  if (generation !== buildGeneration) return;
+  buildMode = cached
+    ? `from saved data (${(cached.byteLength / 1e6).toFixed(1)} MB)`
+    : `on worker x${pool.size}`;
   await nextTask();
   blocking.measuring = true;
   blocking.longestTaskMs = 0;
@@ -138,17 +163,21 @@ async function rebuild(): Promise<void> {
 
   let result: Awaited<ReturnType<typeof buildHlod>>;
   try {
-    result = await buildHlod(source, {
-      pool,
-      maxMeshesPerLeaf: params.maxMeshesPerLeaf,
-      proxyErrorRatio: params.proxyErrorRatio,
-      proxyVertexColors: params.proxyVertexColors,
-      bakeTextures: params.bakeTextures,
-      textureDetailTolerance: params.textureDetail ? params.textureTolerance : Infinity,
-      onProgress: (done, total) => {
-        if (generation === buildGeneration) status = `Building HLOD ... ${done}/${total} proxies`;
-      },
-    });
+    result = cached
+      ? importHlod(source, cached)
+      : await buildHlod(source, {
+          ...options,
+          pool,
+          signal: abort.signal,
+          onProgress: (done, total) => {
+            if (generation === buildGeneration)
+              status = `Building HLOD ... ${done}/${total} proxies`;
+          },
+        });
+  } catch (error) {
+    // Superseded by a newer build.
+    if (abort.signal.aborted) return;
+    throw error;
   } finally {
     await nextTask();
     if (longTaskObserver) recordLongTasks(longTaskObserver.takeRecords());
@@ -157,6 +186,12 @@ async function rebuild(): Promise<void> {
   if (generation !== buildGeneration) {
     disposeHlod(result.hlod);
     return;
+  }
+
+  if (params.cacheData && !cached) {
+    void saveData(cacheKey, exportHlod(result.hlod)).catch((error: unknown) => {
+      console.warn('Could not save the HLOD data', error);
+    });
   }
 
   if (hlod) {
@@ -179,16 +214,19 @@ function disposeHlod(target: Hlod): void {
 function loadCity(): void {
   source = createCity(params.citySize, { textured: params.texturedCity });
   sourceName = `generated city ${params.citySize}x${params.citySize}`;
+  sourceKey = `city|${params.citySize}|${params.texturedCity}`;
   enableShadowCasting(source);
   fitSunShadow(params.citySize * 6);
   frameCamera(params.citySize * 6);
 }
 
-async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
+/** Loads a .glb, or a .gltf whose external files are resolved relative to `path`. */
+async function loadGlb(buffer: ArrayBuffer, name: string, path = ''): Promise<void> {
   status = `Loading ${name} ...`;
-  const gltf = await loader.parseAsync(buffer, '');
+  const gltf = await loader.parseAsync(buffer, path);
   source = gltf.scene;
   sourceName = name;
+  sourceKey = `${name}|${buffer.byteLength}`;
   const size = new Box3().setFromObject(source).getSize(new Vector3());
   enableShadowCasting(source);
   fitSunShadow(Math.max(size.x, size.z, 1));
@@ -307,7 +345,7 @@ function updateHud(): void {
     const fmt = (n: number): string => n.toLocaleString();
     lines.push(
       `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
-      `build: ${(s.buildTimeMs / 1000).toFixed(2)} s on worker x${pool.size}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
+      `build: ${(s.buildTimeMs / 1000).toFixed(2)} s ${buildMode}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
       `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
       fadeCompileText(),
       `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials}, textured: ${s.bakedTexturedMaterials}, texture-limited nodes: ${s.textureLimitedNodes})`,
@@ -353,6 +391,10 @@ gui.add(params, 'shadows').onChange(applyShadows);
 gui.add(params, 'autoRotate').name('auto rotate');
 const build = gui.addFolder('Build');
 build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
+build.add(params, 'cacheData').name('save / reuse HLOD data');
+build
+  .add({ clear: () => void clearData().then(() => (status = 'Saved HLOD data cleared.')) }, 'clear')
+  .name('Clear saved data');
 build.add(params, 'proxyVertexColors').name('proxy vertex colors').onChange(requestRebuild);
 build.add(params, 'bakeTextures').name('bake textures (avg color)').onChange(requestRebuild);
 build.add(params, 'textureDetail').name('texture detail in error').onChange(requestRebuild);
@@ -446,8 +488,13 @@ renderer.setAnimationLoop((time) => {
   }
 });
 
-loadCity();
-requestRebuild();
+const startUrl = new URLSearchParams(location.search).get('url');
+if (startUrl) {
+  loadUrl(startUrl).catch(reportError);
+} else {
+  loadCity();
+  requestRebuild();
+}
 
 function nextTask(): Promise<void> {
   return new Promise((resolve) => {
@@ -468,4 +515,12 @@ function recordLongTasks(entries: PerformanceEntryList): void {
 function reportError(error: unknown): void {
   status = `Error: ${String(error)}`;
   console.error(error);
+}
+
+/** Loads a .glb or .gltf (with external files next to it) from a URL (`?url=`). */
+async function loadUrl(url: string): Promise<void> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}: ${url}`);
+  const path = new URL('./', new URL(url, location.href)).href;
+  await loadGlb(await response.arrayBuffer(), url.split('/').pop() ?? url, path);
 }

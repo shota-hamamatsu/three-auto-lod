@@ -98,3 +98,29 @@ What remains is mostly uploading proxy geometries drawn for the first time to th
 Precompiling itself takes about 0.3 s for 17 variants × 30 = 510 materials in the city, and about 0.08 s for
 4 variants / 120 materials in the glTF viewer (asynchronous, since it uses `compileAsync`). With shadows, the city
 adds 60 shadow materials.
+
+## Loading saved data
+
+Data saved with `exportLod` / `exportHlod`, loaded with `importLod` / `importHlod` ([Saving and cancelling](/en/guide/saving)).
+Indices, errors and selections match the build.
+
+| Target                                       | Build              | From saved data | Saved data (gzipped) |
+| -------------------------------------------- | ------------------ | --------------- | -------------------- |
+| Mesh LoD (generated sample, 830 K triangles) | 1.35 s (4 workers) | 1 ms            | 8.7 MB               |
+| HLOD (generated 40x40 city)                  | 0.90 s (4 workers) | 0.17 s          | 99 MB (17.8 MB)      |
+| HLOD (Sponza)                                | 0.3–0.6 s          | a few ms        | 7.3 MB               |
+
+## A real model (Sponza, glTF Sample Assets)
+
+103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).
+
+| Item                      | Result                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Mesh LoD build            | 57 geometries in 149 ms (40 skipped as too small, 6 not reduced enough)                                       |
+| Mesh LoD quality          | Pixel difference from no LoD (RGB difference > 30): 0.07% (pixelError 1) / 0.51% (2) / 0.59% (4)              |
+| HLOD build                | 15 nodes in 0.3–0.6 s                                                                                         |
+| HLOD main-thread blocking | Splitting the average-color analysis of textures (about 6 ms per 1024² × 25): longest Long Task 165 ms → none |
+| HLOD (seen from outside)  | 262 K triangles / 104 calls → 29 K triangles / 56 calls, pixel difference 0.00%                               |
+
+Sponza's textures have large detail, so the baked proxies are rarely used and draw calls only go
+down by about half (texture atlasing is not implemented yet).

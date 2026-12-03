@@ -54,6 +54,11 @@ export interface BuildLodAsyncOptions extends BuildLodOptions {
   pool?: SimplifyWorkerPool;
   /** Called after each distinct geometry has been simplified. */
   onProgress?: (done: number, total: number) => void;
+  /**
+   * Aborts the build: pending simplifications are cancelled (their workers terminated)
+   * and the promise rejects with `signal.reason`. The input is left untouched.
+   */
+  signal?: AbortSignal;
 }
 
 /** Why a mesh was not converted to an {@link AutoLod}. */
@@ -96,7 +101,8 @@ interface MeshEntry {
   reason: SkipReason | null;
 }
 
-interface BuildPlan {
+/** @internal */
+export interface BuildPlan {
   startTime: number;
   target: Object3D;
   entries: MeshEntry[];
@@ -105,7 +111,23 @@ interface BuildPlan {
   ratios: number[];
   minReduction: number;
   hysteresis: number;
+  minTriangles: number;
 }
+
+/**
+ * What `exportLod` needs to know about a build: the eligible geometries in plan order and
+ * their kept levels (empty when simplification did not reduce enough).
+ * @internal
+ */
+export interface LodRecord {
+  ratios: number[];
+  minTriangles: number;
+  hysteresis: number;
+  geometries: { geometry: BufferGeometry; triangles: number; levels: SimplifiedLevel[] }[];
+}
+
+/** @internal */
+export const lodRecords = new WeakMap<BuildLodResult, LodRecord>();
 
 /**
  * Replaces every eligible `Mesh` under `root` with an {@link AutoLod} holding the
@@ -140,6 +162,8 @@ export async function buildLodAsync(
   root: Object3D,
   options: BuildLodAsyncOptions = {},
 ): Promise<BuildLodResult> {
+  const signal = options.signal;
+  signal?.throwIfAborted();
   const plan = createPlan(root, options);
   const pool = options.pool ?? new SimplifyWorkerPool();
   const total = plan.geometries.size;
@@ -153,24 +177,30 @@ export async function buildLodAsync(
     for (const [geometry, triangles] of ordered) {
       // Posting copies the attribute arrays; yield between geometries to keep frames flowing.
       await yieldToEventLoop();
+      signal?.throwIfAborted();
       const { raw, transfer } = toRawGeometry(geometry, { forTransfer: true });
-      jobs.push(
-        pool.prepareAndSimplify(raw, plan.ratios, options, transfer).then((result) => {
+      const job = pool
+        .prepareAndSimplify(raw, plan.ratios, options, transfer, signal)
+        .then((result): [BufferGeometry, SimplifiedLevel[]] => {
           const source = result.welded ? createWeldedSource(geometry, result.welded) : geometry;
           const kept = selectLevels(result.levels, triangles, plan.minReduction);
           options.onProgress?.(++done, total);
           return [geometry, kept.map((level) => createLevelGeometry(source, result.ranges, level))];
-        }),
-      );
+        });
+      // Jobs started before an abort reject too; keep them from being reported as unhandled.
+      job.catch(() => undefined);
+      jobs.push(job);
     }
     const levels = new Map(await Promise.all(jobs));
+    signal?.throwIfAborted();
     return applyPlan(plan, levels);
   } finally {
     if (!options.pool) pool.dispose();
   }
 }
 
-function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan {
+/** @internal */
+export function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan {
   const startTime = performance.now();
   const minTriangles = options.minTriangles ?? 256;
   const target = options.inPlace ? root : cloneHierarchy(root);
@@ -194,10 +224,12 @@ function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan {
     ratios: [...(options.ratios ?? DEFAULT_RATIOS)].sort((a, b) => b - a),
     minReduction: options.minReduction ?? 0.8,
     hysteresis: options.hysteresis ?? 0.1,
+    minTriangles,
   };
 }
 
-function applyPlan(
+/** @internal */
+export function applyPlan(
   plan: BuildPlan,
   levelsByGeometry: ReadonlyMap<BufferGeometry, SimplifiedLevel[]>,
 ): BuildLodResult {
@@ -235,7 +267,7 @@ function applyPlan(
   let simplifiedGeometries = 0;
   for (const levels of levelsByGeometry.values()) if (levels.length > 0) simplifiedGeometries++;
 
-  return {
+  const result: BuildLodResult = {
     root: plan.target,
     lods,
     stats: {
@@ -248,6 +280,17 @@ function applyPlan(
       buildTimeMs: performance.now() - plan.startTime,
     },
   };
+  lodRecords.set(result, {
+    ratios: plan.ratios,
+    minTriangles: plan.minTriangles,
+    hysteresis: plan.hysteresis,
+    geometries: [...plan.geometries].map(([geometry, triangles]) => ({
+      geometry,
+      triangles,
+      levels: levelsByGeometry.get(geometry) ?? [],
+    })),
+  });
+  return result;
 }
 
 function checkEligibility(mesh: Mesh, triangles: number, minTriangles: number): SkipReason | null {

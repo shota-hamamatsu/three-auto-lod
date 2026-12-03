@@ -26,6 +26,8 @@ import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import {
   buildLod,
   buildLodAsync,
+  exportLod,
+  importLod,
   initSimplifier,
   SimplifyWorkerPool,
   isAutoLod,
@@ -36,6 +38,7 @@ import {
   type BuildLodStats,
 } from '../../src/index.js';
 import * as lib from '../../src/index.js';
+import { clearData, loadData, saveData } from '../shared/dataCache.js';
 import { createSampleGlb } from './sampleModel.js';
 
 // ---------------------------------------------------------------------------
@@ -56,6 +59,7 @@ const params = {
   wireframe: false,
   autoRotate: false,
   useWorker: true,
+  cacheData: true,
   openFile: () => fileInput.click(),
 };
 
@@ -104,6 +108,10 @@ sun.visible = ground.visible = false;
 scene.add(sun, sun.target, ground);
 
 let modelName = '';
+/** Identifies the loaded model in the LoD data cache. */
+let modelKey = '';
+/** Aborts the build in progress when a newer one starts. */
+let buildAbort: AbortController | null = null;
 let source: Object3D | null = null;
 let lodRoot: Object3D | null = null;
 let buildStats: BuildLodStats | null = null;
@@ -130,10 +138,12 @@ const debugMaterials = LEVEL_COLORS.map(
 // Loading & building
 // ---------------------------------------------------------------------------
 
-async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
+/** Loads a .glb, or a .gltf whose external files are resolved relative to `path`. */
+async function loadGlb(buffer: ArrayBuffer, name: string, path = ''): Promise<void> {
   setStatus(`Loading ${name} ...`);
-  const gltf = await loader.parseAsync(buffer, '');
+  const gltf = await loader.parseAsync(buffer, path);
   modelName = name;
+  modelKey = `${name}|${buffer.byteLength}`;
   source = gltf.scene;
   source.traverse((o) => {
     // Copied to the LoD levels by buildLod.
@@ -146,6 +156,9 @@ async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
 async function rebuild(): Promise<void> {
   if (!source) return;
   const generation = ++buildGeneration;
+  buildAbort?.abort();
+  const abort = new AbortController();
+  buildAbort = abort;
   setStatus('Building LoD ...');
 
   const ratios = params.ratios
@@ -158,7 +171,14 @@ async function rebuild(): Promise<void> {
     normalWeight: params.normalWeight,
     hysteresis: params.hysteresis,
   };
-  buildMode = params.useWorker ? `worker x${pool.size}` : 'main thread';
+  const cacheKey = `lod|${modelKey}|${JSON.stringify(options)}`;
+  const cached = params.cacheData ? await loadData(cacheKey).catch(() => undefined) : undefined;
+  if (generation !== buildGeneration) return;
+  buildMode = cached
+    ? `from saved data (${(cached.byteLength / 1e6).toFixed(1)} MB)`
+    : params.useWorker
+      ? `on worker x${pool.size}`
+      : 'on main thread';
   // Start measuring from a fresh task.
   await nextTask();
   blocking.measuring = true;
@@ -167,15 +187,22 @@ async function rebuild(): Promise<void> {
 
   let result: BuildLodResult;
   try {
-    result = params.useWorker
-      ? await buildLodAsync(source, {
-          ...options,
-          pool,
-          onProgress: (done, total) => {
-            if (generation === buildGeneration) setStatus(`Building LoD ... ${done}/${total}`);
-          },
-        })
-      : buildLod(source, options);
+    result = cached
+      ? importLod(source, cached)
+      : params.useWorker
+        ? await buildLodAsync(source, {
+            ...options,
+            pool,
+            signal: abort.signal,
+            onProgress: (done, total) => {
+              if (generation === buildGeneration) setStatus(`Building LoD ... ${done}/${total}`);
+            },
+          })
+        : buildLod(source, options);
+  } catch (error) {
+    // Superseded by a newer build.
+    if (abort.signal.aborted) return;
+    throw error;
   } finally {
     // A synchronous build is reported once its task has ended.
     await nextTask();
@@ -186,6 +213,12 @@ async function rebuild(): Promise<void> {
     // A newer build was started meanwhile; drop this result.
     disposeLodGeometries(result.root);
     return;
+  }
+
+  if (params.cacheData && !cached) {
+    void saveData(cacheKey, exportLod(result)).catch((error: unknown) => {
+      console.warn('Could not save the LoD data', error);
+    });
   }
 
   disposeLodGeometries(lodRoot);
@@ -394,7 +427,7 @@ function updateHud(): void {
   hud.textContent = [
     `model: ${modelName}  (x${copies} copies)`,
     `meshes: ${s.meshes}  lod: ${s.lodMeshes}  skipped: ${skipped || '-'}`,
-    `build: ${s.buildTimeMs.toFixed(0)} ms on ${buildMode}  (${s.simplifiedGeometries} geometries)`,
+    `build: ${s.buildTimeMs.toFixed(0)} ms ${buildMode}  (${s.simplifiedGeometries} geometries)`,
     blocking.supported
       ? `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`
       : 'main thread blocked: (Long Tasks API unavailable)',
@@ -436,6 +469,10 @@ build.add(params, 'ratios').name('ratios').onFinishChange(requestRebuild);
 build.add(params, 'normalWeight', 0, 4, 0.1).name('normal weight').onFinishChange(requestRebuild);
 build.add(params, 'hysteresis', 0, 0.5, 0.01).onFinishChange(requestRebuild);
 build.add(params, 'grid', 1, 10, 1).name('grid N x N').onFinishChange(requestRebuild);
+build.add(params, 'cacheData').name('save / reuse LoD data');
+build
+  .add({ clear: () => void clearData().then(() => setStatus('Saved LoD data cleared.')) }, 'clear')
+  .name('Clear saved data');
 
 fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
@@ -501,8 +538,7 @@ async function main(): Promise<void> {
   await initSimplifier();
   const url = new URLSearchParams(location.search).get('url');
   if (url) {
-    const response = await fetch(url);
-    await loadGlb(await response.arrayBuffer(), url.split('/').pop() ?? url);
+    await loadUrl(url);
   } else {
     setStatus('Generating sample model ...');
     await loadGlb(await createSampleGlb(), 'sample (generated)');
@@ -534,4 +570,12 @@ function recordLongTasks(entries: PerformanceEntryList): void {
 function reportError(error: unknown): void {
   setStatus(`Error: ${String(error)}`);
   console.error(error);
+}
+
+/** Loads a .glb or .gltf (with external files next to it) from a URL (`?url=`). */
+async function loadUrl(url: string): Promise<void> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}: ${url}`);
+  const path = new URL('./', new URL(url, location.href)).href;
+  await loadGlb(await response.arrayBuffer(), url.split('/').pop() ?? url, path);
 }

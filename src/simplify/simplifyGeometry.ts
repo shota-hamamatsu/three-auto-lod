@@ -166,31 +166,54 @@ export function createLevelGeometry(
   ranges: readonly PreparedRange[],
   raw: RawLevel,
 ): SimplifiedLevel {
-  const geometry = new BufferGeometry();
-  geometry.name = source.name;
-  for (const [name, attribute] of Object.entries(source.attributes)) {
-    geometry.setAttribute(name, attribute);
-  }
   const vertexCount = source.getAttribute('position').count;
   const index =
     raw.indices instanceof Uint32Array && vertexCount <= 65535
       ? Uint16Array.from(raw.indices)
       : raw.indices;
-  geometry.setIndex(new BufferAttribute(index, 1));
-
+  const groups: LevelGroup[] = [];
   if (source.groups.length > 0) {
     let offset = 0;
     ranges.forEach((range, i) => {
       const count = raw.rangeCounts[i] ?? 0;
-      geometry.addGroup(offset, count, range.materialIndex ?? 0);
+      groups.push({ start: offset, count, materialIndex: range.materialIndex ?? 0 });
       offset += count;
     });
   }
+  return {
+    geometry: levelGeometry(source, index, groups),
+    error: raw.error,
+    triangleCount: raw.triangleCount,
+  };
+}
 
+/** A draw group of a level geometry. */
+export interface LevelGroup {
+  start: number;
+  count: number;
+  materialIndex: number;
+}
+
+/**
+ * Builds a geometry that shares the vertex attributes (and bounds, user data) of `source`
+ * with its own index and groups.
+ */
+export function levelGeometry(
+  source: BufferGeometry,
+  index: Uint16Array | Uint32Array,
+  groups: readonly LevelGroup[],
+): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.name = source.name;
+  for (const [name, attribute] of Object.entries(source.attributes)) {
+    geometry.setAttribute(name, attribute);
+  }
+  geometry.setIndex(new BufferAttribute(index, 1));
+  for (const g of groups) geometry.addGroup(g.start, g.count, g.materialIndex);
   if (source.boundingBox) geometry.boundingBox = source.boundingBox.clone();
   if (source.boundingSphere) geometry.boundingSphere = source.boundingSphere.clone();
   geometry.userData = { ...source.userData };
-  return { geometry, error: raw.error, triangleCount: raw.triangleCount };
+  return geometry;
 }
 
 /**

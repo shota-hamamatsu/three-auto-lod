@@ -59,6 +59,25 @@ paths:
   - `buildLodAsync` ではメインスレッドは `toRawGeometry` + postMessage と、結果のラップだけを行う。
   - 大きいジオメトリから投入する（長いジョブを先に始め、並列化の効果を得るため）。
 
+## 保存データ（src/lod/lodData.ts, src/io/）
+
+- `exportLod(result)` は `lodRecords`（`applyPlan` が結果ごとに WeakMap に記録する、計画順の対象ジオメトリと
+  残したレベル）から書き出す。`importLod` は保存した `ratios` / `minTriangles` で `createPlan` し直し、
+  `plan.geometries`（走査順・初出順）と頂点数・三角形数で照合してから `applyPlan` する。
+  **`createPlan` の対象判定や走査順を変えると保存データとの対応が崩れる**ので、そのときは `FORMAT_VERSION` を上げる。
+- 溶接したジオメトリは、レベルが参照する溶接後の属性も保存する（再溶接より速く、決定的）。
+- 形式（`src/io/container.ts`）: マジック "TALD" + 形式バージョン + JSON ヘッダ + 8 byte 境界の typed array 列。
+  読み込んだ配列はデータの buffer の view（コピーしない）。互換性のない変更では `FORMAT_VERSION` を上げる。
+- `levelGeometry(source, index, groups)` がレベルジオメトリの組み立ての共通部分（ビルドと読み込みで共有）。
+
+## 中断（AbortSignal）
+
+- `buildLodAsync` / `buildHlod` の `signal` はプールの `prepareAndSimplify(..., signal)` に渡す。
+  プール側は、待ち行列のジョブなら取り除いて reject、実行中なら `failJob`（そのジョブの Worker を terminate）。
+  Worker は次の dispatch で作り直される。
+- 中断前に投入したジョブの reject が unhandled にならないよう、ジョブの Promise には `catch` を付けておく。
+- 置き換え（`applyPlan`）は全ジョブの完了後なので、中断しても `inPlace` の入力は変わらない。
+
 ## src/worker/
 
 - `SimplifyWorkerPool`: Worker を遅延生成して最大 `size` 個で並列処理するキュー。

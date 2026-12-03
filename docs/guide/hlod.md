@@ -47,6 +47,7 @@ hlod.dispose();
 | `bakeTextures`           | `true` | テクスチャ付きマテリアルも平均色で焼き込む                                                  |
 | `textureDetailTolerance` | `0.02` | 焼き込みで失われるテクスチャの細部を誤差に含める許容値。`Infinity` で無視                   |
 | `pool` / `onProgress`    | -      | Worker プール / proxy 1 つごとの進捗                                                        |
+| `signal`                 | -      | `AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)）                            |
 
 `maxError` / `normalWeight` など簡略化のオプションも使えます（[メッシュ LoD](./mesh-lod#オプション-buildlodoptions)）。
 

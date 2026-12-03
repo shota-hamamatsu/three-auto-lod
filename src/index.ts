@@ -17,6 +17,7 @@ export {
   type BuildLodStats,
   type SkipReason,
 } from './lod/buildLod.js';
+export { exportLod, importLod, type ImportLodOptions } from './lod/lodData.js';
 
 // HLOD
 export { Hlod, isHlod, type HlodNode, type HlodSelection } from './hlod/Hlod.js';
@@ -26,6 +27,7 @@ export {
   type HlodBuildResult,
   type HlodBuildStats,
 } from './hlod/buildHlod.js';
+export { exportHlod, importHlod } from './hlod/hlodData.js';
 
 // Simplification
 export { initSimplifier, type CoreSimplifyOptions } from './simplify/simplifyCore.js';

@@ -83,6 +83,7 @@ src/            ライブラリ本体（公開 API は src/index.ts の export �
   └ lod/        メッシュ単位 LoD（AutoLod, buildLod）
   └ hlod/       HLOD（buildHlod, Hlod, 結合, 焼き込み）
   └ render/     クロスフェード（FadeController, FadeMaterials, precompileFade）
+  └ io/         保存データのコンテナ形式（exportLod / exportHlod が使う）
   └ utils/      三角形数の数え上げなど
 test/           テスト（src と同じ階層構造をミラー: src/utils/foo.ts → test/utils/foo.test.ts）
   └ helpers/    テスト用ヘルパー（FakeWorker など。*.test.ts ではないので実行対象外）

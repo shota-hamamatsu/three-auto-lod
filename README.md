@@ -66,6 +66,25 @@ tests (call `await initSimplifier()` first).
 
 Skinned, instanced, batched and morph-target meshes are left as they are (`stats.skipped`).
 
+## Saving and cancelling builds
+
+Building takes time on every load. Save the result once and rebuild from it without simplifying:
+
+```ts
+import { exportLod, importLod, exportHlod, importHlod } from 'three-auto-lod';
+
+const data = exportLod(await buildLodAsync(gltf.scene, { pool })); // ArrayBuffer
+// Next time (same model): no workers, no simplification
+const { root } = importLod(gltf.scene, data);
+
+const hlodData = exportHlod(hlod);
+const { hlod: restored } = importHlod(cityRoot, hlodData);
+```
+
+The data holds only what the build generated (indices, errors, proxy meshes), not the model:
+load the model as usual and pass both. Store it in IndexedDB or next to the model (it compresses
+well, e.g. with gzip). Both async builds take a `signal` (`AbortSignal`) to cancel them.
+
 ## HLOD
 
 ```ts
@@ -114,6 +133,8 @@ explicit time.
   draw call per material in a proxy. Baked proxies lose per-material roughness / metalness and
   texture detail (controlled by `textureDetailTolerance`).
 - WebGL only (`WebGLRenderer`); WebGPU / TSL materials are not supported yet.
+- Saved LoD / HLOD data must be imported with the same model, and the data format may change
+  between 0.x versions (build again in that case).
 - With `VSMShadowMap`, a fading shadow caster with nothing behind it in the shadow map loses most
   of its shadow during the fade.
 

@@ -25,9 +25,11 @@ A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
 
 - On start it generates a high-poly sample scene and loads it through GLTFExporter → GLTFLoader.
 - Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression supported).
-  `?url=<URL of a glb>` also works.
+  `?url=<URL>` also works (a `.gltf` loads its external files relative to the URL).
 - GUI: LoD on/off, pixel error, cross-fade duration, precompiling the fade materials, coloring by level,
-  wireframe, shadows, using workers, simplification ratios, grid copies, rebuild.
+  wireframe, shadows, using workers, simplification ratios, grid copies, rebuild,
+  saving and reusing build results (IndexedDB, [Saving and cancelling](/en/guide/saving)), clearing the saved data.
+  Changing a setting during a rebuild cancels the previous build.
 - Bottom left: build time and where it ran, main-thread blocking during the build (Long Tasks), the
   precompile result, triangles per level, triangles / draw calls actually drawn, and the distribution of levels in use.
 
@@ -39,11 +41,12 @@ A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
 
 A demo of HLOD ([HLOD](/en/guide/hlod)).
 
-- On start it generates a city (buildings, roofs, trees) and builds an HLOD. It can also load a `.glb`.
+- On start it generates a city (buildings, roofs, trees) and builds an HLOD. It can also load a `.glb`, or `?url=<URL>`.
 - GUI: HLOD on/off, pixel error, cross-fade duration, precompile, coloring by depth (originals are white),
   wireframe, shadows, vertex-color baking, baking the average texture color, texture detail error and the
-  contrast tolerance, a city with window textures, city size, meshes per leaf, proxy error budget, rebuild.
-- HUD: build / merge time and Long Tasks, proxy triangles and draw calls per depth, what is actually drawn,
+  contrast tolerance, a city with window textures, city size, meshes per leaf, proxy error budget, rebuild,
+  saving and reusing build results (IndexedDB), clearing the saved data.
+- HUD: build time (or the size of the saved data it was loaded from) / merge time and Long Tasks, proxy triangles and draw calls per depth, what is actually drawn,
   and the selection (original meshes, proxies per depth, culled nodes, fading meshes).
 
 ::: details Things to try

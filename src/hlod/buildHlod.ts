@@ -2,7 +2,6 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
-  Float16BufferAttribute,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -10,7 +9,7 @@ import {
   Vector3,
 } from 'three';
 import type { Color, Material, Object3D } from 'three';
-import type { WeldedAttribute } from '../simplify/prepareCore.js';
+import { toBufferAttribute } from '../io/attributes.js';
 import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import type { PreparedLevels } from '../worker/protocol.js';
@@ -77,6 +76,11 @@ export interface BuildHlodOptions extends SimplifyOptions {
   pool?: SimplifyWorkerPool;
   /** Called after each proxy has been generated. */
   onProgress?: (done: number, total: number) => void;
+  /**
+   * Aborts the build: pending simplifications are cancelled (their workers terminated)
+   * and the promise rejects with `signal.reason`.
+   */
+  signal?: AbortSignal;
 }
 
 export interface HlodBuildStats {
@@ -114,7 +118,8 @@ export interface HlodBuildResult {
   stats: HlodBuildStats;
 }
 
-interface Item {
+/** @internal */
+export interface Item {
   mesh: Mesh;
   /** Mesh transform relative to the HLOD root. */
   matrix: Matrix4;
@@ -139,44 +144,26 @@ export async function buildHlod(
   options: BuildHlodOptions = {},
 ): Promise<HlodBuildResult> {
   const startTime = performance.now();
+  const signal = options.signal;
+  signal?.throwIfAborted();
   const maxPerLeaf = Math.max(1, options.maxMeshesPerLeaf ?? 16);
   const errorRatio = options.proxyErrorRatio ?? 0.01;
   const minRatio = options.minProxyRatio ?? 0;
   const minProxyTriangles = options.minProxyTriangles ?? 64;
 
-  root.updateMatrixWorld(true);
-  const inverseRoot = new Matrix4().copy(root.matrixWorld).invert();
-  const items: Item[] = [];
-  let skippedMeshes = 0;
-  let originalTriangles = 0;
-  root.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const mesh = object as Mesh;
-    if (!isSupported(mesh)) {
-      skippedMeshes++;
-      return;
-    }
-    const geometry = mesh.geometry;
-    if (!geometry.boundingBox) geometry.computeBoundingBox();
-    const matrix = new Matrix4().multiplyMatrices(inverseRoot, mesh.matrixWorld);
-    const box = (geometry.boundingBox as Box3).clone().applyMatrix4(matrix);
-    items.push({ mesh, matrix, box, center: box.getCenter(new Vector3()) });
-    originalTriangles += countGeometryTriangles(geometry);
-  });
+  const { items, skippedMeshes, originalTriangles } = collectItems(root);
 
   const nodes: HlodNode[] = [];
   const nodeItems = new Map<HlodNode, Item[]>();
   const rootNode = partition(items, 0, maxPerLeaf, nodes, nodeItems);
-
-  // Originals: clones with their transform relative to the HLOD root.
+  const itemIndex = new Map(items.map((item, i) => [item, i]));
   for (const [node, list] of nodeItems) {
-    node.originals = list.map(({ mesh, matrix }) => {
-      const clone = mesh.clone(false);
-      clone.matrixAutoUpdate = false;
-      clone.matrix.copy(matrix);
-      clone.matrixWorldNeedsUpdate = true;
-      return clone;
-    });
+    node.originals = list.map((item) => cloneOriginal(item, itemIndex.get(item) as number));
+  }
+
+  if ((options.proxyVertexColors ?? true) && (options.bakeTextures ?? true)) {
+    // Image analysis takes a few ms per large texture; spread it over several tasks.
+    await analyzeTextures(items, signal);
   }
 
   const table = new MaterialTable();
@@ -192,7 +179,6 @@ export async function buildHlod(
   const textureTolerance = options.textureDetailTolerance ?? 0.02;
   const measureTextures =
     bake !== undefined && bakedTexturedMaterials > 0 && Number.isFinite(textureTolerance);
-  let textureLimitedNodes = 0;
   const pool = options.pool ?? new SimplifyWorkerPool();
   const depth = nodes.reduce((max, n) => Math.max(max, n.depth), 0);
   let mergeTimeMs = 0;
@@ -204,6 +190,7 @@ export async function buildHlod(
       const jobs: Promise<void>[] = [];
       for (const node of nodes.filter((n) => n.depth === d)) {
         await yieldToEventLoop();
+        signal?.throwIfAborted();
         const mergeStart = performance.now();
         const inputs: MergeItem[] =
           node.children.length === 0
@@ -237,35 +224,130 @@ export async function buildHlod(
             : measureTextures && bake
               ? leafTextureError(node.originals, bake.bake, textureTolerance)
               : 0;
-        jobs.push(
-          pool
-            .prepareAndSimplify(
-              raw,
-              [Math.min(1, target / Math.max(1, inputTriangles))],
-              {
-                ...options,
-                // An unbounded error lets Prune drop whole objects even for mild targets.
-                maxError: budget,
-                compact: true,
-              },
-              transfer,
-            )
-            .then((result) => {
-              node.proxy = createProxy(result, node, table.list);
-              node.bakedProxy = bake ? applyBakeLayouts(node.proxy, bake.bake, table) : null;
-              node.error = childError + (result.levels[0]?.error ?? 0);
-              node.bakedError = Math.max(node.error, node.textureError);
-              if (node.bakedProxy && node.textureError > node.error) textureLimitedNodes++;
-              options.onProgress?.(++done, nodes.length);
-            }),
-        );
+        const job = pool
+          .prepareAndSimplify(
+            raw,
+            [Math.min(1, target / Math.max(1, inputTriangles))],
+            {
+              ...options,
+              // An unbounded error lets Prune drop whole objects even for mild targets.
+              maxError: budget,
+              compact: true,
+            },
+            transfer,
+            signal,
+          )
+          .then((result) => {
+            node.proxy = createProxy(result, node, table.list);
+            node.bakedProxy = bake ? applyBakeLayouts(node.proxy, bake.bake, table) : null;
+            node.error = childError + (result.levels[0]?.error ?? 0);
+            node.bakedError = Math.max(node.error, node.textureError);
+            options.onProgress?.(++done, nodes.length);
+          });
+        // Jobs started before an abort reject too; keep them from being reported as unhandled.
+        job.catch(() => undefined);
+        jobs.push(job);
       }
       await Promise.all(jobs);
     }
+    signal?.throwIfAborted();
+  } catch (error) {
+    // Free the proxies built so far.
+    for (const node of nodes) node.proxy?.geometry.dispose();
+    bake?.bake.material.dispose();
+    throw error;
   } finally {
     if (!options.pool) pool.dispose();
   }
 
+  applyShadowFlags(rootNode);
+  const hlod = new Hlod(rootNode, table.list);
+  hlod.name = root.name ? `${root.name} (HLOD)` : 'HLOD';
+  bakeCounts.set(hlod, { bakedMaterials, bakedTexturedMaterials });
+  return {
+    hlod,
+    stats: hlodStats(nodes, {
+      meshes: items.length,
+      skippedMeshes,
+      originalTriangles,
+      mergeTimeMs,
+      bakedMaterials,
+      bakedTexturedMaterials,
+      buildTimeMs: performance.now() - startTime,
+    }),
+  };
+}
+
+/**
+ * Original meshes that the HLOD of `root` is made of, with their transform relative to
+ * `root`, in traversal order.
+ * @internal
+ */
+export function collectItems(root: Object3D): {
+  items: Item[];
+  skippedMeshes: number;
+  originalTriangles: number;
+} {
+  root.updateMatrixWorld(true);
+  const inverseRoot = new Matrix4().copy(root.matrixWorld).invert();
+  const items: Item[] = [];
+  let skippedMeshes = 0;
+  let originalTriangles = 0;
+  root.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const mesh = object as Mesh;
+    if (!isSupported(mesh)) {
+      skippedMeshes++;
+      return;
+    }
+    const geometry = mesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const matrix = new Matrix4().multiplyMatrices(inverseRoot, mesh.matrixWorld);
+    const box = (geometry.boundingBox as Box3).clone().applyMatrix4(matrix);
+    items.push({ mesh, matrix, box, center: box.getCenter(new Vector3()) });
+    originalTriangles += countGeometryTriangles(geometry);
+  });
+  return { items, skippedMeshes, originalTriangles };
+}
+
+/**
+ * Position of each original clone in the traversal order of the input (see
+ * {@link collectItems}); used to export and re-import an HLOD.
+ * @internal
+ */
+export const originalIndices = new WeakMap<Mesh, number>();
+
+/** Baked material counts of each Hlod, kept in exported data. @internal */
+export const bakeCounts = new WeakMap<
+  Hlod,
+  { bakedMaterials: number; bakedTexturedMaterials: number }
+>();
+
+/** A clone of an original mesh with its transform relative to the HLOD root. @internal */
+export function cloneOriginal(item: Item, index: number): Mesh {
+  const clone = item.mesh.clone(false);
+  clone.matrixAutoUpdate = false;
+  clone.matrix.copy(item.matrix);
+  clone.matrixWorldNeedsUpdate = true;
+  originalIndices.set(clone, index);
+  return clone;
+}
+
+/** @internal */
+export function hlodStats(
+  nodes: readonly HlodNode[],
+  base: Omit<
+    HlodBuildStats,
+    | 'nodes'
+    | 'leaves'
+    | 'depth'
+    | 'trianglesPerDepth'
+    | 'drawCallsPerDepth'
+    | 'texturedDrawCallsPerDepth'
+    | 'textureLimitedNodes'
+  >,
+): HlodBuildStats {
+  const depth = nodes.reduce((max, n) => Math.max(max, n.depth), 0);
   const trianglesPerDepth = new Array<number>(depth + 1).fill(0);
   const drawCallsPerDepth = new Array<number>(depth + 1).fill(0);
   const texturedDrawCallsPerDepth = new Array<number>(depth + 1).fill(0);
@@ -279,28 +361,15 @@ export async function buildHlod(
     texturedDrawCallsPerDepth[node.depth] =
       (texturedDrawCallsPerDepth[node.depth] ?? 0) + node.proxy.geometry.groups.length;
   }
-
-  applyShadowFlags(rootNode);
-  const hlod = new Hlod(rootNode, table.list);
-  hlod.name = root.name ? `${root.name} (HLOD)` : 'HLOD';
   return {
-    hlod,
-    stats: {
-      meshes: items.length,
-      skippedMeshes,
-      nodes: nodes.length,
-      leaves: nodes.filter((n) => n.children.length === 0).length,
-      depth,
-      originalTriangles,
-      trianglesPerDepth,
-      drawCallsPerDepth,
-      texturedDrawCallsPerDepth,
-      mergeTimeMs,
-      bakedMaterials,
-      bakedTexturedMaterials,
-      textureLimitedNodes,
-      buildTimeMs: performance.now() - startTime,
-    },
+    ...base,
+    nodes: nodes.length,
+    leaves: nodes.filter((n) => n.children.length === 0).length,
+    depth,
+    trianglesPerDepth,
+    drawCallsPerDepth,
+    texturedDrawCallsPerDepth,
+    textureLimitedNodes: nodes.filter((n) => n.bakedProxy && n.textureError > n.error).length,
   };
 }
 
@@ -360,7 +429,8 @@ function partition(
  * Proxies cast (receive) shadows when any original mesh below them does, so that switching
  * to a proxy keeps the shadows. Returns the flags of `node`.
  */
-function applyShadowFlags(node: HlodNode): { cast: boolean; receive: boolean } {
+/** @internal */
+export function applyShadowFlags(node: HlodNode): { cast: boolean; receive: boolean } {
   let cast = node.originals.some((m) => m.castShadow);
   let receive = node.originals.some((m) => m.receiveShadow);
   for (const child of node.children) {
@@ -382,7 +452,8 @@ function createProxy(result: PreparedLevels, node: HlodNode, materials: Material
   if (!level || !attributes) throw new Error('Worker did not return a compacted proxy.');
 
   const geometry = new BufferGeometry();
-  for (const [name, a] of Object.entries(attributes)) geometry.setAttribute(name, toAttribute(a));
+  for (const [name, a] of Object.entries(attributes))
+    geometry.setAttribute(name, toBufferAttribute(a));
   geometry.setIndex(new BufferAttribute(level.indices, 1));
   let offset = 0;
   result.ranges.forEach((range, i) => {
@@ -398,12 +469,6 @@ function createProxy(result: PreparedLevels, node: HlodNode, materials: Material
   proxy.matrixAutoUpdate = false;
   proxy.visible = false;
   return proxy;
-}
-
-function toAttribute(a: WeldedAttribute): BufferAttribute {
-  return a.float16
-    ? new Float16BufferAttribute(a.array as Uint16Array, a.itemSize, a.normalized)
-    : new BufferAttribute(a.array, a.itemSize, a.normalized);
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -422,9 +487,39 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 /**
+ * Analyses the color maps of all materials (results are cached per texture), yielding to
+ * the event loop whenever a slice of work exceeds a few milliseconds.
+ */
+async function analyzeTextures(
+  items: readonly Item[],
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const seen = new Set<Material>();
+  let sliceStart = performance.now();
+  for (const { mesh } of items) {
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (seen.has(material)) continue;
+      seen.add(material);
+      if (!(material as Partial<MeshStandardMaterial>).map) continue;
+      if (performance.now() - sliceStart > 8) {
+        await yieldToEventLoop();
+        signal?.throwIfAborted();
+        sliceStart = performance.now();
+      }
+      bakedColorOf(material, true);
+    }
+  }
+}
+
+/**
  * Creates the shared vertex-colored material for proxies. Roughness and metalness are the
  * triangle-weighted averages of the bakeable materials (one value per proxy material).
  */
+/** Material that baked proxies are drawn with. @internal */
+export function createBakedMaterial(roughness: number, metalness: number): MeshStandardMaterial {
+  return new MeshStandardMaterial({ name: 'hlod-baked', vertexColors: true, roughness, metalness });
+}
+
 function createBake(
   meshes: readonly Mesh[],
   textures: boolean,
@@ -449,12 +544,7 @@ function createBake(
     }
   }
   if (seen.size === 0) return undefined;
-  const material = new MeshStandardMaterial({
-    name: 'hlod-baked',
-    vertexColors: true,
-    roughness: roughness / weight,
-    metalness: metalness / weight,
-  });
+  const material = createBakedMaterial(roughness / weight, metalness / weight);
   // The baked material can itself be baked again when child proxies are merged.
   return { bake: { material, colorOf }, count: seen.size, textured };
 }

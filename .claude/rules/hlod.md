@@ -28,6 +28,21 @@ paths:
   Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
 - proxy の `castShadow` / `receiveShadow` は、その下の元メッシュのどれかが持っていれば true（`applyShadowFlags`）。
 
+- テクスチャの平均色・細部の解析は 1024² で約 6 ms/枚。`createBake` でまとめて行うと Sponza（25 枚）で
+  165 ms の Long Task になったので、先に `analyzeTextures` で 8 ms ごとに yield しながら解析しておく
+  （結果はテクスチャごとにキャッシュされるので、後の `createBake` / `leafTextureError` は再計算しない）。
+
+## 保存データ（hlodData.ts）
+
+- `exportHlod` は `Hlod.nodes` の順にノード（箱・誤差・子・葉の元メッシュ番号・proxy の属性 / index / group、
+  焼き込み版の group）を書き出す。元メッシュは `originalIndices`（clone → 入力の走査順の番号の WeakMap、
+  `cloneOriginal` が設定）で入力と対応付ける。マテリアルは入力メッシュの初出順の番号か、焼き込みマテリアル
+  （roughness / metalness）として保存する。
+- `importHlod` は `collectItems` で入力を同じ順に集め、メッシュ数と各メッシュの三角形数で照合する。
+  球はビルドと同じく箱から求める。影のフラグは `applyShadowFlags` でやり直す。
+- 焼き込みマテリアル数の統計は `bakeCounts`（WeakMap）に持ち、保存データにも入れる。
+- `collectItems` / 分割 / `applyBakeLayouts` の順序を変えると保存データとの対応が変わるので `FORMAT_VERSION` を上げる。
+
 ## mergeMeshes.ts（結合, メインスレッド）
 
 - 行列で座標と法線を変換（鏡映変換では巻き順を反転）、`normal` / `uv` / `color` は全入力が持つときだけ残す。

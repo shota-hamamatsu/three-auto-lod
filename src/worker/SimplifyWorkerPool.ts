@@ -127,6 +127,7 @@ export class SimplifyWorkerPool {
     input: SimplifyInput,
     ratios: readonly number[],
     options: CoreSimplifyOptions = {},
+    signal?: AbortSignal,
   ): Promise<RawLevel[]> {
     const body: RequestBody = {
       kind: 'simplify',
@@ -143,11 +144,14 @@ export class SimplifyWorkerPool {
       options: pickOptions(options),
     };
     const transfer = transferablesOf(input);
-    return this.submit<RawLevel[]>({
-      desiredWorkers: 1,
-      split: () => [{ body, transfer }],
-      assemble: (results) => results[0],
-    });
+    return this.submit<RawLevel[]>(
+      {
+        desiredWorkers: 1,
+        split: () => [{ body, transfer }],
+        assemble: (results) => results[0],
+      },
+      signal,
+    );
   }
 
   /**
@@ -155,12 +159,16 @@ export class SimplifyWorkerPool {
    * Large geometries (see `parallelLevelsMinTriangles`) are simplified by several workers.
    * Buffers listed in `transfer` are moved to the worker; everything else is cloned.
    * Use `toRawGeometry(geometry, { forTransfer: true })` to build both arguments.
+   *
+   * When `signal` is aborted, the job is removed from the queue (or its workers are
+   * terminated if it is running) and the promise rejects with `signal.reason`.
    */
   prepareAndSimplify(
     geometry: RawGeometry,
     ratios: readonly number[],
     options: CoreSimplifyOptions & PrepareOptions & { compact?: boolean } = {},
     transfer: readonly ArrayBuffer[] = [],
+    signal?: AbortSignal,
   ): Promise<PreparedLevels> {
     const compact = options.compact ?? false;
     const coreOptions = pickOptions(options);
@@ -174,45 +182,48 @@ export class SimplifyWorkerPool {
     // Ratio indices handled by each worker; filled in by split().
     let groups: number[][] = [];
 
-    return this.submit<PreparedLevels>({
-      desiredWorkers: parallel ? Math.max(1, Math.min(ratios.length, this.size)) : 1,
-      split: (workers) => {
-        groups = distribute(ratios.length, workers);
-        const channels = groups.slice(1).map(() => new MessageChannel());
-        const preparer: PartSpec = {
-          body: {
-            kind: 'prepareAndSimplify',
-            geometry,
-            ratios: (groups[0] ?? []).map((i) => ratios[i] as number),
-            options: prepareOptions,
-            shareWith: channels.map((c) => c.port1),
-            compact,
-          },
-          transfer: [...transfer, ...channels.map((c) => c.port1)],
-        };
-        const helpers = channels.map((channel, h): PartSpec => ({
-          body: {
-            kind: 'simplifyFromPort',
-            port: channel.port2,
-            ratios: (groups[h + 1] ?? []).map((i) => ratios[i] as number),
-            options: coreOptions,
-          },
-          transfer: [channel.port2],
-        }));
-        return [preparer, ...helpers];
-      },
-      assemble: (results) => {
-        const prepared = results[0] as PreparedLevels;
-        const levels = new Array<RawLevel>(ratios.length);
-        groups.forEach((indices, part) => {
-          const partLevels = part === 0 ? prepared.levels : (results[part] as RawLevel[]);
-          indices.forEach((ratioIndex, k) => {
-            levels[ratioIndex] = partLevels[k] as RawLevel;
+    return this.submit<PreparedLevels>(
+      {
+        desiredWorkers: parallel ? Math.max(1, Math.min(ratios.length, this.size)) : 1,
+        split: (workers) => {
+          groups = distribute(ratios.length, workers);
+          const channels = groups.slice(1).map(() => new MessageChannel());
+          const preparer: PartSpec = {
+            body: {
+              kind: 'prepareAndSimplify',
+              geometry,
+              ratios: (groups[0] ?? []).map((i) => ratios[i] as number),
+              options: prepareOptions,
+              shareWith: channels.map((c) => c.port1),
+              compact,
+            },
+            transfer: [...transfer, ...channels.map((c) => c.port1)],
+          };
+          const helpers = channels.map((channel, h): PartSpec => ({
+            body: {
+              kind: 'simplifyFromPort',
+              port: channel.port2,
+              ratios: (groups[h + 1] ?? []).map((i) => ratios[i] as number),
+              options: coreOptions,
+            },
+            transfer: [channel.port2],
+          }));
+          return [preparer, ...helpers];
+        },
+        assemble: (results) => {
+          const prepared = results[0] as PreparedLevels;
+          const levels = new Array<RawLevel>(ratios.length);
+          groups.forEach((indices, part) => {
+            const partLevels = part === 0 ? prepared.levels : (results[part] as RawLevel[]);
+            indices.forEach((ratioIndex, k) => {
+              levels[ratioIndex] = partLevels[k] as RawLevel;
+            });
           });
-        });
-        return { ...prepared, levels };
+          return { ...prepared, levels };
+        },
       },
-    });
+      signal,
+    );
   }
 
   /** Number of jobs waiting for a worker. */
@@ -243,19 +254,49 @@ export class SimplifyWorkerPool {
     }
   }
 
-  private submit<T>(spec: Pick<Job, 'desiredWorkers' | 'split' | 'assemble'>): Promise<T> {
+  private submit<T>(
+    spec: Pick<Job, 'desiredWorkers' | 'split' | 'assemble'>,
+    signal: AbortSignal | undefined,
+  ): Promise<T> {
     if (this.disposed) return Promise.reject(new Error('SimplifyWorkerPool is disposed.'));
+    if (signal?.aborted) return Promise.reject(abortReason(signal));
     return new Promise<T>((resolve, reject) => {
-      this.queue.push({
+      const onAbort = (): void => {
+        this.cancel(job, abortReason(signal as AbortSignal));
+      };
+      const done = (): void => signal?.removeEventListener('abort', onAbort);
+      const job: Job = {
         ...spec,
-        resolve: resolve as (result: unknown) => void,
-        reject,
+        resolve: (result) => {
+          done();
+          resolve(result as T);
+        },
+        reject: (error) => {
+          done();
+          reject(error);
+        },
         parts: [],
         remaining: 0,
         settled: false,
-      });
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.queue.push(job);
       this.dispatch();
     });
+  }
+
+  /** Rejects a queued or running job; running parts' workers are terminated. */
+  private cancel(job: Job, reason: Error): void {
+    if (job.settled) return;
+    const queued = this.queue.indexOf(job);
+    if (queued !== -1) {
+      this.queue.splice(queued, 1);
+      job.settled = true;
+      job.reject(reason);
+      return;
+    }
+    this.failJob(job, reason);
+    this.dispatch();
   }
 
   private dispatch(): void {
@@ -350,6 +391,12 @@ export class SimplifyWorkerPool {
     const index = this.slots.indexOf(slot);
     if (index !== -1) this.slots.splice(index, 1);
   }
+}
+
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  return new Error(typeof reason === 'string' ? reason : 'Aborted');
 }
 
 /** Copies only the core options (drops unrelated properties such as build options). */

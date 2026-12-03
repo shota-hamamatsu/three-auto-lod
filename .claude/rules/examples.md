@@ -21,6 +21,12 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
 - 左下: ビルド時間と実行場所、Long Task の最長 / 合計、事前コンパイル結果、レベル別の三角形数、
   実際に描画された三角形数 / draw call、使用中のレベル分布。
 - コンソールから `window.lodDebug`（scene / camera / LoD の一覧）。
+- ビルド結果を IndexedDB（`examples/shared/dataCache.ts`）に保存し、同じモデル・設定なら `importLod` で読む
+  （キーはファイル名 + バイト数 + ビルドオプション）。生成サンプルは決定的なので再読み込みで保存データが使われる。
+  計測でビルドし直したいときは GUI の「save / reuse LoD data」を off にするか保存データを消す。
+- 新しいビルドを始めると前のビルドを `AbortController` で中断する。
+- `?url=` は `.gltf` も読める（外部ファイルは URL からの相対パス）。実モデルの確認には glTF Sample Assets の
+  Sponza（`https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Sponza/glTF/Sponza.gltf`）を使った。
 
 ## HLOD PoC ビューア（examples/hlod）
 
@@ -32,6 +38,8 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
 - HUD: 構築時間 / 結合時間 / Long Task、事前コンパイル数と時間、深さ別の proxy 三角形数と draw call、実際の描画量、
   選択状況（元メッシュ数、深さ別 proxy 数、カリングされたノード数、フェード中のメッシュ数）。
 - コンソールから `window.hlodDebug`（scene / camera / `getHlod()` / `lib` など）。
+- glTF ビューアと同じく、ビルド結果の保存と再利用（`importHlod`）、前のビルドの中断、`?url=` に対応。
+  HUD の build 行に保存データから読んだかどうか（とその大きさ）が出る。
 - マテリアルを変える操作（色分け・ワイヤーフレーム等）の後は `fadeMaterialCache.dispose()` と事前コンパイルをやり直す。
 
 ## 計測の方法（結果は docs/logic/performance.md に追記する）
