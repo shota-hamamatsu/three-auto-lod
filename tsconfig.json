@@ -16,5 +16,12 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src", "test", "examples", "*.config.ts", "docs/.vitepress/*.mts"]
+  "include": [
+    "src",
+    "test",
+    "examples",
+    "*.config.ts",
+    "docs/.vitepress/*.mts",
+    "docs/.vitepress/theme/*.ts"
+  ]
 }

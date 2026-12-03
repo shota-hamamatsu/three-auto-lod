@@ -9,6 +9,10 @@ lod.fadeDuration = 0.4; // AutoLod
 hlod.fadeDuration = 0; // 0 で即時に切り替え
 ```
 
+![HLOD のフェード途中の画面（深さで色分け）](/images/cross-fade-mid.jpg)
+
+_pixelError を 2 → 16 に変えた直後のフェード途中。新旧の proxy が画素単位で混ざっている_
+
 ## ユーザーのマテリアルは変更しない
 
 フェード中のメッシュだけ、マテリアルを「ディザを注入したクローン」に一時的に差し替え、終わったら元に戻します。

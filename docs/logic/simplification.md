@@ -50,5 +50,10 @@ three.js の属性をそのまま meshoptimizer に渡せないため、Worker �
      （helper はポートからの入力を待つので、待ち合わせると deadlock しうるため）。
   3. preparer が失敗したら helper に error を送り、Worker がクラッシュしたら同じジョブの他の Worker を
      terminate してから reject します。
+
+![preparer が準備した配列を MessageChannel で helper に送り、レベルを分担する様子](/images/worker-levels.svg)
+
+_4 レベルを 3 つの Worker で分担する例_
+
 - 効果: 420 万三角形 × 4 レベル（Worker x4）で 16.4 秒 → 6.1〜6.4 秒（約 2.6 倍）。結果は完全に一致します。
   4 倍にならないのは、preparer が準備と複製も担当することと、レベルごとに処理時間が違うためです。

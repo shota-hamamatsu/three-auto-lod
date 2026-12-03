@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif">
+  <defs>
+    <style>
+      .t { font-size: 13px; fill: #111827; }
+      .s { font-size: 11px; fill: #4b5563; }
+      .h { font-size: 15px; font-weight: 600; fill: #111827; }
+      .edge { stroke: #94a3b8; stroke-width: 1.5; fill: none; }
+      .node { stroke: #475569; stroke-width: 1.2; }
+      .baked { fill: #60a5fa; }
+      .tex { fill: #a78bfa; }
+      .orig { fill: #ffffff; }
+      .skip { fill: #e5e7eb; stroke-dasharray: 3 2; }
+      .unused { fill: #f1f5f9; stroke: #cbd5e1; }
+      .culled { fill: #e5e7eb; stroke: #9ca3af; stroke-dasharray: 3 2; }
+    </style>
+  </defs>
+  <rect width="760" height="400" rx="12" fill="#f8fafc"/>
+  <text x="24" y="30" class="h">HLOD の選択: ルートから辿り、足りる最も粗い表現で止まる</text>
+
+  <!-- edges -->
+  <path class="edge" d="M380,70 L200,130 M380,70 L560,130"/>
+  <path class="edge" d="M200,130 L110,190 M200,130 L290,190"/>
+  <path class="edge" d="M560,130 L470,190 M560,130 L650,190"/>
+  <path class="edge" d="M110,190 L70,250 M110,190 L150,250 M290,190 L250,250 M290,190 L330,250"/>
+  <path class="edge" d="M470,190 L430,250 M470,190 L510,250"/>
+
+  <!-- root and inner nodes: visited, too coarse -->
+  <circle cx="380" cy="70" r="18" class="node unused"/><text x="380" y="74" class="s" text-anchor="middle">根</text>
+  <circle cx="200" cy="130" r="18" class="node unused"/>
+  <circle cx="560" cy="130" r="18" class="node unused"/>
+  <circle cx="110" cy="190" r="18" class="node unused"/>
+  <circle cx="290" cy="190" r="18" class="node unused"/>
+
+  <!-- far: baked proxy -->
+  <circle cx="470" cy="190" r="18" class="node tex"/><text x="470" y="194" class="s" text-anchor="middle" fill="#fff">T</text>
+  <circle cx="650" cy="190" r="18" class="node baked"/><text x="650" y="194" class="s" text-anchor="middle" fill="#fff">B</text>
+  <circle cx="430" cy="250" r="14" class="node skip"/><circle cx="510" cy="250" r="14" class="node skip"/>
+
+  <!-- near: leaves, originals / culled -->
+  <rect x="52" y="236" width="36" height="28" rx="5" class="node orig"/><text x="70" y="254" class="s" text-anchor="middle">元</text>
+  <rect x="132" y="236" width="36" height="28" rx="5" class="node orig"/><text x="150" y="254" class="s" text-anchor="middle">元</text>
+  <circle cx="250" cy="250" r="16" class="node tex"/><text x="250" y="254" class="s" text-anchor="middle" fill="#fff">T</text>
+  <circle cx="330" cy="250" r="16" class="node culled"/><text x="330" y="254" class="s" text-anchor="middle">×</text>
+
+  <!-- distance axis -->
+  <path d="M60,300 L700,300" stroke="#374151" stroke-width="1.2"/>
+  <path d="M700,300 l-8,-4 l0,8 z" fill="#374151"/>
+  <text x="60" y="320" class="s">カメラに近い</text>
+  <text x="700" y="320" class="s" text-anchor="end">遠い</text>
+
+  <!-- legend -->
+  <circle cx="44" cy="356" r="9" class="node baked"/><text x="60" y="352" class="t">焼き込み版 proxy（B）</text>
+  <text x="60" y="368" class="s">bakedError × k ≤ 距離。1 draw call</text>
+  <circle cx="254" cy="356" r="9" class="node tex"/><text x="270" y="352" class="t">テクスチャ版 proxy（T）</text>
+  <text x="270" y="368" class="s">error × k ≤ 距離。テクスチャを保つ</text>
+  <rect x="456" y="347" width="18" height="18" rx="3" class="node orig"/><text x="482" y="352" class="t">元メッシュ</text>
+  <text x="482" y="368" class="s">葉でも足りないとき</text>
+  <circle cx="606" cy="356" r="9" class="node culled"/><text x="622" y="352" class="t">視錐台の外</text>
+  <text x="622" y="368" class="s">丸ごと飛ばす</text>
+  <circle cx="44" cy="388" r="7" class="node unused"/><text x="58" y="392" class="s">辿るだけ（粗すぎる）</text>
+  <circle cx="254" cy="388" r="7" class="node skip"/><text x="268" y="392" class="s">親で止まったので見ない</text>
+</svg>

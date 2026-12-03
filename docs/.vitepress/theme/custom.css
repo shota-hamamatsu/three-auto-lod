@@ -1,0 +1,21 @@
+/* Figures: images get a frame, and the paragraph right after an image is its caption. */
+.vp-doc img {
+  display: block;
+  margin: 16px auto 4px;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--vp-c-divider);
+}
+.vp-doc p:has(> img) + p > em:only-child {
+  display: block;
+  margin-top: -8px;
+  font-size: 0.875em;
+  font-style: normal;
+  color: var(--vp-c-text-2);
+  text-align: center;
+}
+/* Magnified crops: keep the pixels sharp (dither patterns). */
+.vp-doc img.pixelated {
+  image-rendering: pixelated;
+  width: 100%;
+}

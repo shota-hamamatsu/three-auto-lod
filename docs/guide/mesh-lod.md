@@ -4,6 +4,11 @@
 `AutoLod` は `THREE.LOD` のサブクラスで、レンダラが毎フレーム `update` を呼ぶので、置き換えた後は
 普通に `renderer.render` するだけです。
 
+![表示中のレベルで色分けした glTF ビューア](/images/lod-levels.jpg)
+
+_表示中のレベルで色分け（L0 緑 → L1 黄 → L2 橙 → L3 赤 → L4 紫）。近いものは細かく、遠いものは粗くなる
+（分かりやすくするため pixelError を小さくしている）_
+
 ## 流れ
 
 ```ts

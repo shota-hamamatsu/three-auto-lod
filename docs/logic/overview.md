@@ -14,25 +14,15 @@
 
 ## 処理の流れ
 
-### メッシュ LoD
+![メッシュ LoD と HLOD の処理の流れ](/images/pipeline.svg)
 
-```
-Object3D ─▶ 計画（対象メッシュ・重複ジオメトリの判定）
-         ─▶ toRawGeometry（three の属性 → プレーンな typed array）
-         ─▶ Worker: 準備（デコード・溶接・group 分割）→ 簡略化（レベルごと）
-         ─▶ 適用（level ジオメトリ = 元の属性 + 新しい index、Mesh を AutoLod に置き換え）
-         ─▶ updateLodThresholds（誤差 → 切り替え距離）
-毎フレーム: renderer が AutoLod.update → 距離でレベル選択 → クロスフェード
-```
+_重い処理（準備・簡略化）は Worker、毎フレームの処理は選択とクロスフェードだけ_
 
-### HLOD
-
-```
-Object3D ─▶ メッシュを集める ─▶ 中央値分割の 2 分木
-         ─▶ 下の階層から: 子を結合（メインスレッド）→ Worker で誤差予算まで簡略化 → compact
-         ─▶ Hlod（ノード木 + proxy + 元メッシュの clone）
-毎フレーム: hlod.update → ルートから辿り、誤差が許容値以下の最も粗い proxy を選ぶ → クロスフェード
-```
+- **メッシュ LoD**: 対象メッシュと重複ジオメトリを判定し、属性をプレーンな配列にして Worker へ送り、
+  準備（デコード・溶接・group 分割）と簡略化をレベルごとに行います。結果は「元の属性 + 新しい index」の
+  ジオメトリとして `AutoLod` に入り、`updateLodThresholds` が誤差から切り替え距離を決めます。
+- **HLOD**: メッシュを中央値分割の 2 分木に分け、下の階層から「子を結合 → Worker で誤差予算まで簡略化 →
+  compact」して proxy を作ります。毎フレーム `hlod.update` がルートから辿り、足りる最も粗い proxy を選びます。
 
 ## ソースの構成
 

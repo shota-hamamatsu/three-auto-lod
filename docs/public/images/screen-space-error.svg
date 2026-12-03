@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" width="760" height="330" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <style>
+      .t { font-size: 13px; fill: #111827; }
+      .s { font-size: 12px; fill: #4b5563; }
+      .h { font-size: 15px; font-weight: 600; fill: #111827; }
+      .dim { stroke: #374151; stroke-width: 1.2; marker-start: url(#a); marker-end: url(#a); }
+    </style>
+  </defs>
+  <rect width="760" height="330" rx="12" fill="#f8fafc"/>
+  <text x="24" y="30" class="h">幾何誤差 e が画面上で何 px に見えるか</text>
+
+  <!-- camera -->
+  <path d="M60,170 L40,155 L40,185 z" fill="#374151"/>
+  <text x="50" y="208" class="s" text-anchor="middle">カメラ</text>
+
+  <!-- frustum -->
+  <path d="M60,170 L720,60" stroke="#94a3b8" stroke-width="1.2" fill="none"/>
+  <path d="M60,170 L720,280" stroke="#94a3b8" stroke-width="1.2" fill="none"/>
+  <path d="M60,170 L130,170" stroke="#94a3b8" stroke-dasharray="3 3"/>
+  <path d="M110,160.8 A 50 50 0 0 1 110,179.2" stroke="#6b7280" fill="none"/>
+  <text x="122" y="166" class="s">fov</text>
+
+  <!-- screen plane -->
+  <line x1="200" y1="146.7" x2="200" y2="193.3" stroke="#2563eb" stroke-width="3"/>
+  <text x="200" y="228" class="s" text-anchor="middle" fill="#2563eb">画面（高さ H px）</text>
+  <line x1="200" y1="165.2" x2="200" y2="174.8" stroke="#dc2626" stroke-width="5"/>
+  <path d="M206,170 L250,120" stroke="#dc2626" stroke-width="1" fill="none"/>
+  <text x="254" y="116" class="s" fill="#dc2626">px = e / d × H / (2·tan(fov/2))</text>
+
+  <!-- object -->
+  <ellipse cx="600" cy="170" rx="46" ry="60" fill="#e0e7ff" stroke="#6366f1" stroke-width="1.5"/>
+  <path d="M600,110 C 640,112 648,150 646,170 C 644,198 628,226 600,230" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="600" y="252" class="s" text-anchor="middle">元の形（青）と簡略化した形（橙）</text>
+  <line x1="660" y1="150" x2="660" y2="190" class="dim"/>
+  <text x="668" y="174" class="t">e</text>
+  <line x1="60" y1="300" x2="600" y2="300" class="dim"/>
+  <text x="330" y="294" class="t" text-anchor="middle">距離 d</text>
+  <path d="M60,170 L60,306 M600,232 L600,306" stroke="#cbd5e1" stroke-dasharray="3 3"/>
+  <path d="M60,170 L646,150 M60,170 L646,190" stroke="#dc2626" stroke-width="0.8" stroke-dasharray="4 3" fill="none"/>
+
+  <text x="380" y="60" class="t">px ≤ pixelError となるのは</text>
+  <text x="380" y="80" class="t" font-weight="600">d ≥ e × k,  k = H / (2·tan(fov/2)·pixelError)</text>
+</svg>

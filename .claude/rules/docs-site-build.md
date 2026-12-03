@@ -24,3 +24,15 @@ paths:
   リストの後は空行を入れてから `:::` を書く。
 - `vitepress` コマンドを引数なしで実行するとリポジトリ直下で開発サーバが起動し `.vitepress/cache` ができる。
   必ず `docs` ディレクトリを指定する（npm スクリプトを使う）。
+
+## 画像
+
+- 画像は `docs/public/images/` に置き、Markdown から `/images/x.svg` で参照する（base は自動で付く。生 HTML では `withBase`）。
+  画像の直後の段落を `_..._` だけにするとキャプションの見た目になる（`docs/.vitepress/theme/custom.css`）。
+  ドット絵のように拡大して見せたい画像は `{.pixelated}` を付ける。
+- 図は手書きの SVG。ダークモードでも読めるよう、背景（`#f8fafc` の角丸矩形）を SVG 自身に持たせる。
+- `dither.svg` はシェーダと同じノイズ式から `node scripts/make-dither-figure.js` で生成する。手で編集しない。
+- スクリーンショットは examples を 800×480 のビューポートで開き、lil-gui・HUD・stats を隠して撮る（JPEG）。
+  バックグラウンドのタブは描画が間引かれるので、決まったフレームが要るときは
+  `renderer.setAnimationLoop(null)` にして `hlod.update` を明示的な時刻で呼んでから描く。
+  レベルの色分けはビューアの「色分け」表示を使う。
