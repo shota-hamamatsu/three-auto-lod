@@ -2,12 +2,15 @@ import {
   ACESFilmicToneMapping,
   Box3,
   Color,
+  DirectionalLight,
   Group,
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
+  PlaneGeometry,
   PMREMGenerator,
   Scene,
+  ShadowMaterial,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -44,6 +47,7 @@ const params = {
   pixelError: 2,
   fadeDuration: 0.25,
   precompileFade: true,
+  shadows: false,
   ratios: '0.5, 0.25, 0.1, 0.03',
   normalWeight: 0.5,
   hysteresis: 0.1,
@@ -86,6 +90,19 @@ const originalGrid = new Group();
 const lodGrid = new Group();
 scene.add(originalGrid, lodGrid);
 
+// Shadows (off by default): a sun and a ground that only shows shadows, both hidden when off
+// so that the default look (environment lighting only) is unchanged.
+const sun = new DirectionalLight('#ffffff', 1.5);
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.bias = -0.0005;
+const ground = new Mesh(
+  new PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+  new ShadowMaterial({ opacity: 0.35 }),
+);
+ground.receiveShadow = true;
+sun.visible = ground.visible = false;
+scene.add(sun, sun.target, ground);
+
 let modelName = '';
 let source: Object3D | null = null;
 let lodRoot: Object3D | null = null;
@@ -118,6 +135,10 @@ async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
   const gltf = await loader.parseAsync(buffer, '');
   modelName = name;
   source = gltf.scene;
+  source.traverse((o) => {
+    // Copied to the LoD levels by buildLod.
+    if (o instanceof Mesh) o.castShadow = o.receiveShadow = true;
+  });
   frameCamera(source);
   await rebuild();
 }
@@ -206,6 +227,41 @@ function layoutGrids(): void {
 
   camera.far = Math.max(1000, spacing * n * 20);
   camera.updateProjectionMatrix();
+  fitShadows();
+}
+
+/** Fits the sun's shadow camera and the ground to the grid of copies. */
+function fitShadows(): void {
+  const box = new Box3().setFromObject(lodGrid);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new Vector3());
+  const size = box.getSize(new Vector3());
+  const radius = size.length() / 2;
+  sun.target.position.copy(center);
+  sun.position.copy(center).add(new Vector3(0.5, 1, 0.35).normalize().multiplyScalar(radius * 2));
+  const shadowCamera = sun.shadow.camera;
+  shadowCamera.left = shadowCamera.bottom = -radius;
+  shadowCamera.right = shadowCamera.top = radius;
+  shadowCamera.near = radius * 0.5;
+  shadowCamera.far = radius * 4;
+  shadowCamera.updateProjectionMatrix();
+  ground.position.set(center.x, box.min.y, center.z);
+  ground.scale.setScalar(Math.max(size.x, size.z) * 3);
+}
+
+function applyShadows(): void {
+  renderer.shadowMap.enabled = params.shadows;
+  sun.visible = sun.castShadow = params.shadows;
+  ground.visible = params.shadows;
+  // Programs depend on lights and shadows.
+  const materials = new Set<Material>(debugMaterials);
+  scene.traverse((o) => {
+    if (!(o instanceof Mesh)) return;
+    const m = o.material as Material | Material[];
+    (Array.isArray(m) ? m : [m]).forEach((x) => materials.add(x));
+  });
+  for (const m of materials) m.needsUpdate = true;
+  void precompileFadeShaders();
 }
 
 function disposeLodGeometries(root: Object3D | null): void {
@@ -269,7 +325,7 @@ function applyMaterials(): void {
   };
   debugMaterials.forEach(setWireframe);
   scene.traverse((o) => {
-    if (o instanceof Mesh) {
+    if (o instanceof Mesh && o !== ground) {
       const m = o.material as Material | Material[];
       (Array.isArray(m) ? m : [m]).forEach(setWireframe);
     }
@@ -278,7 +334,7 @@ function applyMaterials(): void {
 }
 
 // Cross-fade shaders are compiled up front (not at the first level switch).
-const fadeCompile = { variants: 0, materials: 0, ms: 0, pending: false };
+const fadeCompile = { variants: 0, materials: 0, shadowMaterials: 0, ms: 0, pending: false };
 let fadeCompileGeneration = 0;
 async function precompileFadeShaders(): Promise<void> {
   if (!params.precompileFade || !lodRoot) return;
@@ -287,20 +343,22 @@ async function precompileFadeShaders(): Promise<void> {
   const start = performance.now();
   // Materials may have changed (debug colors, wireframe): drop clones made from old state.
   lib.fadeMaterialCache.dispose();
-  const { variants, materials } = await precompileFade(renderer, scene, camera);
+  const { variants, materials, shadowMaterials } = await precompileFade(renderer, scene, camera);
   if (generation !== fadeCompileGeneration) return;
   fadeCompile.variants = variants;
   fadeCompile.materials = materials;
+  fadeCompile.shadowMaterials = shadowMaterials;
   fadeCompile.ms = performance.now() - start;
   fadeCompile.pending = false;
   console.info(
-    `precompiled ${materials} fade materials (${variants} variants) in ${fadeCompile.ms.toFixed(0)} ms`,
+    `precompiled ${materials} fade materials (${variants} variants) + ${shadowMaterials} shadow materials in ${fadeCompile.ms.toFixed(0)} ms`,
   );
 }
 function fadeCompileText(): string {
   if (!params.precompileFade) return 'fade materials: compiled on first fade (precompile off)';
   if (fadeCompile.pending) return 'fade materials: precompiling ...';
-  return `fade materials: ${fadeCompile.materials} (${fadeCompile.variants} variants) precompiled in ${fadeCompile.ms.toFixed(0)} ms`;
+  const shadow = fadeCompile.shadowMaterials ? ` + ${fadeCompile.shadowMaterials} shadow` : '';
+  return `fade materials: ${fadeCompile.materials} (${fadeCompile.variants} variants)${shadow} precompiled in ${fadeCompile.ms.toFixed(0)} ms`;
 }
 
 // ---------------------------------------------------------------------------
@@ -368,6 +426,7 @@ gui
   .onChange(() => void precompileFadeShaders());
 gui.add(params, 'colorLevels').name('color by level').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
+gui.add(params, 'shadows').onChange(applyShadows);
 gui.add(params, 'autoRotate').name('auto rotate');
 gui.add(params, 'useWorker').name('build in worker');
 const requestRebuild = (): void => void rebuild().catch(reportError);
