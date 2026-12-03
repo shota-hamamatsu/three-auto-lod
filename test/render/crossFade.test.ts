@@ -1,4 +1,6 @@
 import {
+  BackSide,
+  FrontSide,
   Mesh,
   MeshDepthMaterial,
   MeshDistanceMaterial,
@@ -192,6 +194,9 @@ describe('shadowVariantOf', () => {
     copyShadowState(shared, new MeshStandardMaterial({ map: new Texture() }));
     expect((shared as MeshDepthMaterial).map).toBeNull();
     copyShadowState(depth, cutout);
+    expect(depth.side).toBe(BackSide); // flipped, like three.js for non-VSM shadow maps
+    copyShadowState(depth, cutout, true);
+    expect(depth.side).toBe(FrontSide); // VSM keeps the side
     expect((depth as MeshDepthMaterial).map).toBe(cutout.map);
     cutout.dispose(); // releases its own shadow materials
     expect(cache.allShadow('depth', cutout)).not.toContain(depth);

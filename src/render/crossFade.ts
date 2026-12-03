@@ -199,12 +199,14 @@ const SHADOW_SIDE: Record<Side, Side> = {
 
 /**
  * Copies to a shadow-pass material what three.js copies from the mesh's material before
- * drawing a shadow (non-VSM), so that precompiling builds the same program.
+ * drawing a shadow, so that precompiling builds the same program.
+ * @param vsm Whether the shadow map is a `VSMShadowMap`: VSM keeps the material's side,
+ *   the other types flip it (unless `shadowSide` is set).
  */
-export function copyShadowState(target: Material, material: Material): void {
+export function copyShadowState(target: Material, material: Material, vsm = false): void {
   const t = target as unknown as Record<string, unknown>;
   const m = material as unknown as Record<string, unknown>;
-  target.side = material.shadowSide ?? SHADOW_SIDE[material.side];
+  target.side = material.shadowSide ?? (vsm ? material.side : SHADOW_SIDE[material.side]);
   target.alphaTest = material.alphaToCoverage ? 0.5 : material.alphaTest;
   for (const key of [
     'map',

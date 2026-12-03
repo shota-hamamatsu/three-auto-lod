@@ -1,15 +1,20 @@
 import type { WebGLRenderTarget } from 'three';
 import {
+  BackSide,
   BoxGeometry,
   DirectionalLight,
   Fog,
+  FrontSide,
   type FogExp2,
   Mesh,
+  MeshDepthMaterial,
+  MeshDistanceMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   PointLight,
   Scene,
   Texture,
+  VSMShadowMap,
   type Material,
   type Object3D,
 } from 'three';
@@ -33,7 +38,7 @@ interface Compiled {
 /** Records the materials of all meshes it is asked to compile (like `renderer.compile`). */
 class FakeCompiler {
   compiled: Compiled[] = [];
-  shadowMap = { enabled: false };
+  shadowMap: { enabled: boolean; type?: number | undefined } = { enabled: false };
   private target: WebGLRenderTarget | null = null;
   compile(objects: Object3D, _camera: unknown, target: Scene | null = null): void {
     objects.traverse((object) => {
@@ -218,6 +223,46 @@ describe('precompileFade', () => {
       const sample = compiled[0]!.material as Material & { map: Texture | null };
       expect(sample.map).toBe(cutout.map);
       expect(sample.alphaTest).toBe(0.5);
+    });
+
+    it('follows VSMShadowMap: unflipped side, receivers too, no point lights', async () => {
+      const { scene, lod, compiler } = shadowScene(new DirectionalLight());
+      scene.add(Object.assign(new PointLight(), { castShadow: true }));
+      compiler.shadowMap.type = VSMShadowMap;
+      // A level that only receives shadows is drawn into the VSM shadow map too (another vertex
+      // layout, so that it is a variant of its own).
+      const receiver = new MeshStandardMaterial();
+      lod.addErrorLevel(
+        Object.assign(new Mesh(new BoxGeometry().deleteAttribute('uv'), receiver), {
+          receiveShadow: true,
+        }),
+        0.1,
+      );
+      await precompileFade(compiler, scene, new PerspectiveCamera());
+      const shadow = compiler.shadowClones;
+      expect(shadow.length).toBeGreaterThan(0);
+      expect(shadow.every((c) => c.material instanceof MeshDepthMaterial)).toBe(true);
+      expect(shadow.every((c) => c.material.side === FrontSide)).toBe(true);
+      expect(
+        shadow.some(
+          (c) => c.mesh.material === c.material && c.mesh.receiveShadow && !c.mesh.castShadow,
+        ),
+      ).toBe(true);
+
+      compiler.shadowMap.type = undefined; // PCF: flipped, receivers skipped
+      compiler.compiled = [];
+      await precompileFade(compiler, scene, new PerspectiveCamera());
+      expect(compiler.shadowClones.some((c) => c.material instanceof MeshDistanceMaterial)).toBe(
+        true,
+      );
+      expect(
+        compiler.shadowClones
+          .filter((c) => c.material instanceof MeshDepthMaterial)
+          .every((c) => c.material.side === BackSide),
+      ).toBe(true);
+      expect(compiler.shadowClones.some((c) => c.mesh.receiveShadow && !c.mesh.castShadow)).toBe(
+        false,
+      );
     });
   });
 });

@@ -1,4 +1,4 @@
-import { Group, Mesh, WebGLRenderTarget } from 'three';
+import { Group, Mesh, VSMShadowMap, WebGLRenderTarget } from 'three';
 import type { Camera, Light, Material, Object3D, Scene } from 'three';
 import {
   copyShadowState,
@@ -18,7 +18,7 @@ export interface FadeShaderCompiler {
   compile(scene: Object3D, camera: Camera, targetScene?: Scene | null): unknown;
   compileAsync?(scene: Object3D, camera: Camera, targetScene?: Scene | null): Promise<unknown>;
   /** Shadow-pass materials are precompiled only when shadows are enabled. */
-  shadowMap?: { enabled: boolean };
+  shadowMap?: { enabled: boolean; type?: number | undefined };
   getRenderTarget?(): WebGLRenderTarget | null;
   setRenderTarget?(target: WebGLRenderTarget | null): void;
 }
@@ -55,7 +55,8 @@ export function isFadeSource(object: unknown): object is FadeSource {
  * lights, fog and environment of `scene`.
  *
  * When `renderer.shadowMap.enabled` and `scene` has shadow-casting lights, the dithering
- * depth (directional / spot) and distance (point) materials of shadow-casting meshes are
+ * depth (directional / spot) and distance (point) materials of shadow-casting meshes (with
+ * `VSMShadowMap` also shadow-receiving ones, which VSM draws into the shadow map) are
  * compiled too, the way the shadow pass draws them (a render target bound: no tone mapping,
  * linear output; the scene's lights but no fog or environment), so that the same programs are
  * built.
@@ -90,9 +91,12 @@ export async function precompileFade(
   const shadowStaging = new Group();
   const seen = new Set<string>();
   let variants = 0;
+  const vsm = renderer.shadowMap?.type === VSMShadowMap;
+  // three.js does not render point-light shadows with VSM.
+  if (vsm) kinds.delete('distance');
   const stage = (group: Group, mesh: Mesh, clones: Material[], base?: Material): void => {
     for (const clone of clones) {
-      if (base) copyShadowState(clone, base);
+      if (base) copyShadowState(clone, base, vsm);
       const stand = mesh.clone(false);
       stand.material = clone;
       group.add(stand);
@@ -114,7 +118,8 @@ export async function precompileFade(
           variants++;
           stage(staging, mesh, fadeMaterialCache.all(base));
         }
-        if (!mesh.castShadow) return;
+        // VSM also draws shadow receivers into the shadow map.
+        if (!mesh.castShadow && !(vsm && mesh.receiveShadow)) return;
         for (const kind of kinds) {
           const custom = ownShadowMaterial(
             kind === 'depth' ? mesh.customDepthMaterial : mesh.customDistanceMaterial,
