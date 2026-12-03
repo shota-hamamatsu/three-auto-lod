@@ -10,7 +10,8 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 - 入力は **形式ではなく three.js の `Object3D` / `BufferGeometry`** に正規化して扱う。
   形式ごとのローダーはこのパッケージでは持たず、three.js 標準ローダーの出力を受け取る。
 - **IFC は対象外**（IFC は That Open の Fragments などに既存の LoD があるため）。
-- 現在は PoC 段階。API は破壊的に変わりうる。
+- 0.x（初版 0.1.0 を準備済み・未公開）。マイナーバージョンで API は破壊的に変わりうる。
+- 利用者向けの説明は README.md（英語）、変更履歴は CHANGELOG.md。
 
 ### 設計方針（調査結果より）
 
@@ -310,7 +311,7 @@ HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 
 ## コマンド
 
 ```sh
-npm install          # 依存関係のインストール
+npm install          # 依存関係のインストール（開発には Node 22 以上）
 npm run dev          # examples/ の開発サーバ（Vite, http://localhost:5173/gltf/ , /hlod/）
 npm run build        # dist/ へビルド（tsconfig.build.json）
 npm run build:examples # examples を dist-examples/ へ静的ビルド（Worker のバンドル確認用）
@@ -341,7 +342,7 @@ test/           テスト（three.js と同様に src の外に置く）
 examples/       動作確認用ページ（Vite の root。ライブラリは ../../src/index.js から直接 import）
   └ gltf/       glTF PoC ビューア（メッシュ単位 LoD）
   └ hlod/       HLOD PoC ビューア（生成した街）
-dist/           ビルド成果物（git 管理外）
+dist/           ビルド成果物（git 管理外。npm パッケージには dist と src を含める）
 dist-examples/  examples の静的ビルド（git 管理外）
 ```
 
@@ -391,7 +392,22 @@ dist-examples/  examples の静的ビルド（git 管理外）
 - テストから本体は `../../src/...js` のように相対パスで import する。
 - 新しい機能・バグ修正にはテストを追加する。
 
+## 公開 API とパッケージ
+
+- `src/index.ts` の export だけが公開 API。高水準の API（`buildLodAsync` / `AutoLod` / `buildHlod` / `Hlod` /
+  `SimplifyWorkerPool` / `precompileFade` / `fadeMaterialCache` など）に絞っている。簡略化の core（`simplifyArrays`,
+  `prepareArrays` 等）、結合・焼き込み（`mergeMeshes`, `bakedColorOf` 等）、フェードの内部（`injectFade`,
+  `FadeMaterials`, `copyShadowState` 等）は内部扱い。テストはモジュールから直接 import する。
+  export を増やすのは簡単だが減らすのは破壊的変更なので、追加は必要になってから。
+- パッケージには `dist`（tsc 出力）と `src`（ソースマップの参照先）を含める。`npm run build` は dist を消してから作る。
+- 利用者側での確認（0.1.0 準備時）: `npm pack` した tgz を別プロジェクトに入れ、Vite 8（dev / build）と
+  webpack 5 で Worker を含め動作。three r170 と r187 で LoD・HLOD・フェード・影の事前コンパイルが
+  シェーダエラーなく動き、フェード中にプログラムが増えない。peerDependency は `three >=0.170.0`。
+- リリース手順: CHANGELOG と version を更新 → `npm publish`（`prepublishOnly` で check + build）。
+  公開 API や Worker の読み込みを変えたときは、上記の tgz での確認をやり直す。
+- CI は `.github/workflows/ci.yml`（check / build / build:examples / pack --dry-run）。
+
 ## 作業の完了条件
 
 - `npm run check` がすべて成功していること。
-- 公開 API を変えた場合は `src/index.ts` の export と、このファイルの記述を更新すること。
+- 公開 API を変えた場合は `src/index.ts` の export と、このファイル・README.md の記述を更新すること。

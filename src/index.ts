@@ -1,39 +1,6 @@
-export { countGeometryTriangles, countTriangles } from './utils/countTriangles.js';
-export {
-  compactIndices,
-  initSimplifier,
-  simplifyArrays,
-  type CoreSimplifyOptions,
-  type RawLevel,
-  type SimplifyInput,
-  type SimplifyRange,
-} from './simplify/simplifyCore.js';
-export {
-  compactVertices,
-  prepareArrays,
-  rawAttributesOf,
-  type CompactedMesh,
-  type PreparedArrays,
-  type PreparedRange,
-  type PrepareOptions,
-  type RawAttribute,
-  type RawGeometry,
-  type TypedArray,
-  type WeldedAttribute,
-} from './simplify/prepareCore.js';
-export {
-  createLevelGeometry,
-  createWeldedSource,
-  isSimplifiable,
-  levelFromRaw,
-  prepareGeometry,
-  simplifyGeometry,
-  simplifyPrepared,
-  toRawGeometry,
-  type PreparedGeometry,
-  type SimplifiedLevel,
-  type SimplifyOptions,
-} from './simplify/simplifyGeometry.js';
+// Public API. Everything else under src/ is internal and may change without notice.
+
+// Mesh LoD
 export {
   AutoLod,
   distanceFactor,
@@ -50,13 +17,8 @@ export {
   type BuildLodStats,
   type SkipReason,
 } from './lod/buildLod.js';
-export type { PreparedLevels } from './worker/protocol.js';
-export {
-  SimplifyWorkerPool,
-  createSimplifyWorker,
-  type SimplifyWorkerPoolOptions,
-  type WorkerLike,
-} from './worker/SimplifyWorkerPool.js';
+
+// HLOD
 export { Hlod, isHlod, type HlodNode, type HlodSelection } from './hlod/Hlod.js';
 export {
   buildHlod,
@@ -64,37 +26,25 @@ export {
   type HlodBuildResult,
   type HlodBuildStats,
 } from './hlod/buildHlod.js';
+
+// Simplification
+export { initSimplifier, type CoreSimplifyOptions } from './simplify/simplifyCore.js';
+export type { PrepareOptions } from './simplify/prepareCore.js';
 export {
-  MaterialTable,
-  materialRank,
-  mergeMeshes,
-  type MergeItem,
-  type MergeOptions,
-  type VertexColorBake,
-} from './hlod/mergeMeshes.js';
+  isSimplifiable,
+  simplifyGeometry,
+  type SimplifiedLevel,
+  type SimplifyOptions,
+} from './simplify/simplifyGeometry.js';
 export {
-  analyzeTexture,
-  averageTextureColor,
-  bakedColorOf,
-  canBakeMaterial,
-  textureDetailError,
-  textureDetailSize,
-  uvWorldScale,
-  type TextureAnalysis,
-} from './hlod/bakeMaterial.js';
-export {
-  FADE_STEPS,
-  FADE_UNIFORM,
-  FadeMaterialCache,
-  FadeMaterials,
-  copyShadowState,
-  fadeLevel,
-  fadeMaterialCache,
-  injectFade,
-  shadowVariantOf,
-  type FadeMode,
-  type ShadowKind,
-} from './render/crossFade.js';
+  SimplifyWorkerPool,
+  createSimplifyWorker,
+  type SimplifyWorkerPoolOptions,
+  type WorkerLike,
+} from './worker/SimplifyWorkerPool.js';
+
+// Cross-fading
+export { FadeMaterialCache, fadeMaterialCache } from './render/crossFade.js';
 export { FadeController, fadeClock } from './render/FadeController.js';
 export {
   isFadeSource,
@@ -103,3 +53,6 @@ export {
   type FadeSource,
   type PrecompileFadeResult,
 } from './render/precompileFade.js';
+
+// Utilities
+export { countGeometryTriangles, countTriangles } from './utils/countTriangles.js';

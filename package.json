@@ -1,8 +1,18 @@
 {
   "name": "three-auto-lod",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Generate and display LoD (Level of Detail) for arbitrary three.js objects (glTF, OBJ, FBX, ...).",
+  "keywords": [
+    "three",
+    "threejs",
+    "lod",
+    "hlod",
+    "level-of-detail",
+    "simplification",
+    "meshoptimizer",
+    "gltf",
+    "webgl"
+  ],
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -11,17 +21,17 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "sideEffects": false,
-  "engines": {
-    "node": ">=22"
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run check && npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

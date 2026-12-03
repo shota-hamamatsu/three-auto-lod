@@ -50,7 +50,7 @@ export interface BuildHlodOptions extends SimplifyOptions {
    */
   minProxyTriangles?: number;
   /**
-   * Fold simple materials (see {@link bakedColorOf}) into vertex colors of the proxies,
+   * Fold simple materials (opaque, front-sided MeshStandard / MeshPhysical without emission, alpha map, alpha test or clipping) into vertex colors of the proxies,
    * so that a proxy needs one draw call for all of them instead of one per material.
    * Other materials keep their own group.
    * @default true
