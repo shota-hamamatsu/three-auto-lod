@@ -44,6 +44,7 @@ export default defineConfig({
       { text: 'API リファレンス', link: '/api' },
       { text: 'Examples', link: '/examples' },
       { text: '制限事項', link: '/limitations' },
+      { text: '用語集', link: '/glossary' },
     ],
     outline: { level: [2, 3], label: '目次' },
     docFooter: { prev: '前のページ', next: '次のページ' },

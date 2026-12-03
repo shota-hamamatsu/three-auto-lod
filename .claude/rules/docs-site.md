@@ -15,7 +15,9 @@ GitHub Pages で公開）も更新する。コードだけ変えてドキュメ�
 | examples の GUI・表示項目の変更               | `docs/examples.md`                                            |
 | 新しいページを足した                          | `docs/.vitepress/config.mts` の `sidebar`（必要なら `nav`）   |
 
-- CLAUDE.md（開発者向けの記録）と docs（利用者向けの説明）は役割が違う。両方に関係する変更は両方を更新する。
+- docs は利用者向けの説明、`.claude/rules/*.md` は開発者向けの実装メモ（three.js の落とし穴・経緯・計測の方法）、
+  CLAUDE.md は毎回読む入口。実装上の注意は rules に、利用者に関係することは docs に書き、CLAUDE.md は増やさない。
+- 新しい用語を導入したら `docs/glossary.md` に足す。
 - ドキュメントの言語は日本語（README.md は英語）。
 - 内部の関数名（非公開 API）はロジック解説で説明に使ってよいが、ガイドでは公開 API だけを使う。
 

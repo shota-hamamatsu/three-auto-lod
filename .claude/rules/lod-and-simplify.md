@@ -1,0 +1,92 @@
+---
+paths:
+  - 'src/simplify/**'
+  - 'src/worker/**'
+  - 'src/lod/**'
+  - 'test/simplify/**'
+  - 'test/worker/**'
+  - 'test/lod/**'
+  - 'test/helpers/**'
+---
+
+# 簡略化・Worker・メッシュ LoD の実装メモ
+
+利用者向けの説明は `docs/guide/mesh-lod.md`、`docs/guide/bundlers.md`、`docs/logic/simplification.md`、
+`docs/logic/screen-space-error.md`。ここには実装上の注意と経緯を書く。
+
+## 処理の流れ
+
+- ブラウザ: `buildLodAsync(root, { pool })` → `updateLodThresholds(root, camera, height, pixelError)` →
+  （任意）`await precompileFade(renderer, scene, camera)`
+- 同期版（Node・テスト用）: `await initSimplifier()` → `buildLod(root)` → `updateLodThresholds(...)`
+
+## src/simplify/
+
+- `simplifyCore.ts` / `prepareCore.ts`: **typed array だけを扱い three.js を import しない**
+  （Worker で動くため。ここに three を import すると Worker バンドルに three が入る）。
+  - `simplifyCore`: meshoptimizer 呼び出し本体（`simplifyArrays`）。
+  - `prepareCore`: `RawGeometry`（three の属性をプレーンにしたもの）から簡略化入力を作る（`prepareArrays`）。
+    正規化整数・インターリーブ・half float の属性をデコードし、material group を range に分け、
+    group 間で共有される頂点をロックする。
+  - 非インデックスジオメトリは **全属性がビット単位で一致する頂点** を溶接する（three の `mergeVertices` と違い
+    許容誤差なし）。溶接後の属性は元の配列型のまま（de-interleave して）返し、level ジオメトリはそれを参照する。
+- `simplifyGeometry.ts`: three.js 側の薄い層。
+  - `toRawGeometry(geometry, { forTransfer })`: `BufferGeometry` → `RawGeometry`。`forTransfer` のとき、
+    大きな buffer の一部を指す view（GLTFLoader で一般的）だけをコピーして transfer 対象にする
+    （そのまま postMessage すると下の buffer 全体が複製されるため）。
+  - `prepareGeometry` / `simplifyGeometry`: 同期版（`prepareArrays` を呼ぶだけ。Worker 版と同じコード）。
+  - `createLevelGeometry` / `createWeldedSource`: Worker の結果から level ジオメトリを組み立てる（コピーなし）。
+  - 出力は **元の頂点属性を共有し、index だけ新しい** `BufferGeometry`。
+    index は頂点数が 65535 以下なら Worker 側で 16bit に変換して返す。
+  - `ErrorAbsolute` を使うので、誤差は **ローカル座標の単位**。
+  - material group ごとに簡略化し（`Sparse`）、group 間で共有される頂点はロックして隙間を防ぐ。
+
+## src/lod/
+
+- `AutoLod.ts`: `THREE.LOD` のサブクラス。`levelErrors`（ローカル単位の誤差）から画面上の誤差（px）が
+  `pixelError` 以下になる距離を計算し、`levels[i].distance` に入れる。ワールドスケールも考慮する。
+  - `THREE.LOD.copy` はレベル以外の子を落とすので `copy` を上書きしている。
+  - `update(camera, time?)` を上書きし、レベル選択は `THREE.LOD` と同じ（距離 / zoom、表示中レベルにだけ
+    hysteresis）にしたうえで、切り替えをクロスフェードする（`cross-fade.md`）。レンダラが `autoUpdate` で呼ぶので
+    時刻は `fadeClock.now()`（テストでは差し替える）。
+  - `THREE.LOD` は表示中レベルを `visible` で判定するが、フェード中は複数レベルが見えるため、
+    選択中レベルを自前で持つ（`getCurrentLevel()` も上書き）。最初の `update` で選択外のレベルを隠す。
+- `buildLod.ts`: 階層をたどり、対象の `Mesh` を `AutoLod` に置き換える（既定では clone に対して）。
+  同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / Instanced / Batched / morph /
+  小さいメッシュはスキップし、`stats.skipped` に理由ごとの件数を記録する。
+  - `buildLod`（同期）と `buildLodAsync`（Worker）は計画（`createPlan`）と適用（`applyPlan`）を共有し、
+    準備と簡略化の実行場所だけが違う。**両者の結果は一致させる**（テストとブラウザで確認済み）。
+  - `buildLodAsync` ではメインスレッドは `toRawGeometry` + postMessage と、結果のラップだけを行う。
+  - 大きいジオメトリから投入する（長いジョブを先に始め、並列化の効果を得るため）。
+
+## src/worker/
+
+- `SimplifyWorkerPool`: Worker を遅延生成して最大 `size` 個で並列処理するキュー。
+  - `prepareAndSimplify(raw, ratios, options, transfer)`: 準備と簡略化を Worker で行う（`buildLodAsync` が使う）。
+  - `simplify(input, ratios)`: 準備済み配列の簡略化のみ（1 Worker）。入力の typed array は transfer される。
+  - **レベル並列化**: 三角形数が `parallelLevelsMinTriangles`（既定 10 万）以上のジオメトリは、
+    レベル（ratio）を複数の Worker に分けて簡略化する。
+    - 1 つの Worker（preparer）が準備し、準備済み配列を `MessageChannel` 経由で他の Worker（helper）へ
+      直接送る。複製は preparer のスレッドで起きるので、メインスレッドの負荷は増えない。
+    - ジョブは FIFO。ジョブは dispatch 時点で **空いている Worker だけ** を（レベル数まで）使い、
+      busy な Worker を待たない。**helper はポートの入力を待つため、待ち合わせると deadlock しうるので
+      この方針を崩さないこと**。`distribute()` で ratio を割り振る（preparer の担当が最少）。
+    - preparer の準備失敗は helper に error を送って伝える。Worker のクラッシュ時は、そのジョブの
+      他の Worker（入力待ちのまま止まる可能性がある）を terminate してから reject する。
+- `createSimplifyWorker()`: `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })`。
+  この形は Vite / webpack 5 が解釈する。Vite の開発サーバでは `.js` 指定でも `.ts` に解決される。
+  特殊なバンドラ構成では `new SimplifyWorkerPool({ createWorker })` で差し替える
+  （パッケージのサブパス `three-auto-lod/worker` がエントリ）。
+- `simplify.worker.ts`: Worker のエントリ（薄いラッパー）。処理本体は `handleSimplifyRequest.ts`。
+- Node には Web Worker がないので、テストでは `test/helpers/FakeWorker.ts`（`structuredClone` + transfer で
+  本物同様に buffer を detach する）を `createWorker` に渡す。
+
+## 経緯・計測から分かったこと
+
+- 巨大な単一メッシュでのメインスレッド占有（最長 Long Task）は、準備を Worker に移して
+  420 万三角形 270 ms → 63 ms、非インデックス 100 万三角形 345 ms → 66 ms。残りはほぼ postMessage の構造化複製。
+  さらに減らすには SharedArrayBuffer（COOP/COEP ヘッダが必要）か、ジオメトリ単位より細かい分割が要る。
+- レベル並列化（420 万三角形 x 4 レベル, Worker x4）: 16.4 秒 → 6.1〜6.4 秒。結果は完全に一致。
+  メインスレッドの最長タスクはどちらも 70〜90 ms（Worker 起動直後の初回は Worker 生成分だけ長い）。
+  4 倍にならないのは、preparer が準備と helper への複製も担当することと、レベルごとに処理時間が違うため。
+- その他の計測値は `docs/logic/performance.md`。

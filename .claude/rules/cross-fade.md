@@ -1,0 +1,82 @@
+---
+paths:
+  - 'src/render/**'
+  - 'src/lod/AutoLod.ts'
+  - 'src/hlod/Hlod.ts'
+  - 'test/render/**'
+---
+
+# クロスフェードの実装メモ
+
+利用者向けの説明は `docs/guide/cross-fade.md` と `docs/logic/cross-fade.md`。ここには three.js の内部挙動に
+起因する注意点と経緯を書く。変更するときは必ずブラウザで、プログラム数とフェード中の画素を確認する
+（方法は `examples.md`）。
+
+## 構成
+
+- `FadeController`: オブジェクトごとの不透明度を管理し、`update(selected, time, all?)` で選択されたものを 1 へ、
+  それ以外を 0 へ進める。部分的に見えるオブジェクトは、その部分木の全 `Mesh` を `FadeMaterials` で差し替える。
+  途中で選択が戻ればその不透明度から逆向きに戻る。最初の `update` は即時。
+- ディザ: interleaved gradient noise。フェードイン（進捗 p）は noise < p、フェードアウト（残り p）は
+  noise >= 1 - p を残すので、同じ進捗の 2 つは画素単位で相補的。
+- `FadeMaterials`: フェード中のメッシュだけマテリアルをクローンに差し替え、終わったら戻す。
+  クローンは `onBeforeCompile` を連結し、`customProgramCacheKey` に `|hlod-fade` を足す。
+  **ユーザーのマテリアルは変更しない**。
+- `FadeMaterialCache`（既定 `fadeMaterialCache`）: クローンを **全メッシュで共有**。不透明度を `FADE_STEPS`（16）段階に
+  量子化し、元マテリアルごとに「段階 × 向き」= 30 個。フェードアウトは補数側から量子化する（`fadeLevel`）ので
+  量子化後も相補的。元マテリアルが `dispose` されるとクローンも破棄。クローン作成後の元マテリアルの変更は
+  反映されないので、変えたら `fadeMaterialCache.dispose()`（examples はマテリアル変更時にそうしている）。
+
+## three.js の挙動による制約
+
+- 組み込みマテリアルの uniform は **マテリアルが切り替わったときにしか送られない**（`uniformsNeedUpdate` は
+  ShaderMaterial 専用）。共有マテリアルの uniform を描画ごとに書き換える方式は使えないので、値ごとにクローンを分ける。
+- three.js はマテリアルごとに初回セットアップ（パラメータ計算・uniform の複製など）をする。最初は
+  (メッシュ, マテリアル) ごとのクローンだったため、大きな切り替えの最初のフレームが重かった → 共有・量子化に変更。
+- `setProgram` は map / side の変化ではプログラムを作り直さない（最初の使用で決まる）。
+- outputColorSpace / toneMapping のプログラム変種は、レンダーターゲットが bind されているかで変わる。
+
+## 影
+
+- フェード中のメッシュには `customDepthMaterial` / `customDistanceMaterial` としてディザ入りの
+  `MeshDepthMaterial` / `MeshDistanceMaterial`（`fadeMaterialCache.shadow(kind, material, ...)`）を付け、
+  終わったら元の値（通常 undefined）に戻す。メッシュが自前の custom depth/distance を持つ場合はそのクローンをディザする。
+- `WebGLShadowMap.getDepthMaterial` は描画ごとに、メッシュのマテリアルの side / map / alphaMap / alphaTest /
+  displacement / clipping を depth マテリアルへコピーし、alpha test 等が必要なマテリアル（`shadowVariantOf`）には
+  専用の depth マテリアルを使う。同じ分け方で、専用セット（元マテリアルごと）と共有セット（`null`）を持つ。
+- 共有セットは map の有無でプログラムが決まってしまうが、共有セットでは map / alphaMap は効果がない
+  （alpha test なし）ので、プロパティを常に null に固定している（`pinNull`）。
+- マテリアル配列のメッシュは先頭のマテリアルでセットを選ぶ（three もグループごとに状態をコピーするだけ）。
+- **VSM**: three は side を反転せず（`shadowSide` がなければマテリアルの side のまま）、receiveShadow の
+  メッシュもシャドウマップに描き、点光源の影は描かない。`copyShadowState(target, material, vsm)` と
+  `precompileFade`（`renderer.shadowMap.type` を見る）はこれに合わせている。
+  VSM はディザした深度がぼかしで平均されるので、影は濃さが連続的に変わる（2 値の深度なら Chebyshev の上界は
+  ちょうど 1 - w）。遮蔽物の奥がシャドウマップに何もないと、フェード中の影がほぼ消える。
+
+## 事前コンパイル（precompileFade.ts）
+
+- (元マテリアル, 頂点レイアウト) ごとに 1 つ、全クローンを付けた一時メッシュ（ジオメトリ共有）を作り、
+  `renderer.compileAsync(一時メッシュ, camera, scene)`（無ければ `compile`）でそれだけをコンパイルする
+  （scene のライト・霧・環境を使う。scene 自体には触れない）。compileAsync はプログラム生成を同期的に行う。
+  フェード中のメッシュは元マテリアルで数える（`fadeMaterialCache.sourceOf`）。
+- 影: castShadow（VSM では receiveShadow も）のメッシュのディザ影マテリアル（平行光・スポットは depth、
+  点光源は distance、VSM では distance なし）を、シャドウパスと同じ条件でコンパイルする:
+  1x1 のレンダーターゲットを bind、scene のライトは使うが霧・環境は一時的に外す（シャドウパスは scene なしで描く）。
+  一時メッシュには `copyShadowState` で three と同じ状態を写す。
+- 頂点レイアウトの判定（`layoutKey`: 属性名・color の要素数・morph・メッシュ種別）は近似。
+
+## 経緯（プログラムの漏れ）
+
+- 影の一時メッシュを空の Scene でコンパイルしていた → ライトなしでシャドウ関連の define が違い 1 つ漏れた。
+- 共有セットに map を写していた → uv ありのプログラムが 1 つ漏れた（`pinNull` で解決）。
+- VSM で side を反転していた → depth プログラムが 1 つ漏れた（16→17、修正後 16→16）。
+- 一時メッシュを 1x1 のシザーで実際に描いてドライバ側の準備まで済ませる案は、メインスレッドで 70〜450 ms かかり
+  最初のフレームはほとんど速くならなかったので採用しない。
+- 実装中のバグ: 目標に達したメッシュの不透明度を「目標 > 現在なら増やす、そうでなければ減らす」で更新したため、
+  表示し終えたメッシュが次の `update` で消えた（回帰テストあり）。「落ち着いた後にもう一度 update する」ケースを
+  テストに含めること。
+
+## 計測結果
+
+`docs/logic/performance.md` のクロスフェードの節。影あり（PCF）の事前コンパイルは街で 510 + 影 60 マテリアル、
+最初のフェードでプログラムは増えない（街 9 → 9、glTF ビューア 12 → 12）。
