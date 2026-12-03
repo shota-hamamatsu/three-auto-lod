@@ -10,8 +10,8 @@ export const fadeClock = {
 /**
  * Cross-fades between sets of objects: each {@link update} moves the opacity of the
  * selected objects towards 1 and of all others towards 0 over {@link duration} seconds.
- * Partly faded objects are drawn with dithering clones of their materials (every `Mesh` in
- * their subtree, see `FadeMaterials`), so an object fading in and one fading out with the
+ * Partly faded objects are drawn with shared dithering clones of their materials (every
+ * `Mesh` in their subtree, see `FadeMaterialCache`), so an object fading in and one fading out with the
  * same progress cover complementary pixels.
  *
  * Objects never passed as selected are left alone; an object becomes managed once
@@ -72,7 +72,7 @@ export class FadeController {
     return this.opacity.get(object) ?? 0;
   }
 
-  /** Restores all materials and disposes the dithering clones. */
+  /** Restores the materials of all fading meshes (the shared clones stay cached). */
   dispose(): void {
     this.materials.dispose();
     this.opacity.clear();

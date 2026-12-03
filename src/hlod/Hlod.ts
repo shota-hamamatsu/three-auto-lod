@@ -63,7 +63,7 @@ const _cameraPosition = new Vector3();
  *
  * Switches are cross-faded over {@link fadeDuration} seconds with a screen-space dither:
  * the outgoing and incoming meshes keep complementary pixels, so the scene stays opaque
- * and depth-correct (no sorting). Fading meshes temporarily use dithering clones of their
+ * and depth-correct (no sorting). Fading meshes temporarily use shared dithering clones of their
  * materials; the original materials are not modified.
  */
 export class Hlod extends Object3D {
@@ -155,7 +155,12 @@ export class Hlod extends Object3D {
     selection.fading = this.fader.fading;
   }
 
-  /** Restores all materials, disposes fade clones and proxy geometries, then fires `dispose`. */
+  /** The meshes that may cross-fade (proxies and originals), for `precompileFade`. */
+  fadeObjects(): readonly Mesh[] {
+    return this.meshes;
+  }
+
+  /** Restores all materials, disposes proxy geometries, then fires `dispose`. */
   override dispose(): void {
     this.fader.dispose();
     for (const node of this.nodes) {

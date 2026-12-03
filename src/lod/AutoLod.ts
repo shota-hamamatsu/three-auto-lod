@@ -97,7 +97,12 @@ export class AutoLod extends LOD {
     );
   }
 
-  /** Restores materials, disposes the cross-fade clones and fires `dispose`. */
+  /** The objects that may cross-fade (the levels), for `precompileFade`. */
+  fadeObjects(): Object3D[] {
+    return this.levels.map((l) => l.object);
+  }
+
+  /** Restores the materials of fading levels and fires `dispose`. */
   override dispose(): void {
     this.fader.dispose();
     super.dispose();

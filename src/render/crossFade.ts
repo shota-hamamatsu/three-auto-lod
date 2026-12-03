@@ -35,20 +35,95 @@ export function injectFade(fragmentShader: string): string {
   return FADE_DECLARATION + fragmentShader.replace(MAIN, (match) => match + FADE_CODE);
 }
 
-interface FadeClone {
-  material: Material;
-  uniform: { value: Vector2 };
+/**
+ * Number of opacity steps of a fade. Opacity is quantized to `1 / FADE_STEPS` so that a few
+ * clones per material (one per step and direction) can be shared by all fading meshes.
+ */
+export const FADE_STEPS = 16;
+
+/**
+ * Quantized fade level (1 .. FADE_STEPS - 1) of a partly faded object: the clone keeps
+ * `level / FADE_STEPS` of the pixels. Fading out is quantized from the complementary side,
+ * so an object fading in at `p` and one fading out at `1 - p` keep complementary pixels.
+ */
+export function fadeLevel(opacity: number, mode: FadeMode): number {
+  const n = FADE_STEPS;
+  const level = mode === 'in' ? Math.round(opacity * n) : n - Math.round((1 - opacity) * n);
+  return Math.min(n - 1, Math.max(1, level));
 }
 
 /**
- * Temporarily swaps the materials of fading meshes for clones that dither by a fade value.
- * Clones are created per (mesh, material) and reused across fades; the original materials
- * are never modified. Call {@link dispose} when the meshes are no longer used.
+ * Dithering clones of materials, shared by all meshes: per source material one clone per
+ * fade level and direction (`2 * (FADE_STEPS - 1)`), created on first use. They share one
+ * shader program per source material (their fade value is a uniform), and since three.js sets
+ * up each material once, sharing them keeps fading cheap for meshes that fade for the first
+ * time. Clones of a material are disposed when it is disposed (its `dispose` event).
+ */
+export class FadeMaterialCache {
+  private readonly clones = new Map<Material, Material[]>();
+  private readonly sources = new WeakMap<Material, Material>();
+
+  /** The clone of `material` showing `opacity` (quantized) in `mode`. */
+  get(material: Material, opacity: number, mode: FadeMode): Material {
+    const index = (mode === 'in' ? 0 : FADE_STEPS - 1) + fadeLevel(opacity, mode) - 1;
+    return this.all(material)[index] as Material;
+  }
+
+  /** All clones of `material` (created if needed), e.g. to precompile them. */
+  all(material: Material): Material[] {
+    const existing = this.clones.get(material);
+    if (existing) return existing;
+    const clones: Material[] = [];
+    for (const mode of ['in', 'out'] as const) {
+      for (let level = 1; level < FADE_STEPS; level++) {
+        const clone = createFadeClone(material, level / FADE_STEPS, mode);
+        this.sources.set(clone, material);
+        clones.push(clone);
+      }
+    }
+    this.clones.set(material, clones);
+    const onDispose = (): void => {
+      material.removeEventListener('dispose', onDispose);
+      this.release(material);
+    };
+    material.addEventListener('dispose', onDispose);
+    return clones;
+  }
+
+  /** The source material of a fade clone, or `material` itself if it is not a clone. */
+  sourceOf(material: Material): Material {
+    return this.sources.get(material) ?? material;
+  }
+
+  /** Number of source materials that have clones. */
+  get size(): number {
+    return this.clones.size;
+  }
+
+  /** Disposes all clones (meshes still showing them must be restored first). */
+  dispose(): void {
+    for (const material of [...this.clones.keys()]) this.release(material);
+  }
+
+  private release(material: Material): void {
+    for (const clone of this.clones.get(material) ?? []) clone.dispose();
+    this.clones.delete(material);
+  }
+}
+
+/** The cache used by all fades (`FadeController`, `Hlod`, `AutoLod`). */
+export const fadeMaterialCache = new FadeMaterialCache();
+
+/**
+ * Temporarily swaps the materials of fading meshes for shared dithering clones (see
+ * {@link FadeMaterialCache}). The original materials are never modified; {@link restore}
+ * gives them back.
  */
 export class FadeMaterials {
-  private readonly clones = new Map<Mesh, Map<Material, FadeClone>>();
   /** Materials of meshes that are currently showing clones. */
   private readonly originals = new Map<Mesh, Material | Material[]>();
+
+  constructor(readonly cache: FadeMaterialCache = fadeMaterialCache) {}
 
   /** Whether `mesh` currently shows fade clones. */
   isFading(mesh: Mesh): boolean {
@@ -65,12 +140,7 @@ export class FadeMaterials {
       base = mesh.material;
       this.originals.set(mesh, base);
     }
-    const value = mode === 'in' ? 1 : 0;
-    const swap = (material: Material): Material => {
-      const clone = this.cloneOf(mesh, material);
-      clone.uniform.value.set(opacity, value);
-      return clone.material;
-    };
+    const swap = (material: Material): Material => this.cache.get(material, opacity, mode);
     mesh.material = Array.isArray(base) ? base.map(swap) : swap(base);
   }
 
@@ -82,30 +152,15 @@ export class FadeMaterials {
     this.originals.delete(mesh);
   }
 
-  /** Restores all meshes and disposes all clones (their GPU programs are released). */
+  /** Restores all meshes. The shared clones stay in the cache. */
   dispose(): void {
     for (const mesh of [...this.originals.keys()]) this.restore(mesh);
-    for (const perMesh of this.clones.values()) {
-      for (const clone of perMesh.values()) clone.material.dispose();
-    }
-    this.clones.clear();
-  }
-
-  private cloneOf(mesh: Mesh, material: Material): FadeClone {
-    let perMesh = this.clones.get(mesh);
-    if (!perMesh) this.clones.set(mesh, (perMesh = new Map<Material, FadeClone>()));
-    let clone = perMesh.get(material);
-    if (!clone) {
-      clone = createFadeClone(material);
-      perMesh.set(material, clone);
-    }
-    return clone;
   }
 }
 
-function createFadeClone(material: Material): FadeClone {
+function createFadeClone(material: Material, opacity: number, mode: FadeMode): Material {
   const clone = material.clone();
-  const uniform = { value: new Vector2(1, 1) };
+  const uniform = { value: new Vector2(opacity, mode === 'in' ? 1 : 0) };
   const baseCompile = material.onBeforeCompile.bind(material);
   const baseKey = material.customProgramCacheKey.bind(material);
   clone.onBeforeCompile = (shader: CompileShader, renderer: WebGLRenderer) => {
@@ -115,5 +170,5 @@ function createFadeClone(material: Material): FadeClone {
   };
   clone.customProgramCacheKey = () => `${baseKey()}|hlod-fade`;
   clone.name = material.name ? `${material.name} (fade)` : '(fade)';
-  return { material: clone, uniform };
+  return clone;
 }

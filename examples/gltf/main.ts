@@ -26,6 +26,7 @@ import {
   initSimplifier,
   SimplifyWorkerPool,
   isAutoLod,
+  precompileFade,
   updateLodThresholds,
   type AutoLod,
   type BuildLodResult,
@@ -42,6 +43,7 @@ const params = {
   lodEnabled: true,
   pixelError: 2,
   fadeDuration: 0.25,
+  precompileFade: true,
   ratios: '0.5, 0.25, 0.1, 0.03',
   normalWeight: 0.5,
   hysteresis: 0.1,
@@ -272,6 +274,33 @@ function applyMaterials(): void {
       (Array.isArray(m) ? m : [m]).forEach(setWireframe);
     }
   });
+  void precompileFadeShaders();
+}
+
+// Cross-fade shaders are compiled up front (not at the first level switch).
+const fadeCompile = { variants: 0, materials: 0, ms: 0, pending: false };
+let fadeCompileGeneration = 0;
+async function precompileFadeShaders(): Promise<void> {
+  if (!params.precompileFade || !lodRoot) return;
+  const generation = ++fadeCompileGeneration;
+  fadeCompile.pending = true;
+  const start = performance.now();
+  // Materials may have changed (debug colors, wireframe): drop clones made from old state.
+  lib.fadeMaterialCache.dispose();
+  const { variants, materials } = await precompileFade(renderer, scene, camera);
+  if (generation !== fadeCompileGeneration) return;
+  fadeCompile.variants = variants;
+  fadeCompile.materials = materials;
+  fadeCompile.ms = performance.now() - start;
+  fadeCompile.pending = false;
+  console.info(
+    `precompiled ${materials} fade materials (${variants} variants) in ${fadeCompile.ms.toFixed(0)} ms`,
+  );
+}
+function fadeCompileText(): string {
+  if (!params.precompileFade) return 'fade materials: compiled on first fade (precompile off)';
+  if (fadeCompile.pending) return 'fade materials: precompiling ...';
+  return `fade materials: ${fadeCompile.materials} (${fadeCompile.variants} variants) precompiled in ${fadeCompile.ms.toFixed(0)} ms`;
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +340,7 @@ function updateHud(): void {
     blocking.supported
       ? `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`
       : 'main thread blocked: (Long Tasks API unavailable)',
+    fadeCompileText(),
     '',
     'triangles per copy at level:',
     ...s.levelTriangles.map(
@@ -332,6 +362,10 @@ gui.add(params, 'openFile').name('Open .glb ...');
 gui.add(params, 'lodEnabled').name('LoD enabled').onChange(applyVisibility);
 gui.add(params, 'pixelError', 0.25, 32, 0.25).name('pixel error').onChange(updateThresholds);
 gui.add(params, 'fadeDuration', 0, 2, 0.05).name('cross-fade (s)').onChange(applyFadeDuration);
+gui
+  .add(params, 'precompileFade')
+  .name('precompile fade shaders (next build)')
+  .onChange(() => void precompileFadeShaders());
 gui.add(params, 'colorLevels').name('color by level').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'autoRotate').name('auto rotate');

@@ -114,4 +114,10 @@ describe('Hlod cross-fade', () => {
     hlod.dispose();
     expect(hlod.root.originals.some(isFaded)).toBe(false);
   });
+  it('lists proxies and originals as fade objects', async () => {
+    const hlod = await buildScene();
+    const objects = new Set(hlod.fadeObjects());
+    expect(objects.has(hlod.root.proxy!)).toBe(true);
+    expect(hlod.root.originals.every((m) => objects.has(m))).toBe(true);
+  });
 });

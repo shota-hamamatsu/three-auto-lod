@@ -29,7 +29,8 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 ### 現在の実装（段階 A）
 
 処理の流れ（ブラウザ推奨）:
-`buildLodAsync(root, { pool })` → `updateLodThresholds(root, camera, height, pixelError)`
+`buildLodAsync(root, { pool })` → `updateLodThresholds(root, camera, height, pixelError)` →
+（任意）`await precompileFade(renderer, scene, camera)`（フェード用マテリアルの事前コンパイル、下記）
 
 同期版（Node・テスト用）: `await initSimplifier()` → `buildLod(root)` → `updateLodThresholds(...)`
 
@@ -112,7 +113,8 @@ PoC で分かったこと:
 遠くの領域を「結合 + 簡略化した代理メッシュ（proxy）」1 つで描く。
 
 処理の流れ: `buildHlod(root, { pool })` → 毎フレーム `hlod.update(camera, viewportHeight, timeSeconds)` →
-`renderer.render`。不要になったら `hlod.dispose()`（proxy ジオメトリと fade 用マテリアルを解放）。
+`renderer.render`。構築後に `await precompileFade(renderer, scene, camera)` を呼んでおくと、最初のフェードで
+シェーダのコンパイルが起きない。不要になったら `hlod.dispose()`（proxy ジオメトリを解放し、フェード中のマテリアルを戻す）。
 
 - `buildHlod.ts`: 構築。
   - 分割: メッシュ中心のバウンディングボックスの最長軸で中央値分割する 2 分木。葉は最大 `maxMeshesPerLeaf` 個。
@@ -174,12 +176,26 @@ PoC で分かったこと:
     と閾値で fragment を discard する。フェードイン（進捗 p）は noise < p を残し、フェードアウト（残り p）は
     noise >= 1 - p を残すので、同じ進捗の 2 つは **画素単位で相補的**（どの画素もどちらか一方だけ）。
     不透明・深度書き込みのまま、ソート不要。
-  - フェード中のメッシュだけ、マテリアルを「ディザを注入したクローン」（`FadeMaterials`）に差し替える。
-    クローンは (メッシュ, マテリアル) ごとに作って再利用し、`onBeforeCompile` を連結、
-    `customProgramCacheKey` に `|hlod-fade` を足す（シェーダは種類ごとに 1 回コンパイル）。
-    **ユーザーのマテリアルは変更しない**。終わったら元のマテリアルに戻す。
+  - フェード中のメッシュだけ、マテリアルを「ディザを注入したクローン」に差し替える（`FadeMaterials`）。
+    `onBeforeCompile` を連結し、`customProgramCacheKey` に `|hlod-fade` を足す（同じ元マテリアルのクローンは
+    1 つのプログラムを共有）。**ユーザーのマテリアルは変更しない**。終わったら元のマテリアルに戻す。
+  - クローンは **全メッシュで共有**（`FadeMaterialCache`, 既定は `fadeMaterialCache`）: 不透明度を
+    `FADE_STEPS`（16）段階に量子化し、元マテリアルごとに「段階 × 向き（in / out）」= 30 個のクローンを持つ。
+    フェード値はクローンごとに固定の uniform。フェードアウトは補数側から量子化する（`fadeLevel`）ので、
+    p で入るものと 1 - p で出るものは量子化後も相補的。元マテリアルが `dispose` されるとクローンも破棄する。
+    クローン作成後の元マテリアルの変更（色・wireframe など）はクローンに反映されないので、変えたら
+    `fadeMaterialCache.dispose()`（examples はマテリアル変更時にそうしている）。
+  - 最初は (メッシュ, マテリアル) ごとのクローンだったが、three.js はマテリアルごとに初回セットアップ
+    （パラメータ計算・uniform の複製など）をするため、大きな切り替えの最初のフレームが重かった（下記の計測）。
   - 共有マテリアルの uniform を描画ごとに書き換える方式は使えない: three.js は組み込みマテリアルの uniform を
     マテリアルが切り替わったときにしか送らない（`uniformsNeedUpdate` は ShaderMaterial 専用）。
+    そのため値ごとにクローンを分けている。
+  - **事前コンパイル**（`precompileFade(renderer, scene, camera, sources?)`, `src/render/precompileFade.ts`）:
+    `fadeObjects()` を持つオブジェクト（`AutoLod` / `Hlod`、既定は scene 内から探す）のメッシュについて、
+    (元マテリアル, 頂点レイアウト) ごとに 1 つ、全クローンを付けた一時メッシュ（ジオメトリ共有）を scene に足し、
+    `renderer.compileAsync`（無ければ `compile`）を 1 回呼んで取り除く。compileAsync はプログラム生成を同期的に
+    行ってから完了を待つので、一時メッシュはすぐ外せる。ライト・霧・影でプログラムが変わるので、それらを
+    設定した後に呼ぶ。フェード中のメッシュは元マテリアルで数える（`fadeMaterialCache.sourceOf`）。
 
 HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 183 万三角形, 7 マテリアル, RTX 4060）:
 
@@ -217,6 +233,18 @@ HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 
   変化した画素のうち、半分時点の画素が「前」と一致 50%、「後」と一致 50%、どちらとも違う 0%（斜め上・地上近く）。
   → ディザが相補的に働き、穴や二重描画がないことを確認。シェーダのコンパイルエラーなし。
   `AutoLod`（glTF ビューア）でも同様に、L3→L4 に切り替わる 12 個の LoD で 前 50% / 後 50% / どちらでもない 0%。
+  クローンを共有・量子化した後も同じ（423 メッシュがフェードする切り替えで 50% / 50% / 0%）。
+- 事前コンパイル（街 40x40, pixelError 2→16 で 423 メッシュがフェードを始めるフレーム, update + render + GPU 同期）:
+  - 事前コンパイルなし: 36〜47 ms（以降のフレームは 6〜9 ms）。このフレームでプログラムが 3→6 に増える。
+  - (メッシュ, マテリアル) ごとのクローン + 事前コンパイル: 約 32 ms（プログラムは増えないが、
+    update でのクローン作成 2 ms と three のマテリアル初期化が残る）。
+  - 共有クローン + 事前コンパイル: 18〜21 ms、update 0.3 ms、プログラムは増えない。
+    残りは主に初めて描く proxy ジオメトリの GPU 転送で、フェードなし（`fadeDuration` 0）でも同じ切り替えの
+    最初のフレームは 7〜13 ms（以降 2〜3 ms）かかる。
+  - 事前コンパイル自体: 17 バリアント × 30 = 510 マテリアルを約 0.3 秒（compileAsync, 非同期）。
+    glTF ビューアは 4 バリアント / 120 マテリアルを約 0.08 秒。
+  - 一時メッシュを 1x1 のシザーで実際に描いてドライバ側のシェーダ準備まで済ませる案も試したが、
+    メインスレッドで 70〜450 ms かかり、最初のフレームはほとんど速くならなかったので採用しない。
 - 実装中のバグ: 目標に達したメッシュの不透明度を「目標 > 現在なら増やす、そうでなければ減らす」で更新したため、
   表示し終えたメッシュが次の `update` で消えた。単体テストは「落ち着いた後にもう一度 update する」ケースが
   なかったので見逃した（回帰テスト追加済み）。
@@ -231,7 +259,9 @@ HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 
   - 結合はメインスレッドで行う（ノード単位に分割済み）。巨大な葉があると長いタスクになりうる。
   - クロスフェード中は新旧両方を描くので draw call が一時的に増える（例: 地上近く 476 → 513）。
     シャドウマップ用の深度描画にはディザを入れていない（フェード中の影は切り替わり前後どちらかの形のまま）。
-    フェード用クローンのシェーダは最初のフェード時にコンパイルされる（初回だけ引っかかりうる。事前コンパイルは未実装）。
+    `precompileFade` を呼ばないと、フェード用マテリアルは最初に使われたフレームでコンパイルされる。
+    事前コンパイルの頂点レイアウト判定は近似（属性名・color の要素数・morph・メッシュ種別）なので、
+    漏れたバリアントは最初のフェード時にコンパイルされる。
 
 ## コマンド
 
@@ -260,7 +290,7 @@ src/            ライブラリ本体（公開 API は src/index.ts から expor
   └ worker/     Worker プール・プロトコル
   └ lod/        メッシュ単位 LoD（AutoLod, buildLod）
   └ hlod/       HLOD（buildHlod, Hlod, 結合, 焼き込み）
-  └ render/     描画補助（クロスフェード: FadeController, FadeMaterials）
+  └ render/     描画補助（クロスフェード: FadeController, FadeMaterials, precompileFade）
 test/           テスト（three.js と同様に src の外に置く）
   └ src と同じ階層構造をミラーする（src/utils/foo.ts → test/utils/foo.test.ts）
   └ helpers/    テスト用ヘルパー（FakeWorker など。*.test.ts ではないので実行対象外）
@@ -277,18 +307,18 @@ dist-examples/  examples の静的ビルド（git 管理外）
   （外部アセット不要）。`.glb` はファイル選択またはドラッグ＆ドロップで差し替え可能。
   `?url=<glbのURL>` でも読み込める。Draco / meshopt 圧縮の glTF にも対応。
   外部ファイル参照のある `.gltf` はファイル選択では読めない（`.glb` を使う）。
-- GUI: LoD の on/off、pixel error、クロスフェード時間、レベル別の色分け、ワイヤーフレーム、Worker 使用の切替、
+- GUI: LoD の on/off、pixel error、クロスフェード時間、フェード用マテリアルの事前コンパイル、レベル別の色分け、ワイヤーフレーム、Worker 使用の切替、
   簡略化率、グリッド複製数、再ビルド。
-- 画面左下に、ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task の最長 / 合計）、
+- 画面左下に、ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task の最長 / 合計）、フェード用マテリアルの事前コンパイル結果、
   レベル別の三角形数、実際に描画された三角形数 / draw call、使用中のレベル分布を表示する。
 - ブラウザのコンソールから `window.lodDebug` で scene / camera / LoD の一覧を参照できる。
 
 ### HLOD PoC ビューア（examples/hlod）
 
 - 起動時に街（建物・屋根・木）を生成して HLOD を構築する。`.glb` の読み込みも可（メッシュ数の多いモデル向け）。
-- GUI: HLOD の on/off、pixel error、クロスフェード時間、深さ別の色分け（元メッシュは白）、ワイヤーフレーム、
+- GUI: HLOD の on/off、pixel error、クロスフェード時間、フェード用マテリアルの事前コンパイル、深さ別の色分け（元メッシュは白）、ワイヤーフレーム、
   頂点カラー焼き込みの on/off、テクスチャの平均色焼き込みの on/off、テクスチャ細部の誤差の on/off と許容 contrast、窓テクスチャ付きの街の on/off、街のサイズ、葉あたりのメッシュ数、proxy の誤差予算（半径比）、再ビルド。
-- HUD: 構築時間 / メインスレッドでの結合時間 / Long Task、深さ別の proxy 三角形数と draw call、
+- HUD: 構築時間 / メインスレッドでの結合時間 / Long Task、事前コンパイルしたフェード用マテリアル数と時間、深さ別の proxy 三角形数と draw call、
   実際の描画量、選択状況（元メッシュ数、深さ別 proxy 数、カリングされたノード数、フェード中のメッシュ数）。
 - コンソールから `window.hlodDebug`（scene / camera / `getHlod()` / `lib` など）を参照できる。
 

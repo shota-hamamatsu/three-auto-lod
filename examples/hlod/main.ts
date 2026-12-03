@@ -21,7 +21,13 @@ import GUI from 'three/addons/libs/lil-gui.module.min.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import Stats from 'three/addons/libs/stats.module.js';
 import * as lib from '../../src/index.js';
-import { buildHlod, SimplifyWorkerPool, type Hlod, type HlodBuildStats } from '../../src/index.js';
+import {
+  buildHlod,
+  precompileFade,
+  SimplifyWorkerPool,
+  type Hlod,
+  type HlodBuildStats,
+} from '../../src/index.js';
 import { createCity } from './cityScene.js';
 
 // ---------------------------------------------------------------------------
@@ -32,6 +38,7 @@ const params = {
   hlodEnabled: true,
   pixelError: 2,
   fadeDuration: 0.25,
+  precompileFade: true,
   colorByDepth: false,
   wireframe: false,
   autoRotate: false,
@@ -217,6 +224,33 @@ function applyMaterials(): void {
   }
   const all = new Set<Material>([...hlod.materials, ...depthMaterials, originalDebugMaterial]);
   for (const m of all) (m as MeshStandardMaterial).wireframe = params.wireframe;
+  void precompileFadeShaders();
+}
+
+// Cross-fade shaders are compiled up front (not at the first level switch).
+const fadeCompile = { variants: 0, materials: 0, ms: 0, pending: false };
+let fadeCompileGeneration = 0;
+async function precompileFadeShaders(): Promise<void> {
+  if (!params.precompileFade || !hlod) return;
+  const generation = ++fadeCompileGeneration;
+  fadeCompile.pending = true;
+  const start = performance.now();
+  // Materials may have changed (debug colors, wireframe): drop clones made from old state.
+  lib.fadeMaterialCache.dispose();
+  const { variants, materials } = await precompileFade(renderer, scene, camera);
+  if (generation !== fadeCompileGeneration) return;
+  fadeCompile.variants = variants;
+  fadeCompile.materials = materials;
+  fadeCompile.ms = performance.now() - start;
+  fadeCompile.pending = false;
+  console.info(
+    `precompiled ${materials} fade materials (${variants} variants) in ${fadeCompile.ms.toFixed(0)} ms`,
+  );
+}
+function fadeCompileText(): string {
+  if (!params.precompileFade) return 'fade materials: compiled on first fade (precompile off)';
+  if (fadeCompile.pending) return 'fade materials: precompiling ...';
+  return `fade materials: ${fadeCompile.materials} (${fadeCompile.variants} variants) precompiled in ${fadeCompile.ms.toFixed(0)} ms`;
 }
 
 // ---------------------------------------------------------------------------
@@ -234,6 +268,7 @@ function updateHud(): void {
       `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
       `build: ${(s.buildTimeMs / 1000).toFixed(2)} s on worker x${pool.size}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
       `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
+      fadeCompileText(),
       `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials}, textured: ${s.bakedTexturedMaterials}, texture-limited nodes: ${s.textureLimitedNodes})`,
       'proxies per depth (whole scene)   calls: baked / textured',
       ...s.trianglesPerDepth.map(
@@ -267,6 +302,10 @@ gui.add(params, 'openFile').name('Open .glb ...');
 gui.add(params, 'hlodEnabled').name('HLOD enabled');
 gui.add(params, 'pixelError', 0.25, 64, 0.25).name('pixel error');
 gui.add(params, 'fadeDuration', 0, 2, 0.05).name('cross-fade (s)');
+gui
+  .add(params, 'precompileFade')
+  .name('precompile fade shaders (next build)')
+  .onChange(() => void precompileFadeShaders());
 gui.add(params, 'colorByDepth').name('color by depth').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'autoRotate').name('auto rotate');

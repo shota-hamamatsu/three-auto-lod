@@ -82,5 +82,21 @@ export {
   uvWorldScale,
   type TextureAnalysis,
 } from './hlod/bakeMaterial.js';
-export { FADE_UNIFORM, FadeMaterials, injectFade, type FadeMode } from './render/crossFade.js';
+export {
+  FADE_STEPS,
+  FADE_UNIFORM,
+  FadeMaterialCache,
+  FadeMaterials,
+  fadeLevel,
+  fadeMaterialCache,
+  injectFade,
+  type FadeMode,
+} from './render/crossFade.js';
 export { FadeController, fadeClock } from './render/FadeController.js';
+export {
+  isFadeSource,
+  precompileFade,
+  type FadeShaderCompiler,
+  type FadeSource,
+  type PrecompileFadeResult,
+} from './render/precompileFade.js';

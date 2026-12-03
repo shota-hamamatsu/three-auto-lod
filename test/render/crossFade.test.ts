@@ -1,6 +1,13 @@
 import { Mesh, MeshStandardMaterial, SphereGeometry, type Material, type Vector2 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { FADE_UNIFORM, FadeMaterials, injectFade } from '../../src/render/crossFade.js';
+import {
+  FADE_STEPS,
+  FADE_UNIFORM,
+  FadeMaterialCache,
+  FadeMaterials,
+  fadeLevel,
+  injectFade,
+} from '../../src/render/crossFade.js';
 
 /** Runs a material's onBeforeCompile on a minimal shader and returns the result. */
 function compile(
@@ -29,9 +36,52 @@ describe('injectFade', () => {
   });
 });
 
+describe('fadeLevel', () => {
+  it('quantizes opacity to FADE_STEPS and keeps partly faded objects partly visible', () => {
+    expect(fadeLevel(0.5, 'in')).toBe(FADE_STEPS / 2);
+    expect(fadeLevel(0.001, 'in')).toBe(1);
+    expect(fadeLevel(0.999, 'out')).toBe(FADE_STEPS - 1);
+  });
+
+  it('gives complementary levels to objects fading in at p and out at 1 - p', () => {
+    for (let i = 1; i < 200; i++) {
+      const p = i / 200;
+      expect(fadeLevel(p, 'in') + fadeLevel(1 - p, 'out')).toBe(FADE_STEPS);
+    }
+  });
+});
+
+describe('FadeMaterialCache', () => {
+  it('shares one clone per material, level and direction', () => {
+    const cache = new FadeMaterialCache();
+    const material = new MeshStandardMaterial({ color: '#ff0000' });
+    const clones = cache.all(material);
+    expect(clones).toHaveLength(2 * (FADE_STEPS - 1));
+    expect(new Set(clones).size).toBe(clones.length);
+    expect(cache.get(material, 0.5, 'in')).toBe(cache.get(material, 0.51, 'in'));
+    expect(cache.get(material, 0.5, 'in')).not.toBe(cache.get(material, 0.5, 'out'));
+    expect(cache.sourceOf(clones[3]!)).toBe(material);
+    expect(cache.sourceOf(material)).toBe(material);
+    // All clones share one program.
+    expect(new Set(clones.map((c) => c.customProgramCacheKey())).size).toBe(1);
+  });
+
+  it('disposes the clones of a material when it is disposed', () => {
+    const cache = new FadeMaterialCache();
+    const material = new MeshStandardMaterial();
+    const clones = cache.all(material);
+    let disposed = 0;
+    for (const clone of clones) clone.addEventListener('dispose', () => disposed++);
+    material.dispose();
+    expect(disposed).toBe(clones.length);
+    expect(cache.size).toBe(0);
+    expect(cache.all(material)).not.toBe(clones);
+  });
+});
+
 describe('FadeMaterials', () => {
   it('swaps in dithering clones and restores the original materials', () => {
-    const fade = new FadeMaterials();
+    const fade = new FadeMaterials(new FadeMaterialCache());
     const material = new MeshStandardMaterial({ color: '#ff0000' });
     const mesh = new Mesh(new SphereGeometry(), material);
 
@@ -48,8 +98,10 @@ describe('FadeMaterials', () => {
     expect(clone.customProgramCacheKey()).not.toBe(material.customProgramCacheKey());
 
     fade.apply(mesh, 0.75, 'out');
-    expect(mesh.material).toBe(clone); // reused
-    expect(uniform.value.toArray()).toEqual([0.75, 0]);
+    expect(mesh.material).not.toBe(clone);
+    const out = compile(mesh.material).uniforms[FADE_UNIFORM] as { value: Vector2 };
+    expect(out.value.toArray()).toEqual([0.75, 0]);
+    expect(uniform.value.toArray()).toEqual([0.25, 1]); // shared clones are never changed
 
     fade.restore(mesh);
     expect(mesh.material).toBe(material);
@@ -58,8 +110,20 @@ describe('FadeMaterials', () => {
     expect(compile(material).fragmentShader).not.toContain('discard');
   });
 
+  it('shares clones between meshes', () => {
+    const fade = new FadeMaterials(new FadeMaterialCache());
+    const material = new MeshStandardMaterial();
+    const [a, b] = [
+      new Mesh(new SphereGeometry(), material),
+      new Mesh(new SphereGeometry(), material),
+    ];
+    fade.apply(a, 0.5, 'in');
+    fade.apply(b, 0.5, 'in');
+    expect(a.material).toBe(b.material);
+  });
+
   it('handles material arrays and chains an existing onBeforeCompile', () => {
-    const fade = new FadeMaterials();
+    const fade = new FadeMaterials(new FadeMaterialCache());
     const custom = new MeshStandardMaterial();
     custom.onBeforeCompile = (shader) => {
       shader.fragmentShader = '// custom\n' + shader.fragmentShader;
