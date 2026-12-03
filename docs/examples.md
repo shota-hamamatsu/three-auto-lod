@@ -62,13 +62,3 @@ cd three-auto-lod
 npm install
 npm run dev   # http://localhost:5173/gltf/ , /hlod/
 ```
-
-<style>
-.example-frame {
-  width: 100%;
-  height: 520px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  background: #000;
-}
-</style>

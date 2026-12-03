@@ -62,21 +62,3 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 ```
 
 詳しくは [はじめに](/guide/getting-started) を、仕組みは [ロジック解説](/logic/overview) を参照してください。
-
-<style>
-/* The home components are laid out for a full-width page; fit them into the doc column. */
-.home-top .VPHero {
-  padding: 8px 0 32px !important;
-  margin-top: 0 !important;
-}
-.home-top .VPHero .container,
-.home-top .VPFeatures .container {
-  max-width: none;
-}
-.home-top .VPFeatures {
-  padding: 0 0 16px !important;
-}
-.home-top .VPHero .main {
-  max-width: none;
-}
-</style>

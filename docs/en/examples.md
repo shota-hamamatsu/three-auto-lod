@@ -1,0 +1,64 @@
+---
+outline: [2, 3]
+---
+
+<script setup>
+import { withBase } from 'vitepress';
+</script>
+
+# Examples
+
+Demos that run in the browser. Neither needs external assets: they generate a sample scene on start.
+Change parameters with the GUI at the top right; statistics are shown at the bottom left.
+
+::: tip
+The demos use WebGL and Web Workers. If the embedded view is too small, use "Open full screen".
+:::
+
+## glTF LoD viewer
+
+<p><a :href="withBase('/examples/gltf/')" target="_blank" rel="noopener">Open full screen ↗</a></p>
+
+<iframe class="example-frame" :src="withBase('/examples/gltf/')" title="glTF LoD viewer" loading="lazy"></iframe>
+
+A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
+
+- On start it generates a high-poly sample scene and loads it through GLTFExporter → GLTFLoader.
+- Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression supported).
+  `?url=<URL of a glb>` also works.
+- GUI: LoD on/off, pixel error, cross-fade duration, precompiling the fade materials, coloring by level,
+  wireframe, shadows, using workers, simplification ratios, grid copies, rebuild.
+- Bottom left: build time and where it ran, main-thread blocking during the build (Long Tasks), the
+  precompile result, triangles per level, triangles / draw calls actually drawn, and the distribution of levels in use.
+
+## HLOD viewer (generated city)
+
+<p><a :href="withBase('/examples/hlod/')" target="_blank" rel="noopener">Open full screen ↗</a></p>
+
+<iframe class="example-frame" :src="withBase('/examples/hlod/')" title="HLOD viewer" loading="lazy"></iframe>
+
+A demo of HLOD ([HLOD](/en/guide/hlod)).
+
+- On start it generates a city (buildings, roofs, trees) and builds an HLOD. It can also load a `.glb`.
+- GUI: HLOD on/off, pixel error, cross-fade duration, precompile, coloring by depth (originals are white),
+  wireframe, shadows, vertex-color baking, baking the average texture color, texture detail error and the
+  contrast tolerance, a city with window textures, city size, meshes per leaf, proxy error budget, rebuild.
+- HUD: build / merge time and Long Tasks, proxy triangles and draw calls per depth, what is actually drawn,
+  and the selection (original meshes, proxies per depth, culled nodes, fading meshes).
+
+::: details Things to try
+
+- Turn on **coloring by depth** and move the camera: the farther away, the shallower (larger) the selected proxies.
+- Change **pixel error** from 2 to 16 and many proxies cross-fade at once.
+- Turn on **shadows** and the shadows fade with dithering too.
+
+:::
+
+## Run locally
+
+```sh
+git clone <repository>
+cd three-auto-lod
+npm install
+npm run dev   # http://localhost:5173/gltf/ , /hlod/
+```

@@ -10,6 +10,9 @@ paths:
 更新のルールは `docs-site.md`。ここはサイト自体を触るときの情報。
 
 - VitePress（`docs/.vitepress/config.mts` にナビ・サイドバー）。ページを足したらサイドバーにも足す。
+- i18n は VitePress の `locales`。日本語が root（`/`）、英語が `/en/`（`docs/en/`）。ナビ・サイドバー・UI の文言は
+  ロケールごとに `config.mts` で持つ（ローカル検索は自動でロケール別になる）。
+- ページ固有の CSS は Markdown の `<style>` に書かず `docs/.vitepress/theme/custom.css` に置く（両言語のページで共有するため）。
 - `.github/workflows/docs.yml` が main への push でビルドして GitHub Pages に公開する
   （リポジトリの Settings → Pages → Source を "GitHub Actions" にしておく）。base は `/<リポジトリ名>/`。
 - `scripts/build-docs.js` が VitePress のビルドの後に examples を `<dist>/examples/` へ Vite でビルドする
@@ -31,7 +34,11 @@ paths:
   画像の直後の段落を `_..._` だけにするとキャプションの見た目になる（`docs/.vitepress/theme/custom.css`）。
   ドット絵のように拡大して見せたい画像は `{.pixelated}` を付ける。
 - 図は手書きの SVG。ダークモードでも読めるよう、背景（`#f8fafc` の角丸矩形）を SVG 自身に持たせる。
-- `dither.svg` はシェーダと同じノイズ式から `node scripts/make-dither-figure.js` で生成する。手で編集しない。
+- SVG は XML なので、文字の `<` / `&` は `&lt;` / `&amp;` にする（しないと画像全体が表示されない）。
+- 文字を含む図は言語ごとに持つ: `x.svg`（日本語）と `x.en.svg`（英語）。英語ページは `.en.svg` を参照する。
+  図を直したら両方を直し、英語は文字が長くなるのではみ出していないか表示で確認する。
+  スクリーンショットは文字を写さないので共通。
+- `dither.svg` / `dither.en.svg` はシェーダと同じノイズ式から `node scripts/make-dither-figure.js` で生成する。手で編集しない。
 - スクリーンショットは examples を 800×480 のビューポートで開き、lil-gui・HUD・stats を隠して撮る（JPEG）。
   バックグラウンドのタブは描画が間引かれるので、決まったフレームが要るときは
   `renderer.setAnimationLoop(null)` にして `hlod.update` を明示的な時刻で呼んでから描く。

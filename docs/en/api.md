@@ -1,0 +1,67 @@
+# API reference
+
+Everything you can import from `three-auto-lod` (the public API). Each function and class is also
+documented in its type definitions (TSDoc).
+
+## Mesh LoD
+
+| Name                                                    | Description                                                                         |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `buildLodAsync(root, options?)`                         | Simplifies in workers and replaces meshes with `AutoLod`. `Promise<BuildLodResult>` |
+| `buildLod(root, options?)`                              | Synchronous version (call after `await initSimplifier()`)                           |
+| `updateLodThresholds(root, camera, height, pixelError)` | Sets the switch distances of every `AutoLod` under `root`                           |
+| `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`               |
+| `isAutoLod(object)`                                     | Type guard                                                                          |
+| `distanceFactor({ fov, viewportHeight, pixelError })`   | Factor from error (world units) to switch distance                                  |
+
+Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lods`, `stats`),
+`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`
+
+## HLOD
+
+| Name                          | Description                                                                                                                                   |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buildHlod(root, options?)`   | Builds an HLOD. `Promise<HlodBuildResult>` (`hlod`, `stats`)                                                                                  |
+| `class Hlod extends Object3D` | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
+| `isHlod(object)`              | Type guard                                                                                                                                    |
+
+Types: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`
+
+## Simplification
+
+| Name                                           | Description                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `initSimplifier()`                             | Initializes meshoptimizer (before using the synchronous API)                    |
+| `simplifyGeometry(geometry, ratios, options?)` | Simplifies one geometry synchronously and returns `SimplifiedLevel[]`           |
+| `isSimplifiable(geometry)`                     | Whether the geometry can be simplified                                          |
+| `class SimplifyWorkerPool`                     | Worker pool (`size`, `createWorker`, `parallelLevelsMinTriangles`). `dispose()` |
+| `createSimplifyWorker()`                       | The default worker factory                                                      |
+
+Types: `SimplifyOptions`, `CoreSimplifyOptions`, `PrepareOptions`, `SimplifiedLevel`,
+`SimplifyWorkerPoolOptions`, `WorkerLike`
+
+## Cross-fade
+
+| Name                                                | Description                                                                             |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `precompileFade(renderer, scene, camera, sources?)` | Precompiles the fade materials (including shadow ones). `Promise<PrecompileFadeResult>` |
+| `fadeMaterialCache`                                 | The shared cache of fade clones. Call `dispose()` after changing a material             |
+| `class FadeMaterialCache`                           | The cache class                                                                         |
+| `class FadeController`                              | Tracks per-object opacity (for fading your own objects)                                 |
+| `fadeClock`                                         | `now()` returns the current time in seconds. Replaceable                                |
+| `isFadeSource(object)`                              | Whether the object has `fadeObjects()`                                                  |
+
+Types: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`
+
+## Utilities
+
+| Name                               | Description                                  |
+| ---------------------------------- | -------------------------------------------- |
+| `countTriangles(root)`             | Total triangle count of the meshes in a tree |
+| `countGeometryTriangles(geometry)` | Triangle count of a geometry                 |
+
+## Subpaths
+
+| Path                    | Contents                                       |
+| ----------------------- | ---------------------------------------------- |
+| `three-auto-lod/worker` | The worker entry (for a custom `createWorker`) |
