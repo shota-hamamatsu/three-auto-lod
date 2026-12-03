@@ -16,6 +16,11 @@ by on-screen error with dithered cross-fades.
 
 > Status: early (0.x). The API may change between minor versions.
 
+## Documentation
+
+Guides, a walkthrough of the algorithms and live examples (in Japanese) are in [`docs/`](./docs),
+published to GitHub Pages by `.github/workflows/docs.yml`.
+
 ## Install
 
 ```sh
@@ -26,7 +31,7 @@ npm install three-auto-lod three
 (WebGL renderer). The worker is created with
 `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })`, which Vite
 and webpack 5 bundle without configuration; with other bundlers, pass your own `createWorker` to
-`SimplifyWorkerPool`.
+`SimplifyWorkerPool` (the worker entry is exported as `three-auto-lod/worker`).
 
 ## Mesh LoD
 

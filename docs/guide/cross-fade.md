@@ -1,0 +1,78 @@
+# クロスフェード
+
+`AutoLod` と `Hlod` は、レベル（proxy）の切り替えを `fadeDuration` 秒（既定 0.25 秒）かけてクロスフェードします。
+アルファブレンドではなく **ディザ（スクリーンドア）** で混ぜるので、マテリアルは不透明・深度書き込みのままで、
+ソートも不要です。
+
+```ts
+lod.fadeDuration = 0.4; // AutoLod
+hlod.fadeDuration = 0; // 0 で即時に切り替え
+```
+
+## ユーザーのマテリアルは変更しない
+
+フェード中のメッシュだけ、マテリアルを「ディザを注入したクローン」に一時的に差し替え、終わったら元に戻します。
+クローンは元マテリアルごとに作り、全メッシュで共有します（`fadeMaterialCache`）。
+
+::: warning マテリアルを変更したら
+クローンは最初にフェードしたときの元マテリアルから作られます。その後に元マテリアルの色・wireframe などを
+変えた場合は、クローンを作り直させるために次を呼んでください。
+
+```ts
+import { fadeMaterialCache } from 'three-auto-lod';
+fadeMaterialCache.dispose();
+```
+
+元マテリアルを `material.dispose()` した場合は、そのクローンは自動で破棄されます。
+:::
+
+## シェーダの事前コンパイル
+
+フェード用のクローンは元マテリアルとは別のシェーダプログラムになるため、何もしないと **最初のフェードの
+フレームでコンパイル** が起き、大きな切り替えでは数十 ms 止まることがあります。
+`precompileFade` を呼ぶと、フェードしうる全マテリアルのクローンを事前にコンパイルします。
+
+```ts
+import { precompileFade } from 'three-auto-lod';
+
+// ライト・霧・影の設定が終わった後に（これらでシェーダが変わるため）
+const result = await precompileFade(renderer, scene, camera);
+// { variants, materials, shadowMaterials }
+```
+
+- 既定では `scene` 内の `AutoLod` / `Hlod`（`fadeObjects()` を持つオブジェクト）を探します。
+  第 4 引数で対象を指定することもできます。
+- `renderer.compileAsync`（`KHR_parallel_shader_compile`）を使うので、メインスレッドはほとんど止まりません。
+- ライトや影の設定、マテリアルを変えた後は、もう一度呼んでください。
+
+## 影
+
+影（シャドウマップ）もメッシュと一緒にフェードします。フェード中のメッシュには
+`customDepthMaterial` / `customDistanceMaterial` としてディザ入りのマテリアルを付け、終わったら元に戻します。
+
+| シャドウマップ    | 挙動                                             |
+| ----------------- | ------------------------------------------------ |
+| `BasicShadowMap`  | 影も画素単位で新旧が入れ替わる                   |
+| `PCFShadowMap` 等 | 同上（フィルタでぼける分だけ境界がなじむ）       |
+| `VSMShadowMap`    | ぼかしで平均されるため、影の濃さが連続的に変わる |
+
+`renderer.shadowMap.enabled` で影を落とすライトがあれば、`precompileFade` は影用のマテリアルもコンパイルします。
+
+::: tip VSM の注意
+VSM では、影を落とすメッシュの背後（光から見て）にシャドウマップ上で何も描かれていないと、フェード中の影が
+ほぼ消えます。影を受ける地面などが `receiveShadow` で描かれる普通のシーンでは起きません。
+:::
+
+## 時刻
+
+`AutoLod` はレンダラから `update(camera)` が呼ばれるので、時刻は `fadeClock.now()`
+（`performance.now() / 1000`）を使います。テストなどで時刻を制御したいときは差し替えます。
+
+```ts
+import { fadeClock } from 'three-auto-lod';
+fadeClock.now = () => myTime;
+```
+
+`Hlod.update(camera, height, time)` は時刻を引数でも受け取れます。
+
+仕組みは [クロスフェードと影](/logic/cross-fade) を参照してください。

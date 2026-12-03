@@ -11,7 +11,8 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
   形式ごとのローダーはこのパッケージでは持たず、three.js 標準ローダーの出力を受け取る。
 - **IFC は対象外**（IFC は That Open の Fragments などに既存の LoD があるため）。
 - 0.x（初版 0.1.0 を準備済み・未公開）。マイナーバージョンで API は破壊的に変わりうる。
-- 利用者向けの説明は README.md（英語）、変更履歴は CHANGELOG.md。
+- 利用者向けの説明は README.md（英語）とドキュメントサイト `docs/`（日本語, VitePress, GitHub Pages）。変更履歴は CHANGELOG.md。
+- 仕様変更・機能追加のときはドキュメントサイトも更新する（`.claude/rules/docs-site.md`）。
 
 ### 設計方針（調査結果より）
 
@@ -315,6 +316,9 @@ npm install          # 依存関係のインストール（開発には Node 22 
 npm run dev          # examples/ の開発サーバ（Vite, http://localhost:5173/gltf/ , /hlod/）
 npm run build        # dist/ へビルド（tsconfig.build.json）
 npm run build:examples # examples を dist-examples/ へ静的ビルド（Worker のバンドル確認用）
+npm run docs:dev     # ドキュメントサイトの開発サーバ（examples は含まない）
+npm run docs:build   # docs/.vitepress/dist へサイト + examples をビルド（DOCS_BASE で base を指定、既定 /three-auto-lod/）
+npm run docs:preview # ビルドしたサイトの確認（http://localhost:4173/three-auto-lod/）
 npm run typecheck    # 型チェック（src + test）
 npm run lint         # ESLint
 npm run lint:fix     # ESLint 自動修正
@@ -340,6 +344,10 @@ test/           テスト（three.js と同様に src の外に置く）
   └ src と同じ階層構造をミラーする（src/utils/foo.ts → test/utils/foo.test.ts）
   └ helpers/    テスト用ヘルパー（FakeWorker など。*.test.ts ではないので実行対象外）
 examples/       動作確認用ページ（Vite の root。ライブラリは ../../src/index.js から直接 import）
+docs/           ドキュメントサイト（VitePress）
+  └ .vitepress/config.mts  ナビ・サイドバー
+  └ guide/      使い方、logic/ ロジック解説、api.md, examples.md, limitations.md
+scripts/        build-docs.js（サイト + examples のビルド）
   └ gltf/       glTF PoC ビューア（メッシュ単位 LoD）
   └ hlod/       HLOD PoC ビューア（生成した街）
 dist/           ビルド成果物（git 管理外。npm パッケージには dist と src を含める）
@@ -400,12 +408,24 @@ dist-examples/  examples の静的ビルド（git 管理外）
   `FadeMaterials`, `copyShadowState` 等）は内部扱い。テストはモジュールから直接 import する。
   export を増やすのは簡単だが減らすのは破壊的変更なので、追加は必要になってから。
 - パッケージには `dist`（tsc 出力）と `src`（ソースマップの参照先）を含める。`npm run build` は dist を消してから作る。
+- サブパス `three-auto-lod/worker` は Worker のエントリ（`createWorker` を差し替える利用者向け。Vite の `?worker` で確認済み）。
 - 利用者側での確認（0.1.0 準備時）: `npm pack` した tgz を別プロジェクトに入れ、Vite 8（dev / build）と
   webpack 5 で Worker を含め動作。three r170 と r187 で LoD・HLOD・フェード・影の事前コンパイルが
   シェーダエラーなく動き、フェード中にプログラムが増えない。peerDependency は `three >=0.170.0`。
 - リリース手順: CHANGELOG と version を更新 → `npm publish`（`prepublishOnly` で check + build）。
   公開 API や Worker の読み込みを変えたときは、上記の tgz での確認をやり直す。
-- CI は `.github/workflows/ci.yml`（check / build / build:examples / pack --dry-run）。
+- CI は `.github/workflows/ci.yml`（check / build / build:examples / docs:build / pack --dry-run）。
+
+## ドキュメントサイト（docs/）
+
+- VitePress。`.github/workflows/docs.yml` が main への push でビルドして GitHub Pages に公開する
+  （リポジトリの Settings → Pages → Source を "GitHub Actions" にしておく）。base は `/<リポジトリ名>/`。
+- `scripts/build-docs.js` が VitePress のビルドの後に examples を `<dist>/examples/` へ Vite でビルドする
+  （`--base <base>examples/`）。`docs/examples.md` は `withBase` でそこへリンク・iframe 埋め込みする。
+  `docs:dev` では examples は表示されない（`docs:build` + `docs:preview` で確認）。
+- ホームは `layout: home` ではなく `layout: doc` に既定テーマの `VPHomeHero` / `VPHomeFeatures` を置いている
+  （home レイアウトはサイドバーを出さないため）。
+- ガイドは公開 API だけで書く。ロジック解説は内部の仕組み（このファイルの内容を利用者向けにしたもの）。
 
 ## 作業の完了条件
 

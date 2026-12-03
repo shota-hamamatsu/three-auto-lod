@@ -1,0 +1,67 @@
+# API リファレンス
+
+`three-auto-lod` から import できるもの（公開 API）の一覧です。各関数・クラスの詳しい説明は
+型定義（TSDoc）にもあります。
+
+## メッシュ LoD
+
+| 名前                                                    | 説明                                                                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `buildLodAsync(root, options?)`                         | Worker で簡略化し、メッシュを `AutoLod` に置き換える。`Promise<BuildLodResult>` |
+| `buildLod(root, options?)`                              | 同期版（`await initSimplifier()` の後に呼ぶ）                                   |
+| `updateLodThresholds(root, camera, height, pixelError)` | `root` 以下の全 `AutoLod` の切り替え距離を設定                                  |
+| `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`           |
+| `isAutoLod(object)`                                     | 型ガード                                                                        |
+| `distanceFactor({ fov, viewportHeight, pixelError })`   | 誤差（ワールド単位）→ 切り替え距離の係数                                        |
+
+型: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult`（`root`, `lods`, `stats`）,
+`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`
+
+## HLOD
+
+| 名前                          | 説明                                                                                                                                          |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buildHlod(root, options?)`   | HLOD を構築。`Promise<HlodBuildResult>`（`hlod`, `stats`）                                                                                    |
+| `class Hlod extends Object3D` | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
+| `isHlod(object)`              | 型ガード                                                                                                                                      |
+
+型: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`
+
+## 簡略化
+
+| 名前                                           | 説明                                                                               |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `initSimplifier()`                             | meshoptimizer の初期化（同期 API を使う前に）                                      |
+| `simplifyGeometry(geometry, ratios, options?)` | 1 つのジオメトリを同期で簡略化し、`SimplifiedLevel[]` を返す                       |
+| `isSimplifiable(geometry)`                     | 簡略化できるジオメトリか                                                           |
+| `class SimplifyWorkerPool`                     | Worker プール（`size`, `createWorker`, `parallelLevelsMinTriangles`）。`dispose()` |
+| `createSimplifyWorker()`                       | 既定の Worker 生成関数                                                             |
+
+型: `SimplifyOptions`, `CoreSimplifyOptions`, `PrepareOptions`, `SimplifiedLevel`,
+`SimplifyWorkerPoolOptions`, `WorkerLike`
+
+## クロスフェード
+
+| 名前                                                | 説明                                                                                |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `precompileFade(renderer, scene, camera, sources?)` | フェード用マテリアル（影用を含む）を事前コンパイル。`Promise<PrecompileFadeResult>` |
+| `fadeMaterialCache`                                 | 共有のフェード用クローンのキャッシュ。マテリアルを変えたら `dispose()`              |
+| `class FadeMaterialCache`                           | キャッシュのクラス                                                                  |
+| `class FadeController`                              | オブジェクトごとの不透明度を管理（独自のオブジェクトをフェードさせる場合）          |
+| `fadeClock`                                         | `now()` が現在時刻（秒）を返す。差し替え可能                                        |
+| `isFadeSource(object)`                              | `fadeObjects()` を持つか                                                            |
+
+型: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`
+
+## ユーティリティ
+
+| 名前                               | 説明                           |
+| ---------------------------------- | ------------------------------ |
+| `countTriangles(root)`             | 階層内のメッシュの三角形数合計 |
+| `countGeometryTriangles(geometry)` | ジオメトリの三角形数           |
+
+## サブパス
+
+| パス                    | 内容                                                 |
+| ----------------------- | ---------------------------------------------------- |
+| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合） |

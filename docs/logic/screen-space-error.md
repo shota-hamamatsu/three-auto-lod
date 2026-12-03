@@ -1,0 +1,52 @@
+# 画面上の誤差と切り替え距離
+
+LoD をいつ切り替えるかは「そのレベルで描いたとき、元の形から **画面上で何 px ずれるか**」で決めます。
+
+## 距離係数
+
+透視投影で、距離 d にある長さ e の線分は、画面上でおよそ次の長さになります
+（H はビューポートの高さ [px]、fov は縦の視野角）。
+
+```
+px = (e / d) × H / (2 · tan(fov / 2))
+```
+
+これが `pixelError` 以下になるのは次の距離からです。
+
+```
+d ≥ e × k,    k = H / (2 · tan(fov / 2) · pixelError)
+```
+
+`distanceFactor({ fov, viewportHeight, pixelError })` がこの k を返します。
+
+## メッシュ LoD の切り替え距離
+
+各レベルの誤差 `levelErrors[i]`（meshoptimizer が返すローカル単位の誤差）から、
+
+```
+levels[i].distance = levelErrors[i] × ワールドスケール × k
+```
+
+を `AutoLod.updateThresholds` / `updateLodThresholds` が設定します。ワールドスケールは
+`matrixWorld.getMaxScaleOnAxis()` です。レベル選択そのものは `THREE.LOD` と同じ（カメラとの距離 / zoom、
+表示中のレベルにだけヒステリシス）です。
+
+`fov`・ビューポートの高さ・`pixelError`・オブジェクトのスケールが変わったら、`updateLodThresholds` を
+呼び直す必要があります。
+
+## HLOD の場合
+
+HLOD では毎フレーム、ノードの境界球の **カメラに最も近い点** までの距離 d を使い、
+
+```
+誤差 × ワールドスケール × k ≤ d
+```
+
+を満たす proxy を使います（詳しくは [HLOD の構築と選択](./hlod)）。
+
+## 幾何誤差の限界
+
+meshoptimizer の誤差は幾何的な誤差（頂点の移動量）なので、シェーディングの劣化（面の角張り・法線の変化）は
+過小評価されがちです。見た目の基準として `pixelError` は 1〜2 px 程度から調整してください。
+
+参考（RTX 4060, 生成サンプル 約 740 万三角形）: LoD なし 約 1.6 ms/frame → あり 約 0.55 ms/frame（22 万三角形）。
