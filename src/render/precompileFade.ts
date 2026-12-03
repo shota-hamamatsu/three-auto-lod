@@ -1,6 +1,11 @@
-import { Group, Mesh } from 'three';
-import type { Camera, Material, Object3D, Scene } from 'three';
-import { fadeMaterialCache } from './crossFade.js';
+import { Group, Mesh, WebGLRenderTarget } from 'three';
+import type { Camera, Light, Material, Object3D, Scene } from 'three';
+import {
+  copyShadowState,
+  fadeMaterialCache,
+  shadowVariantOf,
+  type ShadowKind,
+} from './crossFade.js';
 
 /** An object whose parts may cross-fade (`AutoLod`, `Hlod`). */
 export interface FadeSource {
@@ -12,6 +17,10 @@ export interface FadeSource {
 export interface FadeShaderCompiler {
   compile(scene: Object3D, camera: Camera, targetScene?: Scene | null): unknown;
   compileAsync?(scene: Object3D, camera: Camera, targetScene?: Scene | null): Promise<unknown>;
+  /** Shadow-pass materials are precompiled only when shadows are enabled. */
+  shadowMap?: { enabled: boolean };
+  getRenderTarget?(): WebGLRenderTarget | null;
+  setRenderTarget?(target: WebGLRenderTarget | null): void;
 }
 
 /** Result of {@link precompileFade}. */
@@ -20,6 +29,8 @@ export interface PrecompileFadeResult {
   variants: number;
   /** Fade clones compiled (each variant's clones for every fade level and direction). */
   materials: number;
+  /** Dithering shadow-pass (depth / distance) materials compiled. */
+  shadowMaterials: number;
 }
 
 /** Whether `object` implements {@link FadeSource}. */
@@ -36,16 +47,21 @@ export function isFadeSource(object: unknown): object is FadeSource {
  * stall the frame in which they start.
  *
  * Fading meshes are drawn with shared dithering clones of their materials (see
- * `FadeMaterialCache`). Without this, each clone is compiled and set up by the renderer when
- * a fade first uses it, which can take tens of milliseconds at a big switch. This creates all
- * clones of the materials that may fade, puts them on temporary meshes (one per material and
- * vertex layout, sharing the geometry), and compiles the scene once with
- * `renderer.compileAsync` (`KHR_parallel_shader_compile`; falls back to `compile`). The
- * temporary meshes are removed right after the (synchronous) start of the compilation. The
- * scene's own materials are compiled too, as with `renderer.compile`.
+ * `FadeMaterialCache`), also in the shadow pass. Without this, each clone is compiled and set
+ * up by the renderer when a fade first uses it, which can take tens of milliseconds at a big
+ * switch. This creates all clones of the materials that may fade, puts them on temporary
+ * meshes (one per material and vertex layout, sharing the geometry) and compiles those with
+ * `renderer.compileAsync` (`KHR_parallel_shader_compile`; falls back to `compile`), using the
+ * lights, fog and environment of `scene`.
  *
- * Call it after building and after adding lights, fog and shadows (programs depend on them),
- * with the scene and camera that will be rendered.
+ * When `renderer.shadowMap.enabled` and `scene` has shadow-casting lights, the dithering
+ * depth (directional / spot) and distance (point) materials of shadow-casting meshes are
+ * compiled too, the way the shadow pass draws them (a render target bound: no tone mapping,
+ * linear output; the scene's lights but no fog or environment), so that the same programs are
+ * built.
+ *
+ * Call it after building and after setting up lights, fog and shadows (programs depend on
+ * them), with the scene and camera that will be rendered.
  *
  * @param sources The objects that may fade; defaults to every {@link FadeSource} in `scene`.
  */
@@ -56,61 +72,121 @@ export async function precompileFade(
   sources?: Iterable<FadeSource>,
 ): Promise<PrecompileFadeResult> {
   const list: FadeSource[] = sources ? [...sources] : [];
-  if (!sources) {
-    scene.traverse((object) => {
-      if (isFadeSource(object)) list.push(object);
-    });
-  }
+  const kinds = new Set<ShadowKind>();
+  scene.traverse((object) => {
+    if (!sources && isFadeSource(object)) list.push(object);
+    const light = object as Light & { isPointLight?: boolean };
+    if (light.isLight && light.castShadow && light.visible) {
+      kinds.add(light.isPointLight ? 'distance' : 'depth');
+    }
+  });
+  const shadows =
+    renderer.shadowMap?.enabled === true &&
+    renderer.setRenderTarget !== undefined &&
+    renderer.getRenderTarget !== undefined;
+  if (!shadows) kinds.clear();
 
   const staging = new Group();
-  staging.name = 'fade-precompile';
+  const shadowStaging = new Group();
   const seen = new Set<string>();
+  let variants = 0;
+  const stage = (group: Group, mesh: Mesh, clones: Material[], base?: Material): void => {
+    for (const clone of clones) {
+      if (base) copyShadowState(clone, base);
+      const stand = mesh.clone(false);
+      stand.material = clone;
+      group.add(stand);
+    }
+  };
   for (const source of list) {
     for (const object of source.fadeObjects()) {
       object.traverse((child) => {
         if (!(child instanceof Mesh)) return;
         const mesh = child as Mesh;
+        const layout = layoutKey(mesh);
         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const material of materials) {
           // A mesh that is fading shows clones; stage its own material.
           const base = fadeMaterialCache.sourceOf(material);
-          const key = variantKey(mesh, base);
+          const key = `${base.uuid}|${layout}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          for (const clone of fadeMaterialCache.all(base)) {
-            const stand = mesh.clone(false);
-            stand.material = clone;
-            staging.add(stand);
+          variants++;
+          stage(staging, mesh, fadeMaterialCache.all(base));
+        }
+        if (!mesh.castShadow) return;
+        for (const kind of kinds) {
+          const custom = ownShadowMaterial(
+            kind === 'depth' ? mesh.customDepthMaterial : mesh.customDistanceMaterial,
+          );
+          if (custom) {
+            const key = `${kind}|${custom.uuid}|${layout}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            stage(shadowStaging, mesh, fadeMaterialCache.all(custom));
+            continue;
+          }
+          for (const material of materials) {
+            const base = fadeMaterialCache.sourceOf(material);
+            const variant = shadowVariantOf(base);
+            const key = `${kind}|${variant?.uuid ?? 'shared'}|${layout}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            stage(shadowStaging, mesh, fadeMaterialCache.allShadow(kind, variant), base);
           }
         }
       });
     }
   }
 
-  let done: Promise<unknown>;
-  scene.add(staging);
-  try {
-    // compileAsync creates the programs synchronously and only waits for them afterwards,
-    // so the temporary meshes can be removed right away.
-    done = renderer.compileAsync
-      ? renderer.compileAsync(scene, camera)
-      : Promise.resolve(renderer.compile(scene, camera));
-  } finally {
-    scene.remove(staging);
+  const compile = (objects: Object3D, target: Scene): Promise<unknown> =>
+    renderer.compileAsync
+      ? renderer.compileAsync(objects, camera, target)
+      : Promise.resolve(renderer.compile(objects, camera, target));
+
+  // compileAsync creates the programs synchronously and only waits for them afterwards.
+  const done = [compile(staging, scene)];
+  if (shadowStaging.children.length > 0 && renderer.setRenderTarget && renderer.getRenderTarget) {
+    // The shadow pass draws into a render target with the scene's lights but without its fog
+    // and environment (three passes no scene there).
+    const previous = renderer.getRenderTarget();
+    const target = new WebGLRenderTarget(1, 1);
+    const { fog, environment } = scene;
+    try {
+      renderer.setRenderTarget(target);
+      scene.fog = null;
+      scene.environment = null;
+      done.push(compile(shadowStaging, scene));
+    } finally {
+      scene.fog = fog;
+      scene.environment = environment;
+      renderer.setRenderTarget(previous);
+      target.dispose();
+    }
   }
-  await done;
-  return { variants: seen.size, materials: staging.children.length };
+  await Promise.all(done);
+  return {
+    variants,
+    materials: staging.children.length,
+    shadowMaterials: shadowStaging.children.length,
+  };
+}
+
+/** A mesh's own custom shadow material (not a dithering stand-in set by a fade). */
+function ownShadowMaterial(material: Material | undefined): Material | undefined {
+  if (!material || fadeMaterialCache.isShadowClone(material)) return undefined;
+  return fadeMaterialCache.sourceOf(material);
 }
 
 /**
- * Approximates what makes the program of `material` on `mesh` differ: the material itself and
- * the mesh's vertex layout (attributes, color item size, morph targets, mesh type). One mesh
- * per key is compiled; a miss only means that variant is set up on its first fade.
+ * Approximates what makes programs of one material differ between meshes: the vertex layout
+ * (attributes, color item size, morph targets) and the mesh type. One mesh per material and
+ * layout is compiled; a miss only means that variant is set up on its first fade.
  */
-function variantKey(mesh: Mesh, material: Material): string {
+function layoutKey(mesh: Mesh): string {
   const { attributes, morphAttributes } = mesh.geometry;
   const names = Object.keys(attributes).sort().join(',');
   const morphs = Object.keys(morphAttributes).sort().join(',');
   const colorSize = attributes.color?.itemSize ?? 0;
-  return `${material.uuid}|${mesh.type}|${names}|${colorSize}|${morphs}`;
+  return `${mesh.type}|${names}|${colorSize}|${morphs}`;
 }

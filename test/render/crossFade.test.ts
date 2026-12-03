@@ -1,12 +1,23 @@
-import { Mesh, MeshStandardMaterial, SphereGeometry, type Material, type Vector2 } from 'three';
+import {
+  Mesh,
+  MeshDepthMaterial,
+  MeshDistanceMaterial,
+  MeshStandardMaterial,
+  SphereGeometry,
+  Texture,
+  type Material,
+  type Vector2,
+} from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   FADE_STEPS,
   FADE_UNIFORM,
   FadeMaterialCache,
   FadeMaterials,
+  copyShadowState,
   fadeLevel,
   injectFade,
+  shadowVariantOf,
 } from '../../src/render/crossFade.js';
 
 /** Runs a material's onBeforeCompile on a minimal shader and returns the result. */
@@ -140,4 +151,54 @@ describe('FadeMaterials', () => {
     fade.dispose();
     expect(mesh.material).toEqual([custom, plain]);
   });
+
+  it('dithers shadows with stand-ins for the depth materials and restores them', () => {
+    const cache = new FadeMaterialCache();
+    const fade = new FadeMaterials(cache);
+    const plain = new Mesh(new SphereGeometry(), new MeshStandardMaterial());
+    fade.apply(plain, 0.25, 'in');
+    expect(plain.customDepthMaterial).toBe(cache.allShadow('depth', null)[cloneOf(0.25, 'in')]);
+    expect(plain.customDepthMaterial).toBeInstanceOf(MeshDepthMaterial);
+    expect(plain.customDistanceMaterial).toBeInstanceOf(MeshDistanceMaterial);
+    expect(compile(plain.customDepthMaterial!).fragmentShader).toContain('discard');
+    fade.restore(plain);
+    expect(plain.customDepthMaterial).toBeUndefined();
+    expect(plain.customDistanceMaterial).toBeUndefined();
+
+    // A mesh's own depth material is dithered itself and given back afterwards.
+    const ownDepth = new MeshDepthMaterial();
+    const custom = Object.assign(new Mesh(new SphereGeometry(), new MeshStandardMaterial()), {
+      customDepthMaterial: ownDepth,
+    });
+    fade.apply(custom, 0.5, 'out');
+    expect(cache.sourceOf(custom.customDepthMaterial)).toBe(ownDepth);
+    fade.restore(custom);
+    expect(custom.customDepthMaterial).toBe(ownDepth);
+  });
 });
+
+describe('shadowVariantOf', () => {
+  it('separates materials whose shadow needs its own program, like three.js', () => {
+    expect(shadowVariantOf(new MeshStandardMaterial())).toBeNull();
+    expect(shadowVariantOf(new MeshStandardMaterial({ map: new Texture() }))).toBeNull();
+    const cutout = new MeshStandardMaterial({ map: new Texture(), alphaTest: 0.5 });
+    expect(shadowVariantOf(cutout)).toBe(cutout);
+    const cache = new FadeMaterialCache();
+    const depth = cache.shadow('depth', cutout, 0.5, 'in');
+    expect(cache.isShadowClone(depth)).toBe(true);
+    expect(cache.allShadow('depth', cutout)).not.toBe(cache.allShadow('depth', null));
+    // The shared set ignores maps (no alpha test), so its program does not depend on them.
+    const shared = cache.shadow('depth', new MeshStandardMaterial(), 0.5, 'in');
+    copyShadowState(shared, new MeshStandardMaterial({ map: new Texture() }));
+    expect((shared as MeshDepthMaterial).map).toBeNull();
+    copyShadowState(depth, cutout);
+    expect((depth as MeshDepthMaterial).map).toBe(cutout.map);
+    cutout.dispose(); // releases its own shadow materials
+    expect(cache.allShadow('depth', cutout)).not.toContain(depth);
+  });
+});
+
+/** Index of the clone for `opacity` in `mode` (order of FadeMaterialCache.all). */
+function cloneOf(opacity: number, mode: 'in' | 'out'): number {
+  return (mode === 'in' ? 0 : FADE_STEPS - 1) + fadeLevel(opacity, mode) - 1;
+}

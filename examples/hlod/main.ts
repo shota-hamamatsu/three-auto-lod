@@ -39,6 +39,7 @@ const params = {
   pixelError: 2,
   fadeDuration: 0.25,
   precompileFade: true,
+  shadows: false,
   colorByDepth: false,
   wireframe: false,
   autoRotate: false,
@@ -90,7 +91,9 @@ const ground = new Mesh(
   new MeshStandardMaterial({ color: '#7d8c6a', roughness: 1 }),
 );
 ground.position.y = -0.01;
+ground.receiveShadow = true;
 scene.add(ground);
+sun.shadow.mapSize.set(4096, 4096);
 
 const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 4000);
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -176,6 +179,8 @@ function disposeHlod(target: Hlod): void {
 function loadCity(): void {
   source = createCity(params.citySize, { textured: params.texturedCity });
   sourceName = `generated city ${params.citySize}x${params.citySize}`;
+  enableShadowCasting(source);
+  fitSunShadow(params.citySize * 6);
   frameCamera(params.citySize * 6);
 }
 
@@ -185,6 +190,8 @@ async function loadGlb(buffer: ArrayBuffer, name: string): Promise<void> {
   source = gltf.scene;
   sourceName = name;
   const size = new Box3().setFromObject(source).getSize(new Vector3());
+  enableShadowCasting(source);
+  fitSunShadow(Math.max(size.x, size.z, 1));
   frameCamera(Math.max(size.x, size.z, 1));
   await rebuild();
 }
@@ -228,7 +235,7 @@ function applyMaterials(): void {
 }
 
 // Cross-fade shaders are compiled up front (not at the first level switch).
-const fadeCompile = { variants: 0, materials: 0, ms: 0, pending: false };
+const fadeCompile = { variants: 0, materials: 0, shadowMaterials: 0, ms: 0, pending: false };
 let fadeCompileGeneration = 0;
 async function precompileFadeShaders(): Promise<void> {
   if (!params.precompileFade || !hlod) return;
@@ -237,20 +244,54 @@ async function precompileFadeShaders(): Promise<void> {
   const start = performance.now();
   // Materials may have changed (debug colors, wireframe): drop clones made from old state.
   lib.fadeMaterialCache.dispose();
-  const { variants, materials } = await precompileFade(renderer, scene, camera);
+  const { variants, materials, shadowMaterials } = await precompileFade(renderer, scene, camera);
   if (generation !== fadeCompileGeneration) return;
   fadeCompile.variants = variants;
   fadeCompile.materials = materials;
+  fadeCompile.shadowMaterials = shadowMaterials;
   fadeCompile.ms = performance.now() - start;
   fadeCompile.pending = false;
   console.info(
-    `precompiled ${materials} fade materials (${variants} variants) in ${fadeCompile.ms.toFixed(0)} ms`,
+    `precompiled ${materials} fade materials (${variants} variants) + ${shadowMaterials} shadow materials in ${fadeCompile.ms.toFixed(0)} ms`,
   );
 }
 function fadeCompileText(): string {
   if (!params.precompileFade) return 'fade materials: compiled on first fade (precompile off)';
   if (fadeCompile.pending) return 'fade materials: precompiling ...';
-  return `fade materials: ${fadeCompile.materials} (${fadeCompile.variants} variants) precompiled in ${fadeCompile.ms.toFixed(0)} ms`;
+  const shadow = fadeCompile.shadowMaterials ? ` + ${fadeCompile.shadowMaterials} shadow` : '';
+  return `fade materials: ${fadeCompile.materials} (${fadeCompile.variants} variants)${shadow} precompiled in ${fadeCompile.ms.toFixed(0)} ms`;
+}
+
+// Shadows from the sun (fading meshes dither their shadows too).
+function enableShadowCasting(root: Object3D): void {
+  root.traverse((o) => {
+    if (o instanceof Mesh) o.castShadow = o.receiveShadow = true;
+  });
+}
+
+function fitSunShadow(extent: number): void {
+  const camera = sun.shadow.camera;
+  camera.left = camera.bottom = -extent * 0.75;
+  camera.right = camera.top = extent * 0.75;
+  camera.near = 1;
+  camera.far = extent * 4;
+  camera.updateProjectionMatrix();
+  sun.position
+    .set(1, 2, 0.5)
+    .normalize()
+    .multiplyScalar(extent * 1.5);
+}
+
+function applyShadows(): void {
+  renderer.shadowMap.enabled = params.shadows;
+  sun.castShadow = params.shadows;
+  // Programs depend on whether shadows are enabled.
+  scene.traverse((o) => {
+    if (!(o instanceof Mesh)) return;
+    const m = o.material as Material | Material[];
+    (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true));
+  });
+  void precompileFadeShaders();
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +349,7 @@ gui
   .onChange(() => void precompileFadeShaders());
 gui.add(params, 'colorByDepth').name('color by depth').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
+gui.add(params, 'shadows').onChange(applyShadows);
 gui.add(params, 'autoRotate').name('auto rotate');
 const build = gui.addFolder('Build');
 build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');

@@ -11,13 +11,14 @@ beforeAll(async () => {
 });
 
 describe('Hlod cross-fade', () => {
-  async function buildScene(): Promise<Hlod> {
+  async function buildScene(castShadow = false): Promise<Hlod> {
     const root = new Group();
     const material = new MeshStandardMaterial();
     const geometry = new SphereGeometry(1, 24, 12);
     for (let i = 0; i < 4; i++) {
       const mesh = new Mesh(geometry, material);
       mesh.position.set(i * 4, 0, 0);
+      mesh.castShadow = castShadow && i === 0;
       root.add(mesh);
     }
     const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
@@ -114,6 +115,11 @@ describe('Hlod cross-fade', () => {
     hlod.dispose();
     expect(hlod.root.originals.some(isFaded)).toBe(false);
   });
+  it('lets proxies cast shadows when an original below them does', async () => {
+    expect((await buildScene(true)).root.proxy!.castShadow).toBe(true);
+    expect((await buildScene(false)).root.proxy!.castShadow).toBe(false);
+  });
+
   it('lists proxies and originals as fade objects', async () => {
     const hlod = await buildScene();
     const objects = new Set(hlod.fadeObjects());

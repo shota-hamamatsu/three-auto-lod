@@ -127,6 +127,7 @@ PoC で分かったこと:
   - ノードの誤差 = 子の誤差の最大 + 自分の簡略化誤差（根に向かって単調増加）。
   - 元メッシュは clone（geometry / material 共有）を HLOD ルートからの相対行列で配置する。入力は変更しない。
     Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
+  - proxy の `castShadow` / `receiveShadow` は、その下の元メッシュのどれかが持っていれば true（`applyShadowFlags`）。
 - `mergeMeshes.ts`: 結合（メインスレッド）。行列で座標と法線を変換（鏡映変換では巻き順を反転）、
   `normal` / `uv` / `color` は全入力が持つときだけ残す。三角形をマテリアル順に並べ、`MaterialTable`
   （HLOD 全体で共有するマテリアル配列）の番号で group を作る。
@@ -190,14 +191,39 @@ PoC で分かったこと:
   - 共有マテリアルの uniform を描画ごとに書き換える方式は使えない: three.js は組み込みマテリアルの uniform を
     マテリアルが切り替わったときにしか送らない（`uniformsNeedUpdate` は ShaderMaterial 専用）。
     そのため値ごとにクローンを分けている。
+  - **影もフェードする**: フェード中のメッシュには `customDepthMaterial` / `customDistanceMaterial` として
+    ディザ入りの `MeshDepthMaterial` / `MeshDistanceMaterial`（`fadeMaterialCache.shadow(kind, material, ...)`）
+    を付け、終わったら元の値（通常 undefined）に戻す。メッシュが自前の custom depth/distance マテリアルを持つ場合は
+    それのクローンをディザする。ディザはシャドウマップの texel 単位で相補的なので、影も新旧が画素単位で混ざる。
+    - three.js（`WebGLShadowMap.getDepthMaterial`）は描画ごとに、メッシュのマテリアルの side / map / alphaMap /
+      alphaTest / displacement / clipping を depth マテリアルへコピーし、alpha test 等が必要なマテリアル
+      （`shadowVariantOf`）には専用の depth マテリアルを使う。同じ分け方で、専用セット（元マテリアルごと）と
+      共有セット（`null`）を持つ。元マテリアルが dispose されると専用セットも破棄。
+    - map の有無はプログラムを変えるが three は map の変化ではプログラムを作り直さないため、共有セットは
+      最初に描いたメッシュ次第でプログラムが決まってしまう。共有セットでは map / alphaMap は効果がない
+      （alpha test なし）ので、プロパティを常に null に固定している（`pinNull`）。
+    - マテリアル配列のメッシュは先頭のマテリアルでセットを選ぶ（three もグループごとに状態をコピーするだけ）。
   - **事前コンパイル**（`precompileFade(renderer, scene, camera, sources?)`, `src/render/precompileFade.ts`）:
     `fadeObjects()` を持つオブジェクト（`AutoLod` / `Hlod`、既定は scene 内から探す）のメッシュについて、
-    (元マテリアル, 頂点レイアウト) ごとに 1 つ、全クローンを付けた一時メッシュ（ジオメトリ共有）を scene に足し、
-    `renderer.compileAsync`（無ければ `compile`）を 1 回呼んで取り除く。compileAsync はプログラム生成を同期的に
-    行ってから完了を待つので、一時メッシュはすぐ外せる。ライト・霧・影でプログラムが変わるので、それらを
-    設定した後に呼ぶ。フェード中のメッシュは元マテリアルで数える（`fadeMaterialCache.sourceOf`）。
+    (元マテリアル, 頂点レイアウト) ごとに 1 つ、全クローンを付けた一時メッシュ（ジオメトリ共有）を作り、
+    `renderer.compileAsync(一時メッシュ, camera, scene)`（無ければ `compile`）でそれだけをコンパイルする
+    （scene のライト・霧・環境を使う。scene 自体のマテリアルや scene の構造には触れない）。
+    ライト・霧・影でプログラムが変わるので、それらを設定した後に呼ぶ。フェード中のメッシュは元マテリアルで数える
+    （`fadeMaterialCache.sourceOf`）。
+    - `renderer.shadowMap.enabled` で影を落とすライトがあれば、castShadow のメッシュのディザ影マテリアル
+      （平行光・スポットは depth、点光源は distance）も、シャドウパスと同じ条件でコンパイルする:
+      1x1 のレンダーターゲットを bind（トーンマッピングなし・linear 出力）、scene のライトは使うが霧・環境は
+      一時的に外す（シャドウパスは scene なしで描くため）。一時メッシュには `copyShadowState` で three と同じ状態を写す。
 
 HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 183 万三角形, 7 マテリアル, RTX 4060）:
+
+- 影のフェード（examples/hlod の shadows を on、BasicShadowMap で硬い影にして計測）: 建物をメインカメラから
+  隠し（layers）影だけを描いて、pixelError 2→16 / 2→64 の切り替えの半分時点を前後と比較。
+  影が変わる画素のうち 前 50% / 後 50% / どちらでもない 0%（ディザなしで描くと 前 99% / 後 1% =
+  フェード中は古い影のまま残り、終わった瞬間に切り替わる）。
+  影あり（PCF）の事前コンパイルは 510 + 影 60 マテリアル。最初のフェードでプログラムは増えない（9 → 9）。
+  最初は影の一時メッシュを空の Scene でコンパイルしたため（ライトなし = シャドウ関連の define が違う）、また共有セットに
+  map を写したため（uv あり）、それぞれ 1 つプログラムが漏れていた。
 
 - 構築: 1,023 proxy を約 0.9 秒（Worker x4）。メインスレッドでの結合は合計約 0.36 秒だが、
   ノードごとに分けて yield しているため 50ms 超の Long Task は 0 件。
@@ -258,7 +284,8 @@ HLOD の PoC で分かったこと（生成した街 40x40: 5,649 メッシュ, 
     tol 0.02 でも上空で 3.5% の画素差が残る。
   - 結合はメインスレッドで行う（ノード単位に分割済み）。巨大な葉があると長いタスクになりうる。
   - クロスフェード中は新旧両方を描くので draw call が一時的に増える（例: 地上近く 476 → 513）。
-    シャドウマップ用の深度描画にはディザを入れていない（フェード中の影は切り替わり前後どちらかの形のまま）。
+    影のディザは VSM（`VSMShadowMap`）では未検証（VSM は receiveShadow のメッシュも depth パスで描き、
+    side の扱いも違う。`copyShadowState` は VSM 以外の side を写す）。
     `precompileFade` を呼ばないと、フェード用マテリアルは最初に使われたフレームでコンパイルされる。
     事前コンパイルの頂点レイアウト判定は近似（属性名・color の要素数・morph・メッシュ種別）なので、
     漏れたバリアントは最初のフェード時にコンパイルされる。
@@ -317,6 +344,7 @@ dist-examples/  examples の静的ビルド（git 管理外）
 
 - 起動時に街（建物・屋根・木）を生成して HLOD を構築する。`.glb` の読み込みも可（メッシュ数の多いモデル向け）。
 - GUI: HLOD の on/off、pixel error、クロスフェード時間、フェード用マテリアルの事前コンパイル、深さ別の色分け（元メッシュは白）、ワイヤーフレーム、
+  影（太陽の影。生成した街・glb のメッシュは castShadow / receiveShadow を付けて読む）、
   頂点カラー焼き込みの on/off、テクスチャの平均色焼き込みの on/off、テクスチャ細部の誤差の on/off と許容 contrast、窓テクスチャ付きの街の on/off、街のサイズ、葉あたりのメッシュ数、proxy の誤差予算（半径比）、再ビルド。
 - HUD: 構築時間 / メインスレッドでの結合時間 / Long Task、事前コンパイルしたフェード用マテリアル数と時間、深さ別の proxy 三角形数と draw call、
   実際の描画量、選択状況（元メッシュ数、深さ別 proxy 数、カリングされたノード数、フェード中のメッシュ数）。

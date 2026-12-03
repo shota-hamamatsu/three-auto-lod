@@ -87,10 +87,13 @@ export {
   FADE_UNIFORM,
   FadeMaterialCache,
   FadeMaterials,
+  copyShadowState,
   fadeLevel,
   fadeMaterialCache,
   injectFade,
+  shadowVariantOf,
   type FadeMode,
+  type ShadowKind,
 } from './render/crossFade.js';
 export { FadeController, fadeClock } from './render/FadeController.js';
 export {

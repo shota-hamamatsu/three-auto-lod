@@ -1,9 +1,15 @@
+import type { WebGLRenderTarget } from 'three';
 import {
   BoxGeometry,
+  DirectionalLight,
+  Fog,
+  type FogExp2,
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
+  PointLight,
   Scene,
+  Texture,
   type Material,
   type Object3D,
 } from 'three';
@@ -15,23 +21,45 @@ import { isFadeSource, precompileFade } from '../../src/render/precompileFade.js
 const CLONES_PER_MATERIAL = 2 * (FADE_STEPS - 1);
 const isFaded = (material: Material): boolean => material.name.endsWith('(fade)');
 
-/** Records the materials of all meshes in the scene at compile time (like `renderer.compile`). */
+interface Compiled {
+  material: Material;
+  mesh: Mesh;
+  /** Scene that provided lights, fog and environment. */
+  target: Scene | null;
+  /** Whether a render target was bound (as in the shadow pass). */
+  offscreen: boolean;
+}
+
+/** Records the materials of all meshes it is asked to compile (like `renderer.compile`). */
 class FakeCompiler {
-  compiled: { material: Material; mesh: Mesh }[] = [];
-  compile(scene: Object3D): void {
-    scene.traverse((object) => {
+  compiled: Compiled[] = [];
+  shadowMap = { enabled: false };
+  private target: WebGLRenderTarget | null = null;
+  compile(objects: Object3D, _camera: unknown, target: Scene | null = null): void {
+    objects.traverse((object) => {
       if (!(object instanceof Mesh)) return;
       const mesh = object as Mesh;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const material of materials) this.compiled.push({ material, mesh });
+      for (const material of materials) {
+        this.compiled.push({ material, mesh, target, offscreen: this.target !== null });
+      }
     });
   }
-  compileAsync(scene: Object3D): Promise<Object3D> {
-    this.compile(scene);
-    return Promise.resolve(scene);
+  compileAsync(objects: Object3D, camera: unknown, target: Scene | null = null): Promise<Object3D> {
+    this.compile(objects, camera, target);
+    return Promise.resolve(objects);
   }
-  get clones(): { material: Material; mesh: Mesh }[] {
-    return this.compiled.filter((c) => isFaded(c.material));
+  getRenderTarget(): WebGLRenderTarget | null {
+    return this.target;
+  }
+  setRenderTarget(target: WebGLRenderTarget | null): void {
+    this.target = target;
+  }
+  get clones(): Compiled[] {
+    return this.compiled.filter((c) => isFaded(c.material) && !c.offscreen);
+  }
+  get shadowClones(): Compiled[] {
+    return this.compiled.filter((c) => isFaded(c.material) && c.offscreen);
   }
 }
 
@@ -57,15 +85,16 @@ describe('precompileFade', () => {
 
     const compiler = new FakeCompiler();
     const result = await precompileFade(compiler, scene, new PerspectiveCamera());
-    expect(result).toEqual({ variants: 2, materials: 2 * CLONES_PER_MATERIAL });
+    expect(result).toEqual({ variants: 2, materials: 2 * CLONES_PER_MATERIAL, shadowMaterials: 0 });
     const clones = compiler.clones;
     expect(new Set(clones.map((c) => c.material))).toEqual(
       new Set(fadeMaterialCache.all(material)),
     );
     expect(clones.filter((c) => c.mesh.geometry === noUv)).toHaveLength(CLONES_PER_MATERIAL);
-    // The scene's own materials are compiled too; the temporary meshes are gone afterwards.
-    expect(compiler.compiled.some((c) => c.material === plain.material)).toBe(true);
-    expect(scene.getObjectByName('fade-precompile')).toBeUndefined();
+    // Only the temporary meshes are compiled, with the scene's lights; the scene is unchanged.
+    expect(compiler.compiled.every((c) => c.target === scene)).toBe(true);
+    expect(compiler.compiled.some((c) => c.material === plain.material)).toBe(false);
+    expect(scene.children).toHaveLength(2);
     expect(lod.levels.every((l) => (l.object as Mesh).material === material)).toBe(true);
   });
 
@@ -126,6 +155,69 @@ describe('precompileFade', () => {
     await expect(precompileFade(failing, scene, new PerspectiveCamera(), [lod])).rejects.toThrow(
       'boom',
     );
-    expect(scene.getObjectByName('fade-precompile')).toBeUndefined();
+    expect(scene.children).toHaveLength(2);
+  });
+
+  describe('shadow-pass materials', () => {
+    function shadowScene(light: DirectionalLight | PointLight) {
+      const { scene, lod, material } = createScene();
+      light.castShadow = true;
+      scene.add(light);
+      for (const level of lod.levels) level.object.castShadow = true;
+      const compiler = new FakeCompiler();
+      compiler.shadowMap.enabled = true;
+      return { scene, lod, material, compiler };
+    }
+
+    it('compiles dithering depth materials offscreen, with lights but without fog', async () => {
+      const { scene, compiler } = shadowScene(new DirectionalLight());
+      scene.fog = new Fog(0xffffff);
+      const fogs: (Fog | FogExp2 | null)[] = [];
+      const compile = compiler.compile.bind(compiler);
+      compiler.compile = (objects, camera, target = null) => {
+        if (compiler.getRenderTarget()) fogs.push(target?.fog ?? null);
+        compile(objects, camera, target);
+      };
+      const result = await precompileFade(compiler, scene, new PerspectiveCamera());
+      expect(result.shadowMaterials).toBe(CLONES_PER_MATERIAL);
+      const shadow = compiler.shadowClones;
+      expect(new Set(shadow.map((c) => c.material))).toEqual(
+        new Set(fadeMaterialCache.allShadow('depth', null)),
+      );
+      expect(shadow.every((c) => c.target === scene)).toBe(true); // lights of the scene
+      expect(fogs).toEqual([null]); // but no fog, like the shadow pass
+      expect(scene.fog).toBeInstanceOf(Fog); // restored
+      expect(compiler.getRenderTarget()).toBeNull(); // restored
+    });
+
+    it('uses distance materials for point lights and nothing without shadows', async () => {
+      const point = shadowScene(new PointLight());
+      await precompileFade(point.compiler, point.scene, new PerspectiveCamera());
+      expect(new Set(point.compiler.shadowClones.map((c) => c.material))).toEqual(
+        new Set(fadeMaterialCache.allShadow('distance', null)),
+      );
+
+      const off = shadowScene(new DirectionalLight());
+      off.compiler.shadowMap.enabled = false;
+      expect(
+        (await precompileFade(off.compiler, off.scene, new PerspectiveCamera())).shadowMaterials,
+      ).toBe(0);
+    });
+
+    it('gives alpha-tested materials their own depth materials with copied state', async () => {
+      const { scene, lod, compiler } = shadowScene(new DirectionalLight());
+      const cutout = new MeshStandardMaterial({ map: new Texture(), alphaTest: 0.5 });
+      lod.addErrorLevel(
+        Object.assign(new Mesh(new BoxGeometry(), cutout), { castShadow: true }),
+        0.1,
+      );
+      await precompileFade(compiler, scene, new PerspectiveCamera());
+      const own = new Set(fadeMaterialCache.allShadow('depth', cutout));
+      const compiled = compiler.shadowClones.filter((c) => own.has(c.material));
+      expect(compiled).toHaveLength(CLONES_PER_MATERIAL);
+      const sample = compiled[0]!.material as Material & { map: Texture | null };
+      expect(sample.map).toBe(cutout.map);
+      expect(sample.alphaTest).toBe(0.5);
+    });
   });
 });

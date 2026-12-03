@@ -280,6 +280,7 @@ export async function buildHlod(
       (texturedDrawCallsPerDepth[node.depth] ?? 0) + node.proxy.geometry.groups.length;
   }
 
+  applyShadowFlags(rootNode);
   const hlod = new Hlod(rootNode, table.list);
   hlod.name = root.name ? `${root.name} (HLOD)` : 'HLOD';
   return {
@@ -353,6 +354,26 @@ function partition(
     partition(sorted.slice(half), depth + 1, maxPerLeaf, nodes, leafItems),
   ];
   return node;
+}
+
+/**
+ * Proxies cast (receive) shadows when any original mesh below them does, so that switching
+ * to a proxy keeps the shadows. Returns the flags of `node`.
+ */
+function applyShadowFlags(node: HlodNode): { cast: boolean; receive: boolean } {
+  let cast = node.originals.some((m) => m.castShadow);
+  let receive = node.originals.some((m) => m.receiveShadow);
+  for (const child of node.children) {
+    const flags = applyShadowFlags(child);
+    cast ||= flags.cast;
+    receive ||= flags.receive;
+  }
+  for (const proxy of [node.proxy, node.bakedProxy]) {
+    if (!proxy) continue;
+    proxy.castShadow = cast;
+    proxy.receiveShadow = receive;
+  }
+  return { cast, receive };
 }
 
 function createProxy(result: PreparedLevels, node: HlodNode, materials: Material[]): Mesh {
