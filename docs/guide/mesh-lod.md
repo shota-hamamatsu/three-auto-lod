@@ -4,10 +4,11 @@ Replaces the target meshes in a tree with `AutoLod`, which holds the original me
 meshes (levels 1 and up). `AutoLod` is a subclass of `THREE.LOD` and the renderer calls its `update` every
 frame, so after replacing you just call `renderer.render` as usual.
 
-![A glTF viewer colored by the displayed level](/images/lod-levels.jpg)
+![A glTF viewer colored by the displayed level, switching as the camera moves](/images/lod-levels.gif)
 
-_Colored by displayed level (L0 green → L1 yellow → L2 orange → L3 red → L4 purple). Near objects are detailed,
-far ones coarse (pixelError is set low to make this visible)_
+_Colored by displayed level (L0 green → L1 yellow → L2 orange → L3 red → L4 purple). As the camera moves, near
+objects become detailed and far ones coarse, switching with cross-fades (pixelError is set low to make this
+visible)_
 
 ## Flow
 
