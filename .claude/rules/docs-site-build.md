@@ -25,6 +25,11 @@ paths:
   （しないと新しいハッシュのアセットが 404 になる）。
 - ホームは `layout: home` ではなく `layout: doc` に既定テーマの `VPHomeHero` / `VPHomeFeatures` を置いている
   （home レイアウトはサイドバーを出さないため）。
+  - VitePress 2 の `VPHomeFeatures` は `ul` / `li` / `h2` / `a` で組まれているので、`.vp-doc` のリスト・リンク・見出しの
+    スタイルが効いて崩れる。`config.mts` で `postcssIsolateStyles({ includeFiles: [/vp-doc\.css/] })` を入れ、
+    `.vp-raw` の中には vp-doc.css を当てない。既定の `includeFiles` は base.css も含み、そうするとリセットが外れて
+    ブラウザ既定の黒丸・下線が戻るので vp-doc.css だけにする。
+  - 既定テーマは 960px 以上で features を 4 列にするが、サイドバー付きの本文幅では狭いので `custom.css` で 2 列に固定。
 - 数式（`$...$`）は使わない（markdown-it-mathjax3 を入れていない）。式はコードブロックで書く。
 - Prettier は `::: details` などのコンテナの閉じ `:::` を直前のリストに取り込んでインデントすることがある。
   リストの後は空行を入れてから `:::` を書く。

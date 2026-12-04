@@ -36,6 +36,13 @@
 .home-top .VPHero .main {
   max-width: none;
 }
+/* The theme switches the features to 4 columns at a 960px viewport, which is too narrow in the doc
+   column next to the sidebar. Keep 2 columns (1 column on narrow screens). */
+@media (min-width: 640px) {
+  .home-top .VPFeatures .item.grid-4 {
+    width: calc(100% / 2);
+  }
+}
 
 /* Embedded examples (docs/examples.md, docs/ja/examples.md). */
 .example-frame {
