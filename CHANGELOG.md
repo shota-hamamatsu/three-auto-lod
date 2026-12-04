@@ -13,6 +13,15 @@
   drawn set lazily with a margin (`cullingMargin`) so a moving camera does not rewrite the
   instance buffers every frame; `culledCount`. With 100 K instances viewed from inside the field,
   the triangles drawn went from 39.5 M to 9.5 M and the frame time from 14 ms to 4.7 ms.
+- `enableWebGPU()` (`three-auto-lod/webgpu`): enables the cross-fades and the HLOD texture atlas
+  on `WebGPURenderer`. Atlas proxies used to show only the textures' average colors on WebGPU;
+  they now sample the atlas through a TSL `colorNode`. HLOD is now tested on WebGPU.
+- `NodeFadeApplier` receives the source material as a third argument.
+- HLOD: transmissive (glass) `MeshPhysicalMaterial`s are no longer baked as opaque colors.
+- HLOD: `MeshPhongMaterial` / `MeshLambertMaterial` (made by the OBJ and FBX loaders) are baked
+  (and put in the atlas) instead of keeping one draw call each.
+- HLOD: building a very large scene no longer blocks the main thread for long (100x100 city,
+  35,299 meshes: longest Long Task 435 → 50 ms).
 
 ## 0.1.0
 

@@ -212,6 +212,30 @@ interface CompileShader {
   fragmentShader: string;
 }
 
+/** What an atlas material samples (also read by the WebGPU shader in `three-auto-lod/webgpu`). */
+export interface AtlasShaderInputs {
+  texture: DataTexture;
+  /** Tile side in texels. */
+  tileSize: number;
+  /** Atlas size in texels. */
+  size: Vector2;
+}
+
+/**
+ * Gives an atlas material (or a fade clone of one) its shader on node-based renderers
+ * (`WebGPURenderer` ignores `onBeforeCompile`). Set by `enableWebGPU()`.
+ */
+export type AtlasNodeApplier = (material: Material, inputs: AtlasShaderInputs) => void;
+
+let atlasNodeApplier: AtlasNodeApplier | null = null;
+
+/** Sets how atlas materials made from now on get their node shader (`null` = none). */
+export function setAtlasNodeApplier(applier: AtlasNodeApplier | null): void {
+  atlasNodeApplier = applier;
+}
+
+const atlasInputs = new WeakMap<Material, AtlasShaderInputs>();
+
 /**
  * Material that atlas proxies are drawn with: the vertex-colored proxy material whose
  * textured vertices sample their atlas tile.
@@ -228,24 +252,35 @@ export function createAtlasMaterial(
     metalness,
   });
   const image = atlas.texture.image as { width: number; height: number };
+  const inputs: AtlasShaderInputs = {
+    texture: atlas.texture,
+    tileSize: atlas.tileSize,
+    size: new Vector2(image.width, image.height),
+  };
   const uniforms = {
-    hlodAtlas: { value: atlas.texture },
-    hlodTileSize: { value: atlas.tileSize },
-    hlodAtlasSize: { value: new Vector2(image.width, image.height) },
+    hlodAtlas: { value: inputs.texture },
+    hlodTileSize: { value: inputs.tileSize },
+    hlodAtlasSize: { value: inputs.size },
   };
   material.onBeforeCompile = (shader: CompileShader, _renderer: WebGLRenderer) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = (VERTEX_DECLARATIONS + shader.vertexShader).replace(
       '#include <begin_vertex>',
-      `#include <begin_vertex>\n  vHlodTile = ${ATLAS_TILE};\n  vHlodUv = uv;`,
+      `#include <begin_vertex>
+  vHlodTile = ${ATLAS_TILE};
+  vHlodUv = uv;`,
     );
     shader.fragmentShader = (FRAGMENT_DECLARATIONS + shader.fragmentShader).replace(
       '#include <color_fragment>',
-      `#include <color_fragment>\n${FRAGMENT_CODE}`,
+      `#include <color_fragment>
+${FRAGMENT_CODE}`,
     );
   };
-  material.customProgramCacheKey = () => 'hlod-atlas';
-  atlasMaterials.add(material);
+  // The texture is part of the key: node-based renderers share the built shader (with its
+  // texture) between materials of the same key.
+  material.customProgramCacheKey = () => `hlod-atlas|${inputs.texture.uuid}`;
+  atlasInputs.set(material, inputs);
+  atlasNodeApplier?.(material, inputs);
   // Dispose the atlas texture with the material (it is owned by the HLOD).
   material.addEventListener('dispose', () => {
     atlas.texture.dispose();
@@ -253,9 +288,12 @@ export function createAtlasMaterial(
   return material;
 }
 
-const atlasMaterials = new WeakSet<Material>();
-
 /** Whether a material is an atlas material made by {@link createAtlasMaterial}. */
 export function isAtlasMaterial(material: Material): boolean {
-  return atlasMaterials.has(material);
+  return atlasInputs.has(material);
+}
+
+/** What an atlas material made by {@link createAtlasMaterial} samples (undefined otherwise). */
+export function atlasInputsOf(material: Material): AtlasShaderInputs | undefined {
+  return atlasInputs.get(material);
 }

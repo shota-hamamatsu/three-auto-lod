@@ -28,7 +28,12 @@ cluster LoD) are not required for 1.0.
 
 - Test on more real models: materials that cannot be baked or put in the atlas, very large scenes,
   many instances. Fix what they find and add the results to the measurements.
-- Check HLOD on `WebGPURenderer` (mesh LoD is checked; HLOD is not yet).
+  - Done so far: ABeautifulGame and FlightHelmet (found glass baked as opaque, and Phong /
+    Lambert materials of OBJ / FBX never baked), a 100x100 generated city (found main-thread
+    stalls while building), 100,000 instances.
+  - Still open: per-instance culling for `InstancedLod`, an asynchronous `importHlod`, smaller
+    saved HLOD data (511 MB for the 100x100 city).
+- Check HLOD on `WebGPURenderer` (done: atlas proxies needed a TSL shader, `enableWebGPU()`).
 - Act on feedback from the first release.
 
 ### 0.9: Preparing to freeze the API

@@ -18,8 +18,8 @@ so that the switches are visible on this sample._
 - **Mesh LoD** (`buildLodAsync` → `AutoLod`): each mesh becomes a `THREE.LOD` subclass whose
   switch distances come from a screen-space error in pixels. `InstancedMesh` and `BatchedMesh`
   get per-instance levels (`InstancedLod`, `BatchedLod`).
-- **WebGL and WebGPU**: works with `WebGLRenderer` and `WebGPURenderer` (cross-fades on WebGPU
-  via `enableWebGPUFade()` from `three-auto-lod/webgpu`).
+- **WebGL and WebGPU**: works with `WebGLRenderer` and `WebGPURenderer` (cross-fades and HLOD
+  texture atlases on WebGPU via `enableWebGPU()` from `three-auto-lod/webgpu`).
 - **HLOD** (`buildHlod` → `Hlod`): for scenes with many small meshes (cities, plants). Distant
   regions are drawn as one merged and simplified proxy, cutting draw calls as well as triangles.
   Simple materials are baked into vertex colors and textures are packed into an atlas, so that a
@@ -103,12 +103,13 @@ batchedLods[0].mesh.setMatrixAt(3, matrix); // use the BatchedMesh as before
 ### WebGPU
 
 ```ts
-import { enableWebGPUFade } from 'three-auto-lod/webgpu';
+import { enableWebGPU } from 'three-auto-lod/webgpu';
 
-enableWebGPUFade(); // once: the dither becomes a TSL maskNode (shadows included)
+enableWebGPU(); // once, before building: the dither and the HLOD atlas shader become TSL nodes
 ```
 
-Without it, set `fadeDuration = 0` on WebGPU. Building and switching do not depend on the renderer.
+Without it, set `fadeDuration = 0` on WebGPU (HLOD atlas proxies then show average colors only).
+Building and switching do not depend on the renderer.
 
 ## Saving and cancelling builds
 
@@ -175,11 +176,13 @@ explicit time.
   `pixelError` of 1–2 px.
 - HLOD border locking only matches vertices at exactly the same position; surfaces that touch
   slightly apart can still show cracks between proxies.
-- Transparent, double-sided, emissive and compressed-texture materials are not baked and keep one
-  draw call per material in a proxy; textures with a transform, a second UV set or a non-sRGB
+- Transparent, transmissive, double-sided, emissive, unlit and compressed-texture materials are not
+  baked and keep one draw call per material in a proxy (Phong / Lambert materials are baked); textures with a transform, a second UV set or a non-sRGB
   color space are not put in the atlas. Baked proxies lose per-material roughness / metalness and
   texture detail (controlled by `textureDetailTolerance`).
-- On WebGPU, HLOD is untested and `precompileFade` does not handle shadow materials.
+- On WebGPU, `precompileFade` does not handle shadow materials.
+- `InstancedLod` does not cull instances one by one, and `importHlod` runs synchronously (about
+  0.4 s for 35,000 meshes).
 - `BatchedLod` switches without a cross-fade; `InstancedMesh` / `BatchedMesh` are not part of HLOD.
 - `InstancedLod` draws off-screen instances unless `frustumCulling` is on, and with it on they
   cast no shadows (culling uses the rendering camera).

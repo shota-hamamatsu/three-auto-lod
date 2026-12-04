@@ -64,8 +64,8 @@ Opacity is not quantized, so each original material has a single clone
 
 ## WebGPU
 
-`WebGPURenderer` does not use `onBeforeCompile`. Call `enableWebGPUFade()` from
-`three-auto-lod/webgpu` once, and the dither is added as a TSL `maskNode` (which also fades
+`WebGPURenderer` does not use `onBeforeCompile`. Call `enableWebGPU()` (or `enableWebGPUFade()`,
+fades only) from `three-auto-lod/webgpu` once, and the dither is added as a TSL `maskNode` (which also fades
 shadows). Without it, set `fadeDuration = 0`. See [WebGPU](./webgpu).
 
 ## Shadows

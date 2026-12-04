@@ -82,9 +82,10 @@ export type FadeSpec = { readonly opacity: number; readonly mode: FadeMode } | '
 
 /**
  * Adds the fade to a clone for node-based renderers (`WebGPURenderer`), which ignore
- * `onBeforeCompile`. Set by `enableWebGPUFade` (`three-auto-lod/webgpu`).
+ * `onBeforeCompile`. Set by `enableWebGPUFade` (`three-auto-lod/webgpu`). `source` is the
+ * material the clone was made from.
  */
-export type NodeFadeApplier = (clone: Material, spec: FadeSpec) => void;
+export type NodeFadeApplier = (clone: Material, spec: FadeSpec, source: Material) => void;
 
 /**
  * Number of opacity steps of a fade. Opacity is quantized to `1 / FADE_STEPS` so that a few
@@ -208,10 +209,10 @@ export class FadeMaterialCache {
   setNodeFade(applier: NodeFadeApplier | null): void {
     this.nodeFade = applier;
     if (!applier) return;
-    for (const clones of this.clones.values()) {
-      for (const clone of clones) applier(clone, this.specs.get(clone) as FadeSpec);
+    for (const [source, clones] of this.clones) {
+      for (const clone of clones) applier(clone, this.specs.get(clone) as FadeSpec, source);
     }
-    for (const clone of this.instancedClones.values()) applier(clone, 'instanced');
+    for (const [source, clone] of this.instancedClones) applier(clone, 'instanced', source);
   }
 
   /** Whether `material` is one of the dithering shadow-pass materials of {@link shadow}. */
@@ -237,7 +238,7 @@ export class FadeMaterialCache {
   private createClone(material: Material, spec: FadeSpec): Material {
     const clone = createFadeClone(material, spec);
     this.specs.set(clone, spec);
-    this.nodeFade?.(clone, spec);
+    this.nodeFade?.(clone, spec, material);
     return clone;
   }
 

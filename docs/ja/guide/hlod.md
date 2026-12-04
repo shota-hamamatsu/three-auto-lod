@@ -81,8 +81,10 @@ hlod.nodes; // 全ノード（HlodNode）
 
 ## 焼き込みできるマテリアル
 
-頂点カラーに焼き込めるのは、**不透明・FrontSide の `MeshStandardMaterial` / `MeshPhysicalMaterial` で、
-発光・alphaMap・alphaTest・クリッピングがないもの** です。テクスチャ（`map`）付きなら平均色 × `color` で焼きます
+頂点カラーに焼き込めるのは、**不透明・FrontSide の `MeshStandardMaterial` / `MeshPhysicalMaterial`（transmission なし）/
+`MeshPhongMaterial` / `MeshLambertMaterial` で、発光・alphaMap・alphaTest・クリッピングがないもの** です。
+Phong・Lambert（OBJ / FBX のローダーが作る）は standard の proxy マテリアルで描きます（金属ではなく、
+roughness は Phong の shininess から求めます。Lambert は 1）。テクスチャ（`map`）付きなら平均色 × `color` で焼きます
 （圧縮テクスチャ・未ロードの画像・CORS で読めない画像は焼けません）。
 roughness / metalness はマップ（`roughnessMap` / `metalnessMap`）の平均も掛けて、全体で 1 つの値にします。
 焼けないマテリアルは proxy の中で自分の group（draw call）を持ちます。

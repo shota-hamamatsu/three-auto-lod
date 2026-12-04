@@ -2,15 +2,15 @@
 
 ## 全般
 
-- `WebGPURenderer` では、メッシュ LoD（`AutoLod` / `InstancedLod` / `BatchedLod`）の切り替えと
-  クロスフェード（`enableWebGPUFade()`）を確認しています。HLOD は WebGPU では確認していません
-  （[WebGPU](/ja/guide/webgpu)）。`precompileFade` は WebGPU では影用のマテリアルを扱いません。
+- `WebGPURenderer` では、`enableWebGPU()` を呼んだうえで、メッシュ LoD・HLOD（アトラス版の proxy を含む）・
+  クロスフェードを確認しています（[WebGPU](/ja/guide/webgpu)）。`precompileFade` は WebGPU では影用の
+  マテリアルを扱いません。
 - `SkinnedMesh`・モーフターゲットを持つメッシュは LoD / HLOD の対象外です（そのまま残ります）。
   `InstancedMesh`・`BatchedMesh` はメッシュ LoD の対象ですが、HLOD では対象外です。
 - `BatchedMesh` の LoD はフェードせず即時に切り替わります。ジオメトリを削除した跡のある `BatchedMesh` と、
   マテリアルが配列の `BatchedMesh` は対象外です。
 - `InstancedLod` はレベルごとにインスタンス数分の行列（と色）のバッファを持つので、その分メモリが増えます。
-  インスタンスの選択は毎フレーム全インスタンスを辿ります（インスタンス数に比例）。
+  インスタンスの選択は毎フレーム全インスタンスを辿ります（インスタンス数に比例。10 万インスタンスで約 1.6 ms）。
 - `InstancedLod` は `frustumCulling` を on にしない限り全インスタンスを描きます。カリングは `update` に渡された
   カメラ（最後に描画したカメラ）で行うので、on にすると視野外のインスタンスは影を落としません。
 - 誤差は幾何的な誤差なので、シェーディングの劣化は過小評価されがちです。`pixelError` は 1〜2 px から調整してください。
@@ -20,14 +20,17 @@
 
 - `importLod` / `importHlod` は保存時と同じモデルが必要です（走査順・頂点数・三角形数で照合し、違えば例外）。
 - 保存データの形式はライブラリの更新で変わることがあります（古いデータは例外になるので、ビルドし直してください）。
-- HLOD の保存データは proxy の位置・UV を Float32 のまま持つので大きくなります（生成した街で 66 MB）。
-  圧縮（gzip など）すると小さくなります。
+- HLOD の保存データは proxy の位置・UV を Float32 のまま持つので大きくなります（生成した 40x40 の街で 66 MB、
+  100x100 で 511 MB）。圧縮（gzip など）すると小さくなります。
+- `importHlod` は同期で動きます。100x100 の街（35,299 メッシュ）ではメインスレッドを約 0.4 秒止めます。
 
 ## HLOD
 
 - ノード境界の隙間は、別のノードのメッシュと **位置が完全に一致する** 境界の頂点を固定して防ぎます。
   わずかにずれて接する面では隙間が出ることがあります。
-- 半透明・両面・発光・圧縮テクスチャなどのマテリアルは焼き込めず、proxy の中でもマテリアルごとに draw call が残ります。
+- 半透明・透過（ガラス, transmission）・両面・発光・ライティングなし（`MeshBasicMaterial` など）・圧縮テクスチャの
+  マテリアルは焼き込めず、proxy の中でもマテリアルごとに draw call が残ります。`MeshPhongMaterial` /
+  `MeshLambertMaterial` は焼き込みますが、proxy では standard（PBR）のマテリアルで描きます。
   テクスチャ変換・2 つ目の UV を使うテクスチャ、sRGB でないテクスチャはアトラスに入らず、アトラス版でも draw call が残ります。
 - 焼き込んだ proxy では、マテリアルごとの roughness / metalness の差（マップの細部を含む）と、テクスチャの細部が
   失われます。法線マップなどの細部も失われます。

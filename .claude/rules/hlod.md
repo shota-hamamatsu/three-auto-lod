@@ -17,6 +17,10 @@ paths:
 ## buildHlod.ts（構築）
 
 - 分割: メッシュ中心のバウンディングボックスの最長軸で中央値分割する 2 分木。葉は最大 `maxMeshesPerLeaf` 個。
+- 大規模シーン（100x100 の街, 35,299 メッシュ）では分割 163 ms・元メッシュの clone 227 ms・境界の固定 307 ms が
+  メインスレッドで続き、最長 435 ms の Long Task になった。`createSlicer`（8 ms ごとに yield、中断も確認）で
+  `partition`（async。ノード番号は深さ優先のままにするため子を順に await）・clone のループ・`nodeBorderLocks` の
+  ループを区切り、50 ms 以下にした。残りは `collectItems`（約 30 ms）。`importHlod` は同期 API なので区切れない（0.42 秒）。
 - proxy: 各ノードで子の表現（葉 = 元メッシュ、内部 = 子の proxy）を Worker で結合して簡略化する
   （`pool.mergeAndSimplify`）。メインスレッドは `createMergeJob` で入力（生ジオメトリは 1 回だけ列挙し、
   行列・マテリアル番号・rank・焼き込み色・アトラスのタイルを range ごとに）を作るだけ。`mergeTimeMs` はこの準備時間。
@@ -72,6 +76,9 @@ paths:
   linear で最大 256 texel に縮小して計算する（読み込みは上記、テクスチャごとにキャッシュ）。
   DataTexture（RGBA の 8bit / float）は直接計算。圧縮テクスチャ・未ロード画像・CORS で読めない画像は焼けない。
   normal / ao / bump / light map は無視する。
+- MeshPhong / Lambert（OBJ / FBX のローダーが作る）も焼く（以前は焼けず、ABeautifulGame を Phong にすると
+  どの版もルート 14 calls だった）。`bakedSurfaceOf` は Phong を roughness = sqrt(2 / (shininess + 2))、Lambert を 1、
+  どちらも metalness 0 とする。`transmission > 0` の Physical（ガラス）は焼かない（不透明な色になっていた）。
 - 元マテリアルが `vertexColors` なら頂点色との積。焼いたマテリアル自体も焼ける（白 × 頂点色）ので、
   親ノードで子 proxy を結合しても色が保たれる。
 - `hlod-baked` の roughness / metalness は焼いたマテリアルの三角形数加重平均（1 つの値, `bakedSurfaceOf`）。
@@ -102,6 +109,12 @@ paths:
   （linear 平均、flipY なら行を反転して v = 0 を先頭に）。8 ms ごとに yield。`bake.tileOf` を設定する。
 - 頂点属性 `atlasTile`（Uint8x4, 非正規化）= [列, 行, wrapS + 3·wrapT, テクスチャ有無]。wrap は 0 repeat /
   1 clamp / 2 mirror。共有頂点は最初の range のタイル（`colorsBaked` の入力 = 子 proxy はそのまま引き継ぐ）。
+- WebGPU では `onBeforeCompile` が効かず、アトラス版が焼き込み版と同じ見た目になっていた。`enableWebGPU()`
+  （`src/webgpu.ts`）が `setAtlasNodeApplier` で TSL の `colorNode`（同じ読み方）を付ける。クローンでは消えるので、
+  フェード用クローンには `NodeFadeApplier` の第 3 引数（元マテリアル）から `atlasInputsOf` で付け直す。
+  **WebGPU は同じキャッシュキーのマテリアルでノードのビルド結果（テクスチャも）を共有する** ので、
+  `customProgramCacheKey` にアトラスのテクスチャの uuid を入れている。uint8 非正規化の `atlasTile` は TSL では
+  `attribute(ATLAS_TILE, 'uvec4')` を vec4 にして flat varying にする。WebGPU / WebGL の画素差はほぼ同じ（2.91 / 3.00%）。
 - `createAtlasMaterial`: vertexColors の MeshStandardMaterial に `onBeforeCompile` で注入。`flat varying` でタイル、
   UV は wrap 前の値の微分で `textureGrad`（wrap の継ぎ目で mip が跳ねない）。足跡はタイル以下に制限し、
   座標はその mip の半 texel だけタイル内側に clamp（隣のタイルの滲み防止）。頂点色は「色 × 平均色」なので、

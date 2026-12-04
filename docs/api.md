@@ -70,7 +70,7 @@ Types: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`, `FadeMode`, `
 
 ## Subpaths
 
-| Path                    | Contents                                                                                        |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `three-auto-lod/worker` | The worker entry (for a custom `createWorker`)                                                  |
-| `three-auto-lod/webgpu` | `enableWebGPUFade(cache?)`: enables cross-fades on `WebGPURenderer` (TSL). `fadeMaskNode(spec)` |
+| Path                    | Contents                                                                                                                                                         |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `three-auto-lod/worker` | The worker entry (for a custom `createWorker`)                                                                                                                   |
+| `three-auto-lod/webgpu` | `enableWebGPU(cache?)`: enables cross-fades and HLOD atlas proxies on `WebGPURenderer` (TSL). `enableWebGPUFade(cache?)`: cross-fades only. `fadeMaskNode(spec)` |

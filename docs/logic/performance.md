@@ -151,7 +151,50 @@ The brightness of the root proxy seen from above (relative to the originals) was
 maps were taken into account (drawn as metal, nearly black), and is 0.98 for the baked proxy and 0.95 for the atlas
 proxy after.
 
-## Many instances
+## More real models (glTF Sample Assets)
+
+Materials that cannot be baked or put in the atlas.
+
+| Model          | Contents                                                                | Findings                                                                                                                                                                                               |
+| -------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ABeautifulGame | 49 meshes, 1.5 M triangles, 17 materials (13 textured, 2 glass)         | The glass (`transmission`) was baked as an opaque color; it is now kept as its own draw call (root proxy 1 → 3 calls). Pixel difference of the root proxies: atlas 2.79 → 2.64%, textured 1.61 → 1.47% |
+| (same, Phong)  | The same meshes with `MeshPhongMaterial`, as the OBJ / FBX loaders make | Phong / Lambert were not baked at all (root proxy 14 calls in every variant). Now baked: baked / atlas proxies 1 / 2 / 4 calls per depth; brightness of the baked root proxy 0.999                     |
+| FlightHelmet   | 6 meshes, 95 K triangles, 6 textured materials (1 double-sided)         | As expected: the double-sided material keeps its call (root proxy 2 calls)                                                                                                                             |
+
+Mesh LoD on ABeautifulGame (3 x 3 copies): 8 geometries in 329 ms (4 workers), no Long Task.
+
+## Very large scene (generated 100x100 city: 35,299 meshes, 11.5 M triangles)
+
+| Item                               | Result                                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Build                              | 8,191 nodes in 6.1 s (4 workers)                                                                 |
+| Longest Long Task during the build | 435 ms → 50 ms (splitting, cloning the originals and border locking now yield to the event loop) |
+| Saved data / `exportHlod`          | 511 MB / 0.2 s                                                                                   |
+| `importHlod`                       | 0.42 s (synchronous)                                                                             |
+| `update` while the camera moves    | 0.2–0.3 ms (8,191 nodes; 40x40 city: 0.1 ms)                                                     |
+
+Rendering (one frame of update + render + GPU sync, median, measured alternately; canvas 2060 x 1674):
+
+| View        | Without HLOD                    | HLOD                         | 40x40 city (without → HLOD) |
+| ----------- | ------------------------------- | ---------------------------- | --------------------------- |
+| Top-down    | 88.6 ms / 35,300 calls / 11.5 M | 15.0 ms / 129 calls / 0.87 M | 13.7 → 6.3 ms               |
+| Oblique     | 70.7 ms / 28,788 calls / 9.3 M  | 17.9 ms / 275 calls / 0.84 M | 9.9 → 3.0 ms                |
+| Near ground | 42.4 ms / 14,176 calls / 4.6 M  | 13.4 ms / 500 calls / 0.50 M | 6.2 → 3.1 ms                |
+
+## Many instances (`InstancedLod`)
+
+An `InstancedMesh` of a sphere (16 K triangles) on a grid, built with `buildLodAsync` (default ratios), camera near
+the ground inside the grid, pixelError 2.
+
+| Instances | Build               | `update` (moving / still) | Frame without LoD          | Frame with LoD           |
+| --------- | ------------------- | ------------------------- | -------------------------- | ------------------------ |
+| 10,000    | 28 ms, no Long Task | 0.1 / 0.1 ms              | 20.0 ms / 161 M triangles  | 1.7 ms / 6.0 M triangles |
+| 100,000   | 36 ms, no Long Task | 1.1 / 1.6 ms              | 205.7 ms / 1.6 G triangles | 15.8 ms / 49 M triangles |
+
+Almost all instances use the coarsest level (482 triangles), and instances outside the view are drawn too
+(`frustumCulling` off), so with 100,000 instances the coarsest level dominates the frame.
+
+## Per-instance frustum culling (`InstancedLod`)
 
 `InstancedLod` with 99,856 spheres (64 × 32 segments, 4 levels, 316 × 316 grid 4 units apart), 1024 × 768 at
 device pixel ratio 2, `fadeDuration` 0. One frame is update + render + GPU sync (median), with

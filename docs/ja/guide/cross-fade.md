@@ -63,8 +63,8 @@ const result = await precompileFade(renderer, scene, camera);
 
 ## WebGPU
 
-`WebGPURenderer` では `onBeforeCompile` が使われないので、`three-auto-lod/webgpu` の `enableWebGPUFade()` を
-1 回呼ぶと、ディザを TSL の `maskNode` として付けます（影も同じ maskNode でフェードします）。
+`WebGPURenderer` では `onBeforeCompile` が使われないので、`three-auto-lod/webgpu` の `enableWebGPU()`（フェードだけなら
+`enableWebGPUFade()`）を 1 回呼ぶと、ディザを TSL の `maskNode` として付けます（影も同じ maskNode でフェードします）。
 呼ばない場合は `fadeDuration = 0` にしてください。詳しくは [WebGPU](./webgpu)。
 
 ## 影

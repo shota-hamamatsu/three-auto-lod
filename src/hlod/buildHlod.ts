@@ -212,9 +212,13 @@ export async function buildHlod(
 
   const nodes: HlodNode[] = [];
   const nodeItems = new Map<HlodNode, Item[]>();
-  const rootNode = partition(items, 0, maxPerLeaf, nodes, nodeItems);
+  // Large scenes (tens of thousands of meshes) take hundreds of milliseconds to split and
+  // clone: yield to the event loop now and then.
+  const slice = createSlicer(signal);
+  const rootNode = await partition(items, 0, maxPerLeaf, nodes, nodeItems, slice);
   const itemIndex = new Map(items.map((item, i) => [item, i]));
   for (const [node, list] of nodeItems) {
+    await slice();
     node.originals = list.map((item) => cloneOriginal(item, itemIndex.get(item) as number));
   }
 
@@ -250,7 +254,7 @@ export async function buildHlod(
   try {
     const locks =
       (options.lockNodeBorders ?? true)
-        ? await nodeBorderLocks(rootNode, nodeItems, pool, signal)
+        ? await nodeBorderLocks(rootNode, nodeItems, pool, signal, slice)
         : new Map<HlodNode, Float32Array>();
     for (const positions of locks.values()) lockedBorderVertices += positions.length / 3;
     options.onProgress?.(0, nodes.length);
@@ -487,13 +491,15 @@ function isSupported(mesh: Mesh): boolean {
 }
 
 /** Median split along the longest axis of the item centers. */
-function partition(
+async function partition(
   items: Item[],
   depth: number,
   maxPerLeaf: number,
   nodes: HlodNode[],
   leafItems: Map<HlodNode, Item[]>,
-): HlodNode {
+  slice: () => Promise<void>,
+): Promise<HlodNode> {
+  await slice();
   const box = new Box3();
   for (const item of items) box.union(item.box);
   const node: HlodNode = {
@@ -523,10 +529,24 @@ function partition(
   const axis = size.x >= size.y && size.x >= size.z ? 'x' : size.y >= size.z ? 'y' : 'z';
   const sorted = [...items].sort((a, b) => a.center[axis] - b.center[axis]);
   const half = Math.ceil(sorted.length / 2);
-  node.children = [
-    partition(sorted.slice(0, half), depth + 1, maxPerLeaf, nodes, leafItems),
-    partition(sorted.slice(half), depth + 1, maxPerLeaf, nodes, leafItems),
-  ];
+  // In order: nodes are numbered depth-first (saved data relies on it).
+  const first = await partition(
+    sorted.slice(0, half),
+    depth + 1,
+    maxPerLeaf,
+    nodes,
+    leafItems,
+    slice,
+  );
+  const second = await partition(
+    sorted.slice(half),
+    depth + 1,
+    maxPerLeaf,
+    nodes,
+    leafItems,
+    slice,
+  );
+  node.children = [first, second];
   return node;
 }
 
@@ -587,6 +607,7 @@ async function nodeBorderLocks(
   nodeItems: ReadonlyMap<HlodNode, readonly Item[]>,
   pool: SimplifyWorkerPool,
   signal: AbortSignal | undefined,
+  slice: () => Promise<void>,
 ): Promise<Map<HlodNode, Float32Array>> {
   // Leaves in depth-first order: every subtree covers a contiguous range of leaf numbers.
   const leaves: HlodNode[] = [];
@@ -605,6 +626,7 @@ async function nodeBorderLocks(
 
   const geometries = new Map<BufferGeometry, Promise<Float32Array>>();
   for (const items of nodeItems.values()) {
+    await slice();
     for (const { mesh } of items) {
       if (geometries.has(mesh.geometry)) continue;
       const { raw, transfer } = toRawGeometry(mesh.geometry, {
@@ -624,8 +646,9 @@ async function nodeBorderLocks(
   const touching = new Map<string, { position: [number, number, number]; leaves: number[] }>();
   const point = new Float32Array(3);
   const bits = new Uint32Array(point.buffer);
-  leaves.forEach((leaf, leafIndex) => {
-    for (const { mesh, matrix } of nodeItems.get(leaf) ?? []) {
+  for (let leafIndex = 0; leafIndex < leaves.length; leafIndex++) {
+    await slice();
+    for (const { mesh, matrix } of nodeItems.get(leaves[leafIndex] as HlodNode) ?? []) {
       const local = borders.get(mesh.geometry) as Float32Array;
       for (let i = 0; i < local.length; i += 3) {
         transformPoint(
@@ -649,12 +672,13 @@ async function nodeBorderLocks(
         if (entry.leaves.at(-1) !== leafIndex) entry.leaves.push(leafIndex);
       }
     }
-  });
+  }
 
   // A position is locked in every node that contains some, but not all, of its leaves.
   const perNode = new Map<HlodNode, Map<string, [number, number, number]>>();
   for (const [key, { position, leaves: touched }] of touching) {
     if (touched.length < 2) continue;
+    await slice();
     const lo = Math.min(...touched);
     const hi = Math.max(...touched);
     for (const leafIndex of touched) {
@@ -681,6 +705,20 @@ async function nodeBorderLocks(
     locks.set(node, array);
   }
   return locks;
+}
+
+/**
+ * Returns a function that yields to the event loop when the current slice of main-thread
+ * work has taken more than a few milliseconds (and throws if `signal` was aborted).
+ */
+function createSlicer(signal: AbortSignal | undefined): () => Promise<void> {
+  let sliceStart = performance.now();
+  return async () => {
+    if (performance.now() - sliceStart <= 8) return;
+    await yieldToEventLoop();
+    signal?.throwIfAborted();
+    sliceStart = performance.now();
+  };
 }
 
 function yieldToEventLoop(): Promise<void> {

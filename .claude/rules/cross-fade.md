@@ -68,7 +68,11 @@ paths:
 - `precompileFade` は `renderer.isWebGPURenderer` なら影のステージングをしない（WebGL の 1x1 RT 方式は合わない）。
 - 確認: `?renderer=webgpu`（ブラウザペインの Chromium で WebGPU バックエンド）で AutoLod / InstancedLod とも 50 / 50 / 0%。
   WebGPU の読み戻しは、render 直後に同じタスク内で canvas を 2D canvas に drawImage して getImageData。
-  影だけの画素比較（layers で本体を隠す）は差が出ず判定できなかった。HLOD の WebGPU は未確認。
+  影だけの画素比較（layers で本体を隠す）は差が出ず判定できなかった。
+  HLOD も HLOD ビューアの `?renderer=webgpu` で 50 / 50 / 0%（アトラス版 173 個を含む）。
+- `NodeFadeApplier` は `(clone, spec, source)`。HLOD のアトラスのクローンに TSL のシェーダを付け直すため。
+- 時刻を与えて手動でフェードを検証するとき、切り替える `update` を前回と **同じ時刻** で呼ぶと dt = 0 で
+  新しいものが不透明度 0 のまま消える（フェードしない）。切り替えは少し進めた時刻（+0.001 秒など）で呼ぶ。
 
 ## 影
 
