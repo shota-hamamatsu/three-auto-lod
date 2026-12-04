@@ -1,4 +1,4 @@
-import { defineConfig, type DefaultTheme } from 'vitepress';
+import { defineConfig, postcssIsolateStyles, type DefaultTheme } from 'vitepress';
 
 // English is the root locale (/), Japanese is under /ja/. Every page exists in both; see
 // .claude/rules/docs-site.md.
@@ -78,6 +78,12 @@ export default defineConfig({
   lastUpdated: true,
   // Examples are built separately into <outDir>/examples (scripts/build-docs.js).
   ignoreDeadLinks: [/\/examples\//],
+  // Keep the doc styles (lists, links, headings) out of `.vp-raw` blocks, such as the home
+  // components embedded in docs/index.md. Only vp-doc.css: isolating base.css too would drop the
+  // theme's reset there and bring back the browser's list bullets and link underlines.
+  vite: {
+    css: { postcss: { plugins: [postcssIsolateStyles({ includeFiles: [/vp-doc\.css/] })] } },
+  },
   locales: {
     root: {
       label: 'English',
