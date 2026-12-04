@@ -16,7 +16,8 @@ paths:
   `FadeMaterials`, `copyShadowState` 等）は内部扱い。テストはモジュールから直接 import する。
   export を増やすのは簡単だが減らすのは破壊的変更なので、追加は必要になってから。
   公開 API を変えたら README.md と `docs/api.md`・ガイドを更新する。
-- パッケージには `dist`（tsc 出力）と `src`（ソースマップの参照先）を含める。`npm run build` は dist を消してから作る。
+- パッケージには `dist`（tsc 出力）と `src`（ソースマップの参照先）、`CHANGELOG.md` を含める
+  （README / LICENSE / package.json は npm が自動で含めるが、CHANGELOG は含めないので `files` に明記）。`npm run build` は dist を消してから作る。
 - サブパス `three-auto-lod/webgpu`（`src/webgpu.ts`）は `three/tsl` を import する WebGPU 用エントリ。
   `dist/webgpu.js` は `dist/render/crossFade.js` を import するので、main と同じ `fadeMaterialCache` を共有する。
 - サブパス `three-auto-lod/worker` は Worker のエントリ（`createWorker` を差し替える利用者向け。Vite の `?worker` で確認済み）。
