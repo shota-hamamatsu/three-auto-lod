@@ -40,6 +40,7 @@ paths:
 - ノードの誤差 = 子の誤差の最大 + 自分の簡略化誤差（根に向かって単調増加）。
 - 元メッシュは clone（geometry / material 共有）を HLOD ルートからの相対行列で配置する。**入力は変更しない**。
   Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
+  階層は平らになるので、入力の内側の `ClippingGroup`（WebGPU のクリップ）は効かない（docs/limitations.md）。
 - proxy の `castShadow` / `receiveShadow` は、その下の元メッシュのどれかが持っていれば true（`applyShadowFlags`）。
 
 - テクスチャの解析を `createBake` でまとめて行うと Sponza（25 枚）で 165 ms の Long Task になったので、

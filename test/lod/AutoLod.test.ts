@@ -5,12 +5,14 @@ import {
   MeshStandardMaterial,
   PerspectiveCamera,
   Raycaster,
+  Scene,
   Vector3,
   type Material,
   type Object3D,
 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { AutoLod, distanceFactor, updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { shadowPassMaterial } from '../helpers/shadowPassMaterial.js';
 
 describe('distanceFactor', () => {
   it('projects an error of 1 unit to pixelError pixels at the returned distance', () => {
@@ -125,6 +127,20 @@ describe('AutoLod cross-fade', () => {
     expect(lod.levels.map((l) => l.object.visible)).toEqual([false, false, true]);
     expect(isFaded(l2!)).toBe(false);
     expect(lod.isFading).toBe(false);
+  });
+
+  it('ignores updates from the shadow pass of WebGPURenderer', () => {
+    const { lod, at, d1, d2 } = setup(1);
+    const scene = new Scene().add(lod);
+    at(d1 * 0.5, 0); // level 0
+    // WebGPURenderer projects the scene again with the light's camera, far away.
+    scene.overrideMaterial = shadowPassMaterial();
+    at(d2 * 2, 0.1);
+    expect(lod.getCurrentLevel()).toBe(0);
+    expect(lod.isFading).toBe(false);
+    scene.overrideMaterial = null;
+    at(d2 * 2, 0.2);
+    expect(lod.getCurrentLevel()).toBe(2);
   });
 
   it('applies hysteresis to the level being shown, like THREE.LOD', () => {

@@ -28,6 +28,8 @@
 
 ## HLOD
 
+- On `WebGPURenderer` (r171+), a `ClippingGroup` inside the HLOD input has no effect (originals and
+  proxies are placed directly under the `Hlod`); put the whole `Hlod` into a `ClippingGroup`.
 - Gaps at node borders are prevented by locking border vertices at **exactly the same position** as a vertex of a
   mesh in another node. Surfaces that touch slightly apart can still show gaps.
 - Translucent, transmissive (glass), double-sided, emissive, unlit (`MeshBasicMaterial` and the like) and

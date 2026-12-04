@@ -1,8 +1,14 @@
-import { DataTexture, MeshStandardMaterial } from 'three';
+import { BufferGeometry, DataTexture, Material, Mesh, MeshStandardMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
 import { createAtlasMaterial } from '../src/hlod/textureAtlas.js';
 import { FadeMaterialCache } from '../src/render/crossFade.js';
-import { enableWebGPU, enableWebGPUFade, fadeMaskNode } from '../src/webgpu.js';
+import {
+  enableWebGPU,
+  enableWebGPUFade,
+  FADE_PROPERTY,
+  fadeMaskNode,
+  fadeSourceOf,
+} from '../src/webgpu.js';
 
 type Masked = {
   maskNode?: { isNode?: boolean } | null;
@@ -33,6 +39,26 @@ describe('enableWebGPUFade', () => {
     // The source material is not modified.
     expect(plain).not.toHaveProperty('maskNode');
     expect(masked.maskNode).toBe(own);
+  });
+});
+
+describe('fadeSourceOf', () => {
+  it('reads the fade from the drawn material, or from the mesh in the shadow pass', () => {
+    const cache = new FadeMaterialCache();
+    enableWebGPUFade(cache);
+    const clone = cache.get(new MeshStandardMaterial(), 0.5, 'out');
+    const mesh = new Mesh<BufferGeometry, Material | Material[]>(new BufferGeometry(), clone);
+    // Main pass: the clone itself is drawn.
+    expect(fadeSourceOf({ material: clone, object: mesh })).toBe(clone);
+    // Shadow pass: the renderer's shadow material is drawn, the mesh still shows the clone.
+    const shadow = new Material();
+    expect(fadeSourceOf({ material: shadow, object: mesh })).toBe(clone);
+    // Material arrays: any clone (they show the same fade).
+    mesh.material = [new MeshStandardMaterial(), clone];
+    expect(fadeSourceOf({ material: shadow, object: mesh })).toBe(clone);
+    // Nothing to read: fully shown instead of failing.
+    const none = fadeSourceOf({ material: shadow, object: new Mesh() });
+    expect((none as Record<string, { x: number }>)[FADE_PROPERTY]!.x).toBe(1);
   });
 });
 
