@@ -5,7 +5,7 @@ LoD（Level of Detail）を自動生成して表示するライブラリです�
 
 - 入力は形式ではなく **three.js の `Object3D` / `BufferGeometry`**。ローダーは three.js 標準のものを使います。
 - 簡略化には [meshoptimizer](https://github.com/zeux/meshoptimizer) を使い、ブラウザでは Web Worker で実行します。
-- 描画は `WebGLRenderer` が対象です（WebGPU は未対応）。
+- 描画は `WebGLRenderer` と `WebGPURenderer` に対応します（WebGPU の注意は [WebGPU](./webgpu)）。
 
 ::: warning 0.x
 API はマイナーバージョンで変わることがあります。

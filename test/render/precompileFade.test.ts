@@ -6,6 +6,7 @@ import {
   Fog,
   FrontSide,
   type FogExp2,
+  InstancedMesh,
   Mesh,
   MeshDepthMaterial,
   MeshDistanceMaterial,
@@ -20,6 +21,7 @@ import {
 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { AutoLod, updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { InstancedLod } from '../../src/lod/InstancedLod.js';
 import { FADE_STEPS, fadeMaterialCache } from '../../src/render/crossFade.js';
 import { isFadeSource, precompileFade } from '../../src/render/precompileFade.js';
 
@@ -264,5 +266,42 @@ describe('precompileFade', () => {
         false,
       );
     });
+  });
+});
+
+describe('precompileFade with InstancedLod', () => {
+  it('compiles one instanced clone per material, and its shadow material', async () => {
+    const material = new MeshStandardMaterial();
+    const source = new InstancedMesh(new BoxGeometry(), material, 3);
+    source.castShadow = true;
+    const lod = new InstancedLod(source, [{ geometry: new BoxGeometry(), error: 0.1 }]);
+    const scene = new Scene().add(lod);
+    const light = new DirectionalLight();
+    light.castShadow = true;
+    scene.add(light);
+    const compiler = new FakeCompiler();
+    compiler.shadowMap = { enabled: true };
+    const result = await precompileFade(compiler, scene, new PerspectiveCamera());
+    expect(result.variants).toBe(1);
+    expect(compiler.clones.map((c) => c.material)).toEqual([fadeMaterialCache.instanced(material)]);
+    expect((compiler.clones[0]!.mesh as InstancedMesh).isInstancedMesh).toBe(true);
+    expect(compiler.shadowClones.map((c) => c.material)).toEqual([
+      fadeMaterialCache.instancedShadow('depth', material),
+    ]);
+  });
+
+  it('skips shadow materials on WebGPURenderer', async () => {
+    const mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+    mesh.castShadow = true;
+    const lod = new AutoLod().addErrorLevel(mesh, 0).addErrorLevel(mesh.clone(), 0.1);
+    const scene = new Scene().add(lod);
+    const light = new DirectionalLight();
+    light.castShadow = true;
+    scene.add(light);
+    const compiler = Object.assign(new FakeCompiler(), { isWebGPURenderer: true });
+    compiler.shadowMap = { enabled: true };
+    const result = await precompileFade(compiler, scene, new PerspectiveCamera());
+    expect(result.materials).toBe(CLONES_PER_MATERIAL);
+    expect(result.shadowMaterials).toBe(0);
   });
 });

@@ -15,6 +15,7 @@ function jaSidebar(): DefaultTheme.Sidebar {
         { text: 'クロスフェード', link: '/guide/cross-fade' },
         { text: '保存と中断', link: '/guide/saving' },
         { text: 'バンドラと Worker', link: '/guide/bundlers' },
+        { text: 'WebGPU', link: '/guide/webgpu' },
       ],
     },
     {
@@ -47,6 +48,7 @@ function enSidebar(): DefaultTheme.Sidebar {
         { text: 'Cross-fade', link: '/en/guide/cross-fade' },
         { text: 'Saving and cancelling', link: '/en/guide/saving' },
         { text: 'Bundlers and workers', link: '/en/guide/bundlers' },
+        { text: 'WebGPU', link: '/en/guide/webgpu' },
       ],
     },
     {

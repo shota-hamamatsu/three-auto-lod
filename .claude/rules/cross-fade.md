@@ -39,6 +39,35 @@ paths:
 - `setProgram` は map / side の変化ではプログラムを作り直さない（最初の使用で決まる）。
 - outputColorSpace / toneMapping のプログラム変種は、レンダーターゲットが bind されているかで変わる。
 
+## InstancedLod のフェード
+
+- クローンは元マテリアルごとに 1 つ（`fadeMaterialCache.instanced`, `customProgramCacheKey` は `|hlod-fade-instanced`）。
+  頂点シェーダに `attribute vec2 lodFade` → varying を注入し、フラグメントは uniform 版と同じディザ。
+  影は `instancedShadow(kind, material)`（`allShadow(kind, variant, true)` の 1 個セット）。
+- フェード中のインスタンスがあるレベルだけクローンに差し替える。レベルのマテリアルは `levels[i].material`
+  （`object.material` は差し替わるので、利用者・examples はこちらを変える）。
+- `precompileFade` は `lodFade` 属性を持つ `InstancedMesh` を見つけたら instanced クローンを、1 インスタンスの
+  一時 `InstancedMesh` に付けてコンパイルする（プログラムは instancing / instanceColor の有無に依存し、数には依存しない）。
+- 確認: glTF ビューアの InstancedMesh グリッドで 50 / 50 / 0%、プログラム数 9 → 9（影あり 13 → 13）。
+
+## WebGPU（src/webgpu.ts, サブパス three-auto-lod/webgpu）
+
+- WebGPURenderer は `onBeforeCompile` を無視し、組み込みマテリアルを `NodeLibrary.fromMaterial` でノードマテリアルに
+  変換する（`for...in` で全プロパティをコピーするので、クローンに付けた `maskNode` も引き継がれる）。
+- シャドウパス（`Renderer._getShadowNodes`）は `maskShadowNode || maskNode` を使うので、影もフェードする。
+  `customDepthMaterial` は WebGPU では使われない（付けても無害）。
+- **同じキャッシュキーのマテリアルはノードのビルド結果を共有する**。不透明度をクローンごとの定数にすると全クローンが
+  最初にビルドされたクローンの値になる（フェード中の画素の 93% が「どちらでもない」になった）。そのため不透明度は
+  クローンのプロパティ `lodFade`（Vector2）を `materialReference` で読む。instanced は `attribute('lodFade')`。
+- `enableWebGPUFade` は `cache.setNodeFade(applier)` で、既存・今後のクローンに maskNode を付ける
+  （元の maskNode は WeakMap に覚えて `and` する。2 回呼んでも重ならない）。シャドウ用クローンには付けない。
+- main エントリは `three/tsl` / `three/webgpu` を import しない（WebGL 利用者のバンドルにノードシステムを入れない、
+  r170/171 では three.webgpu.js が core を共有しない）。
+- `precompileFade` は `renderer.isWebGPURenderer` なら影のステージングをしない（WebGL の 1x1 RT 方式は合わない）。
+- 確認: `?renderer=webgpu`（ブラウザペインの Chromium で WebGPU バックエンド）で AutoLod / InstancedLod とも 50 / 50 / 0%。
+  WebGPU の読み戻しは、render 直後に同じタスク内で canvas を 2D canvas に drawImage して getImageData。
+  影だけの画素比較（layers で本体を隠す）は差が出ず判定できなかった。HLOD の WebGPU は未確認。
+
 ## 影
 
 - フェード中のメッシュには `customDepthMaterial` / `customDistanceMaterial` としてディザ入りの

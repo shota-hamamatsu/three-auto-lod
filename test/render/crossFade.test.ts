@@ -16,10 +16,14 @@ import {
   FADE_UNIFORM,
   FadeMaterialCache,
   FadeMaterials,
+  INSTANCED_FADE_ATTRIBUTE,
   copyShadowState,
   fadeLevel,
   injectFade,
+  injectInstancedFadeFragment,
+  injectInstancedFadeVertex,
   shadowVariantOf,
+  type FadeSpec,
 } from '../../src/render/crossFade.js';
 
 /** Runs a material's onBeforeCompile on a minimal shader and returns the result. */
@@ -207,3 +211,47 @@ describe('shadowVariantOf', () => {
 function cloneOf(opacity: number, mode: 'in' | 'out'): number {
   return (mode === 'in' ? 0 : FADE_STEPS - 1) + fadeLevel(opacity, mode) - 1;
 }
+
+describe('instanced fade clones', () => {
+  it('read the fade per instance from an attribute', () => {
+    const vertex = injectInstancedFadeVertex('void main() {\n  gl_Position = vec4(0.0);\n}');
+    expect(vertex).toContain(`attribute vec2 ${INSTANCED_FADE_ATTRIBUTE};`);
+    expect(vertex).toMatch(/void main\(\) \{\s*vLodFade = lodFade;/);
+    const fragment = injectInstancedFadeFragment('void main() {\n}');
+    expect(fragment).toContain('varying vec2 vLodFade;');
+    expect(fragment).toContain('vLodFade.y > 0.5');
+    expect(fragment).not.toContain(FADE_UNIFORM);
+  });
+
+  it('are one shared clone per material, released with it', () => {
+    const cache = new FadeMaterialCache();
+    const material = new MeshStandardMaterial();
+    const clone = cache.instanced(material);
+    expect(cache.instanced(material)).toBe(clone);
+    expect(cache.sourceOf(clone)).toBe(material);
+    expect(clone.customProgramCacheKey()).toContain('hlod-fade-instanced');
+    expect(cache.instancedShadow('depth', material)).toBe(cache.instancedShadow('depth', material));
+    expect(cache.instancedShadow('depth', material)).not.toBe(
+      cache.shadow('depth', material, 0.5, 'in'),
+    );
+    let disposed = false;
+    clone.addEventListener('dispose', () => (disposed = true));
+    material.dispose();
+    expect(disposed).toBe(true);
+    expect(cache.instanced(material)).not.toBe(clone);
+  });
+});
+
+describe('setNodeFade', () => {
+  it('applies to existing and new clones with their spec', () => {
+    const cache = new FadeMaterialCache();
+    const a = new MeshStandardMaterial();
+    const existing = cache.get(a, 0.25, 'out');
+    const seen = new Map<unknown, FadeSpec>();
+    cache.setNodeFade((clone, spec) => seen.set(clone, spec));
+    expect(seen.get(existing)).toEqual({ opacity: 0.25, mode: 'out' });
+    expect(seen.size).toBe(2 * (FADE_STEPS - 1));
+    const instanced = cache.instanced(new MeshStandardMaterial());
+    expect(seen.get(instanced)).toBe('instanced');
+  });
+});

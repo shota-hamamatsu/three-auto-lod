@@ -70,7 +70,7 @@ describe('buildLod', () => {
     expect(lod.levelErrors[1]).toBeLessThanOrEqual(lod.levelErrors[2]!);
   });
 
-  it('skips small, instanced and morphed meshes', () => {
+  it('skips small and morphed meshes, and instanced ones with instances: false', () => {
     const root = new Group();
     root.add(new Mesh(new BoxGeometry()));
     root.add(new InstancedMesh(new SphereGeometry(1, 64, 32), new MeshBasicMaterial(), 4));
@@ -78,8 +78,9 @@ describe('buildLod', () => {
     morphed.geometry.morphAttributes.position = [morphed.geometry.getAttribute('position').clone()];
     root.add(morphed);
 
-    const { lods, stats } = buildLod(root);
+    const { lods, instancedLods, stats } = buildLod(root, { instances: false });
     expect(lods).toHaveLength(0);
+    expect(instancedLods).toHaveLength(0);
     expect(stats.skipped).toMatchObject({ small: 1, instanced: 1, morph: 1 });
   });
 

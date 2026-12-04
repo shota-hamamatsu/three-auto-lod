@@ -148,7 +148,7 @@ export function isAutoLod(object: Object3D): object is AutoLod {
 }
 
 /**
- * Updates the thresholds of every {@link AutoLod} under `root`.
+ * Updates the thresholds of every {@link AutoLod}, `InstancedLod` and `BatchedLod` under `root`.
  * World matrices are updated first so that world scale is taken into account.
  */
 export function updateLodThresholds(
@@ -160,6 +160,9 @@ export function updateLodThresholds(
   root.updateMatrixWorld();
   const params: ScreenSpaceErrorParams = { fov: camera.fov ?? 50, viewportHeight, pixelError };
   root.traverse((object) => {
-    if (isAutoLod(object)) object.updateThresholds(params);
+    const lod = object as Partial<
+      Record<'isAutoLod' | 'isInstancedLod' | 'isBatchedLod', boolean>
+    > & { updateThresholds?: (params: ScreenSpaceErrorParams) => void };
+    if (lod.isAutoLod || lod.isInstancedLod || lod.isBatchedLod) lod.updateThresholds?.(params);
   });
 }

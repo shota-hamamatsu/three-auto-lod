@@ -30,5 +30,14 @@ First release.
 - Baked proxies take `roughnessMap` / `metalnessMap` into account, and texture averages are
   computed in linear space.
 - `three-auto-lod/worker` subpath for custom `createWorker` setups.
+- `InstancedMesh` and `BatchedMesh` LoD (`instances` option, default on): `InstancedLod` chooses
+  the level per instance and draws one `InstancedMesh` per level, cross-fading per instance (a
+  per-instance fade attribute, one shared clone per material); `BatchedLod` adds the levels to a
+  new `BatchedMesh` and switches each instance's geometry id (no fade). Both keep instance ids and
+  are included in `updateLodThresholds`, `exportLod` / `importLod` and `precompileFade`.
+- `WebGPURenderer` support: LoD switching works as is; `enableWebGPUFade()` from the new
+  `three-auto-lod/webgpu` subpath adds the cross-fade dither as a TSL `maskNode` (shadows
+  included). `precompileFade` accepts a `WebGPURenderer`.
+- The saved data format version is 2.
 - Documentation site (VitePress 2 alpha, `docs/`) with guides, algorithm notes and the examples.
 - Tested with three r170 and r187, Vite 8 and webpack 5, and on Sponza (glTF Sample Assets).

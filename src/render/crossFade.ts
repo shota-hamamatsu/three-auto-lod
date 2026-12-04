@@ -17,6 +17,7 @@ export type ShadowKind = 'depth' | 'distance';
 /** Shader parameters as passed to `Material.onBeforeCompile`. */
 interface CompileShader {
   uniforms: Record<string, { value: unknown }>;
+  vertexShader: string;
   fragmentShader: string;
 }
 
@@ -46,6 +47,46 @@ export function injectFade(fragmentShader: string): string {
 }
 
 /**
+ * Name of the per-instance attribute (`vec2`: opacity, 1 = fading in / 0 = fading out) read by
+ * the instanced fade clones (`InstancedLod`). Instances that are not fading have `(1, 1)`.
+ */
+export const INSTANCED_FADE_ATTRIBUTE = 'lodFade';
+const INSTANCED_VARYING = 'vLodFade';
+
+/** Passes the per-instance fade attribute to the fragment shader. */
+export function injectInstancedFadeVertex(vertexShader: string): string {
+  if (!MAIN.test(vertexShader)) return vertexShader;
+  return (
+    `attribute vec2 ${INSTANCED_FADE_ATTRIBUTE};\nvarying vec2 ${INSTANCED_VARYING};\n` +
+    vertexShader.replace(
+      MAIN,
+      (match) => `${match}\n  ${INSTANCED_VARYING} = ${INSTANCED_FADE_ATTRIBUTE};\n`,
+    )
+  );
+}
+
+/** The dither of {@link injectFade}, driven by the per-instance fade attribute. */
+export function injectInstancedFadeFragment(fragmentShader: string): string {
+  if (!MAIN.test(fragmentShader)) return fragmentShader;
+  const code = FADE_CODE.replaceAll(FADE_UNIFORM, INSTANCED_VARYING);
+  return (
+    `varying vec2 ${INSTANCED_VARYING};\n` + fragmentShader.replace(MAIN, (match) => match + code)
+  );
+}
+
+/**
+ * What a fade clone shows: a fixed (quantized) opacity and direction, or `'instanced'`
+ * (opacity and direction per instance, from {@link INSTANCED_FADE_ATTRIBUTE}).
+ */
+export type FadeSpec = { readonly opacity: number; readonly mode: FadeMode } | 'instanced';
+
+/**
+ * Adds the fade to a clone for node-based renderers (`WebGPURenderer`), which ignore
+ * `onBeforeCompile`. Set by `enableWebGPUFade` (`three-auto-lod/webgpu`).
+ */
+export type NodeFadeApplier = (clone: Material, spec: FadeSpec) => void;
+
+/**
  * Number of opacity steps of a fade. Opacity is quantized to `1 / FADE_STEPS` so that a few
  * clones per material (one per step and direction) can be shared by all fading meshes.
  */
@@ -71,9 +112,12 @@ export function fadeLevel(opacity: number, mode: FadeMode): number {
  */
 export class FadeMaterialCache {
   private readonly clones = new Map<Material, Material[]>();
+  private readonly instancedClones = new Map<Material, Material>();
   private readonly sources = new WeakMap<Material, Material>();
+  private readonly specs = new WeakMap<Material, FadeSpec>();
+  private nodeFade: NodeFadeApplier | null = null;
   /** Dithering shadow materials per kind, keyed by the material they are specific to (or null). */
-  private readonly shadowClones = new Map<ShadowKind, Map<Material | null, Material[]>>();
+  private readonly shadowClones = new Map<ShadowSetKey, Map<Material | null, Material[]>>();
   private readonly shadowSet = new WeakSet<Material>();
 
   /** The clone of `material` showing `opacity` (quantized) in `mode`. */
@@ -93,17 +137,41 @@ export class FadeMaterialCache {
   }
 
   /**
+   * The clone of `material` whose fade is read per instance from
+   * {@link INSTANCED_FADE_ATTRIBUTE} (for `InstancedMesh`), created if needed.
+   */
+  instanced(material: Material): Material {
+    let clone = this.instancedClones.get(material);
+    if (!clone) {
+      clone = this.createClone(material, 'instanced');
+      this.sources.set(clone, material);
+      this.instancedClones.set(material, clone);
+      this.onDispose(material);
+    }
+    return clone;
+  }
+
+  /** The dithering shadow material of {@link shadow} for instanced fades. */
+  instancedShadow(kind: ShadowKind, material: Material): Material {
+    return this.allShadow(kind, shadowVariantOf(material), true)[0] as Material;
+  }
+
+  /**
    * All dithering shadow materials of `kind` for `variant` (a material from
    * {@link shadowVariantOf}, or null for the shared set), created if needed.
+   * With `instanced`, the single material of {@link instancedShadow}.
    */
-  allShadow(kind: ShadowKind, variant: Material | null): Material[] {
-    let perKind = this.shadowClones.get(kind);
-    if (!perKind) this.shadowClones.set(kind, (perKind = new Map<Material | null, Material[]>()));
+  allShadow(kind: ShadowKind, variant: Material | null, instanced = false): Material[] {
+    const key: ShadowSetKey = instanced ? `${kind}-instanced` : kind;
+    let perKind = this.shadowClones.get(key);
+    if (!perKind) this.shadowClones.set(key, (perKind = new Map<Material | null, Material[]>()));
     const existing = perKind.get(variant);
     if (existing) return existing;
     const base = kind === 'depth' ? new MeshDepthMaterial() : new MeshDistanceMaterial();
     base.name = `${kind}${variant ? ` ${variant.name || variant.uuid}` : ''}`;
-    const clones = createFadeClones(base);
+    const clones = instanced
+      ? [createFadeClone(base, 'instanced')]
+      : createFadeClones(base, (m, spec) => createFadeClone(m, spec));
     base.dispose();
     for (const clone of clones) {
       this.shadowSet.add(clone);
@@ -121,7 +189,7 @@ export class FadeMaterialCache {
   all(material: Material): Material[] {
     const existing = this.clones.get(material);
     if (existing) return existing;
-    const clones = createFadeClones(material);
+    const clones = createFadeClones(material, (m, spec) => this.createClone(m, spec));
     for (const clone of clones) this.sources.set(clone, material);
     this.clones.set(material, clones);
     this.onDispose(material);
@@ -131,6 +199,19 @@ export class FadeMaterialCache {
   /** The source material of a fade clone, or `material` itself if it is not a clone. */
   sourceOf(material: Material): Material {
     return this.sources.get(material) ?? material;
+  }
+
+  /**
+   * Sets how clones get their fade on node-based renderers (see {@link NodeFadeApplier}),
+   * applying it to the clones that already exist. Used by `enableWebGPUFade`.
+   */
+  setNodeFade(applier: NodeFadeApplier | null): void {
+    this.nodeFade = applier;
+    if (!applier) return;
+    for (const clones of this.clones.values()) {
+      for (const clone of clones) applier(clone, this.specs.get(clone) as FadeSpec);
+    }
+    for (const clone of this.instancedClones.values()) applier(clone, 'instanced');
   }
 
   /** Whether `material` is one of the dithering shadow-pass materials of {@link shadow}. */
@@ -145,11 +226,19 @@ export class FadeMaterialCache {
 
   /** Disposes all clones (meshes still showing them must be restored first). */
   dispose(): void {
-    for (const material of [...this.clones.keys()]) this.release(material);
+    const sources = new Set([...this.clones.keys(), ...this.instancedClones.keys()]);
+    for (const material of sources) this.release(material);
     for (const perKind of this.shadowClones.values()) {
       for (const clones of perKind.values()) for (const clone of clones) clone.dispose();
     }
     this.shadowClones.clear();
+  }
+
+  private createClone(material: Material, spec: FadeSpec): Material {
+    const clone = createFadeClone(material, spec);
+    this.specs.set(clone, spec);
+    this.nodeFade?.(clone, spec);
+    return clone;
   }
 
   /** Releases the clones made for `material` when it is disposed (once per material). */
@@ -166,6 +255,8 @@ export class FadeMaterialCache {
   private release(material: Material): void {
     for (const clone of this.clones.get(material) ?? []) clone.dispose();
     this.clones.delete(material);
+    this.instancedClones.get(material)?.dispose();
+    this.instancedClones.delete(material);
     for (const perKind of this.shadowClones.values()) {
       for (const clone of perKind.get(material) ?? []) clone.dispose();
       perKind.delete(material);
@@ -235,12 +326,17 @@ function cloneIndex(opacity: number, mode: FadeMode): number {
   return (mode === 'in' ? 0 : FADE_STEPS - 1) + fadeLevel(opacity, mode) - 1;
 }
 
+type ShadowSetKey = ShadowKind | `${ShadowKind}-instanced`;
+
 /** One clone per fade level and direction, in {@link cloneIndex} order. */
-function createFadeClones(material: Material): Material[] {
+function createFadeClones(
+  material: Material,
+  create: (material: Material, spec: FadeSpec) => Material,
+): Material[] {
   const clones: Material[] = [];
   for (const mode of ['in', 'out'] as const) {
     for (let level = 1; level < FADE_STEPS; level++) {
-      clones.push(createFadeClone(material, level / FADE_STEPS, mode));
+      clones.push(create(material, { opacity: level / FADE_STEPS, mode }));
     }
   }
   return clones;
@@ -319,17 +415,26 @@ interface MeshMaterials {
   distance: Material | undefined;
 }
 
-function createFadeClone(material: Material, opacity: number, mode: FadeMode): Material {
+function createFadeClone(material: Material, spec: FadeSpec): Material {
   const clone = material.clone();
-  const uniform = { value: new Vector2(opacity, mode === 'in' ? 1 : 0) };
   const baseCompile = material.onBeforeCompile.bind(material);
   const baseKey = material.customProgramCacheKey.bind(material);
-  clone.onBeforeCompile = (shader: CompileShader, renderer: WebGLRenderer) => {
-    baseCompile(shader as never, renderer);
-    shader.uniforms[FADE_UNIFORM] = uniform;
-    shader.fragmentShader = injectFade(shader.fragmentShader);
-  };
-  clone.customProgramCacheKey = () => `${baseKey()}|hlod-fade`;
+  if (spec === 'instanced') {
+    clone.onBeforeCompile = (shader: CompileShader, renderer: WebGLRenderer) => {
+      baseCompile(shader as never, renderer);
+      shader.vertexShader = injectInstancedFadeVertex(shader.vertexShader);
+      shader.fragmentShader = injectInstancedFadeFragment(shader.fragmentShader);
+    };
+    clone.customProgramCacheKey = () => `${baseKey()}|hlod-fade-instanced`;
+  } else {
+    const uniform = { value: new Vector2(spec.opacity, spec.mode === 'in' ? 1 : 0) };
+    clone.onBeforeCompile = (shader: CompileShader, renderer: WebGLRenderer) => {
+      baseCompile(shader as never, renderer);
+      shader.uniforms[FADE_UNIFORM] = uniform;
+      shader.fragmentShader = injectFade(shader.fragmentShader);
+    };
+    clone.customProgramCacheKey = () => `${baseKey()}|hlod-fade`;
+  }
   clone.name = material.name ? `${material.name} (fade)` : '(fade)';
   return clone;
 }

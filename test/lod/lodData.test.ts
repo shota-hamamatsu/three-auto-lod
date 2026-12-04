@@ -119,9 +119,9 @@ describe('exportLod / importLod', () => {
     (changed.getObjectByName('sphere') as Mesh).geometry = new SphereGeometry(1, 63, 32);
     expect(() => importLod(changed, data)).toThrow('geometry #1');
     expect(() => importLod(createScene(), new ArrayBuffer(16))).toThrow('Not three-auto-lod data');
-    expect(() =>
-      exportLod({ root: new Group(), lods: [], stats: buildLod(new Group()).stats }),
-    ).toThrow('exportLod expects');
+    expect(() => exportLod({ ...buildLod(new Group()), root: new Group() })).toThrow(
+      'exportLod expects',
+    );
   });
 });
 

@@ -5,7 +5,7 @@ three.js (glTF / OBJ / FBX / STL and so on).
 
 - The input is **a three.js `Object3D` / `BufferGeometry`**, not a file format. Use the standard three.js loaders.
 - Simplification uses [meshoptimizer](https://github.com/zeux/meshoptimizer) and runs in Web Workers in the browser.
-- Rendering targets `WebGLRenderer` (WebGPU is not supported).
+- Renders with `WebGLRenderer` and `WebGPURenderer` (see [WebGPU](./webgpu) for notes).
 
 ::: warning 0.x
 The API may change in minor versions.

@@ -1,8 +1,16 @@
-import { Group, Mesh, VSMShadowMap, WebGLRenderTarget } from 'three';
+import {
+  Group,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  Mesh,
+  VSMShadowMap,
+  WebGLRenderTarget,
+} from 'three';
 import type { Camera, Light, Material, Object3D, Scene } from 'three';
 import {
   copyShadowState,
   fadeMaterialCache,
+  INSTANCED_FADE_ATTRIBUTE,
   shadowVariantOf,
   type ShadowKind,
 } from './crossFade.js';
@@ -81,7 +89,10 @@ export async function precompileFade(
       kinds.add(light.isPointLight ? 'distance' : 'depth');
     }
   });
+  // Node-based renderers (WebGPURenderer) build shadow programs from the material itself.
+  const nodeBased = (renderer as { isWebGPURenderer?: boolean }).isWebGPURenderer === true;
   const shadows =
+    !nodeBased &&
     renderer.shadowMap?.enabled === true &&
     renderer.setRenderTarget !== undefined &&
     renderer.getRenderTarget !== undefined;
@@ -97,9 +108,7 @@ export async function precompileFade(
   const stage = (group: Group, mesh: Mesh, clones: Material[], base?: Material): void => {
     for (const clone of clones) {
       if (base) copyShadowState(clone, base, vsm);
-      const stand = mesh.clone(false);
-      stand.material = clone;
-      group.add(stand);
+      group.add(standIn(mesh, clone));
     }
   };
   for (const source of list) {
@@ -108,15 +117,21 @@ export async function precompileFade(
         if (!(child instanceof Mesh)) return;
         const mesh = child as Mesh;
         const layout = layoutKey(mesh);
+        // Level meshes of an InstancedLod fade per instance: one clone per material.
+        const instanced =
+          (mesh as Partial<InstancedMesh>).isInstancedMesh === true &&
+          mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) !== undefined;
+        const clonesOf = (material: Material): Material[] =>
+          instanced ? [fadeMaterialCache.instanced(material)] : fadeMaterialCache.all(material);
         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const material of materials) {
           // A mesh that is fading shows clones; stage its own material.
           const base = fadeMaterialCache.sourceOf(material);
-          const key = `${base.uuid}|${layout}`;
+          const key = `${base.uuid}|${layout}|${instanced}`;
           if (seen.has(key)) continue;
           seen.add(key);
           variants++;
-          stage(staging, mesh, fadeMaterialCache.all(base));
+          stage(staging, mesh, clonesOf(base));
         }
         // VSM also draws shadow receivers into the shadow map.
         if (!mesh.castShadow && !(vsm && mesh.receiveShadow)) return;
@@ -125,19 +140,19 @@ export async function precompileFade(
             kind === 'depth' ? mesh.customDepthMaterial : mesh.customDistanceMaterial,
           );
           if (custom) {
-            const key = `${kind}|${custom.uuid}|${layout}`;
+            const key = `${kind}|${custom.uuid}|${layout}|${instanced}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            stage(shadowStaging, mesh, fadeMaterialCache.all(custom));
+            stage(shadowStaging, mesh, clonesOf(custom));
             continue;
           }
           for (const material of materials) {
             const base = fadeMaterialCache.sourceOf(material);
             const variant = shadowVariantOf(base);
-            const key = `${kind}|${variant?.uuid ?? 'shared'}|${layout}`;
+            const key = `${kind}|${variant?.uuid ?? 'shared'}|${layout}|${instanced}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            stage(shadowStaging, mesh, fadeMaterialCache.allShadow(kind, variant), base);
+            stage(shadowStaging, mesh, fadeMaterialCache.allShadow(kind, variant, instanced), base);
           }
         }
       });
@@ -175,6 +190,29 @@ export async function precompileFade(
     materials: staging.children.length,
     shadowMaterials: shadowStaging.children.length,
   };
+}
+
+/**
+ * A mesh drawing `material` like `mesh` (same geometry and mesh type). Instanced meshes get a
+ * one-instance stand-in (the program depends on instancing and instance colors, not the count).
+ */
+function standIn(mesh: Mesh, material: Material): Mesh {
+  const instanced = mesh as Partial<InstancedMesh>;
+  if (!instanced.isInstancedMesh) {
+    const stand = mesh.clone(false);
+    stand.material = material;
+    return stand;
+  }
+  const stand = new InstancedMesh(mesh.geometry, material, 1);
+  stand.matrixWorld.copy(mesh.matrixWorld);
+  const color = instanced.instanceColor;
+  if (color) {
+    stand.instanceColor = new InstancedBufferAttribute(
+      new Float32Array(color.itemSize).fill(1),
+      color.itemSize,
+    );
+  }
+  return stand;
 }
 
 /** A mesh's own custom shadow material (not a dithering stand-in set by a fade). */

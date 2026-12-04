@@ -1,6 +1,6 @@
 # Cross-fade
 
-`AutoLod` and `Hlod` cross-fade level (proxy) switches over `fadeDuration` seconds (default 0.25 s).
+`AutoLod`, `InstancedLod` and `Hlod` cross-fade level (proxy) switches over `fadeDuration` seconds (default 0.25 s).
 They blend with **dithering (screen door)** instead of alpha blending, so materials stay opaque with depth
 writes and need no sorting.
 
@@ -48,6 +48,22 @@ const result = await precompileFade(renderer, scene, camera);
   You can also pass the targets as the fourth argument.
 - It uses `renderer.compileAsync` (`KHR_parallel_shader_compile`), so the main thread barely stalls.
 - Call it again after changing lights, shadows or materials.
+
+## InstancedMesh
+
+`InstancedLod` fades per instance. A switching instance is in the `InstancedMesh` of both the old
+and the new level, and a per-instance attribute (`lodFade`) sets its dither amount and direction.
+Opacity is not quantized, so each original material has a single clone
+(`fadeMaterialCache.instanced(material)`), shown only by levels that have fading instances.
+`precompileFade` compiles it too.
+
+`BatchedLod` (`BatchedMesh`) does not fade; it switches instantly.
+
+## WebGPU
+
+`WebGPURenderer` does not use `onBeforeCompile`. Call `enableWebGPUFade()` from
+`three-auto-lod/webgpu` once, and the dither is added as a TSL `maskNode` (which also fades
+shadows). Without it, set `fadeDuration = 0`. See [WebGPU](./webgpu).
 
 ## Shadows
 

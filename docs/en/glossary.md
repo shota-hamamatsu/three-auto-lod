@@ -59,6 +59,9 @@ Terms used in this documentation and in the code.
 | Complementary               | Something fading in and something fading out at the same progress draw exactly one of the two at every pixel                          |
 | Interleaved gradient noise  | The screen-space noise function used for the dither                                                                                   |
 | Fade clone                  | A copy of a material with the dither injected. One per original material and opacity step, shared by all meshes (`fadeMaterialCache`) |
+| Per-instance LoD            | Each instance of an `InstancedMesh` / `BatchedMesh` uses its own level by distance (`InstancedLod` / `BatchedLod`)                    |
+| `lodFade`                   | The attribute that passes per-instance opacity and direction in `InstancedLod` fades                                                  |
+| `maskNode`                  | The condition for discarding fragments in WebGPU (TSL) node materials. WebGPU fades dither with it (`enableWebGPUFade`)               |
 | Quantization / `FADE_STEPS` | Rounding opacity to 16 steps. Each step has its own clone                                                                             |
 | Precompile                  | Compiling the shaders of the fade clones before the first fade (`precompileFade`)                                                     |
 | Variant                     | The unit of precompiling: a pair of (original material, vertex layout)                                                                |

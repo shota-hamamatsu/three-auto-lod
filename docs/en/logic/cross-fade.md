@@ -57,6 +57,28 @@ At first, clones were made per (mesh, material). But three.js performs first-tim
 parameters, cloning uniforms and so on), so frames where many meshes started fading at once were heavy.
 Sharing and quantizing solved this ([Performance](./performance)).
 
+### InstancedMesh (per-instance fades)
+
+An `InstancedLod` has one `InstancedMesh` per level and puts a switching instance in both the
+old and the new level. A per-instance attribute `lodFade` (vec2: opacity, direction 1 = in /
+0 = out) is passed from the vertex shader as a varying and drives the same dither. The incoming
+level gets p and the outgoing one 1 - p, so they are complementary. Opacity is an attribute, so it
+is not quantized and each original material has one clone. To keep the user's geometry unchanged,
+each level gets its own `BufferGeometry` sharing the attributes, which holds `lodFade`.
+
+### WebGPU (TSL)
+
+`WebGPURenderer` does not use `onBeforeCompile` and converts built-in materials to node
+materials (copying all properties of the original). `enableWebGPUFade()` sets the clones'
+`maskNode` to a condition on the same noise (computed from `screenCoordinate`); the shadow pass
+uses `maskNode` too.
+
+WebGPU shares node builds between materials with the same cache key, so a constant opacity per
+clone made every clone use the value of the first one compiled (during development, 93% of the
+changed pixels were "neither" halfway through a fade). The opacity is therefore a uniform read
+with `materialReference` from the clone's `lodFade` property: the clones of one material share a
+shader and differ only in the value, as on WebGL.
+
 ## Precompiling (`precompileFade`)
 
 For the meshes that can fade, it creates one temporary mesh per (original material, vertex layout) with all clones

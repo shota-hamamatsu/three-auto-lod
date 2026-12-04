@@ -1,5 +1,5 @@
 import { Mesh } from 'three';
-import type { BufferGeometry, Object3D } from 'three';
+import type { BatchedMesh, BufferGeometry, InstancedMesh, Object3D } from 'three';
 import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { simplifyArrays, type RawLevel } from '../simplify/simplifyCore.js';
 import {
@@ -15,6 +15,9 @@ import {
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { AutoLod } from './AutoLod.js';
+import type { BatchedLod } from './BatchedLod.js';
+import { createBatchedLod, extractBatchedGeometries } from './BatchedLod.js';
+import { InstancedLod } from './InstancedLod.js';
 
 export interface BuildLodOptions extends SimplifyOptions {
   /**
@@ -44,6 +47,12 @@ export interface BuildLodOptions extends SimplifyOptions {
    * @default false
    */
   inPlace?: boolean;
+  /**
+   * Convert `InstancedMesh` to {@link InstancedLod} and `BatchedMesh` to {@link BatchedLod}
+   * (levels chosen per instance). When false they are skipped (`instanced` / `batched`).
+   * @default true
+   */
+  instances?: boolean;
 }
 
 export interface BuildLodAsyncOptions extends BuildLodOptions {
@@ -66,19 +75,20 @@ export type SkipReason =
   'skinned' | 'instanced' | 'batched' | 'morph' | 'unsupported' | 'small' | 'noReduction';
 
 export interface BuildLodStats {
-  /** Number of `Mesh` objects found. */
+  /** Number of `Mesh` objects found (including `InstancedMesh` / `BatchedMesh`). */
   meshes: number;
-  /** Number of meshes converted to {@link AutoLod}. */
+  /** Number of meshes converted to {@link AutoLod}, {@link InstancedLod} or {@link BatchedLod}. */
   lodMeshes: number;
   /** Number of skipped meshes per reason. */
   skipped: Record<SkipReason, number>;
   /** Number of distinct geometries that were simplified. */
   simplifiedGeometries: number;
-  /** Triangle count of all meshes before LoD. */
+  /** Triangle count of all meshes before LoD (instanced / batched: all instances). */
   originalTriangles: number;
   /**
    * Triangle count of the whole scene when every LoD shows level `i`
-   * (meshes with fewer levels contribute their coarsest level; skipped meshes their original).
+   * (meshes with fewer levels contribute their coarsest level; skipped meshes their original;
+   * instanced and batched meshes count every instance).
    */
   levelTriangles: number[];
   /** Wall-clock time of the build, in milliseconds. */
@@ -88,18 +98,28 @@ export interface BuildLodStats {
 export interface BuildLodResult {
   /** The root containing {@link AutoLod} objects (a clone unless `inPlace`). */
   root: Object3D;
-  /** All created LoD objects. */
+  /** All created LoD objects (from `Mesh`). */
   lods: AutoLod[];
+  /** LoD objects created from `InstancedMesh`. */
+  instancedLods: InstancedLod[];
+  /** LoD objects created from `BatchedMesh`. */
+  batchedLods: BatchedLod[];
   stats: BuildLodStats;
 }
 
 const DEFAULT_RATIOS = [0.5, 0.25, 0.1, 0.03] as const;
 
-interface MeshEntry {
-  mesh: Mesh;
-  triangles: number;
-  reason: SkipReason | null;
-}
+type MeshEntry =
+  | { kind: 'mesh' | 'instanced'; mesh: Mesh; triangles: number; reason: SkipReason | null }
+  | {
+      kind: 'batched';
+      mesh: BatchedMesh;
+      triangles: number;
+      reason: SkipReason | null;
+      /** Extracted geometries by geometry id, whether each is simplified, instance counts. */
+      geometries: { geometry: BufferGeometry; triangles: number; eligible: boolean }[];
+      instances: number[];
+    };
 
 /** @internal */
 export interface BuildPlan {
@@ -207,12 +227,19 @@ export function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan 
 
   const entries: MeshEntry[] = [];
   const geometries = new Map<BufferGeometry, number>();
+  const instances = options.instances ?? true;
   target.traverse((object) => {
     if (!(object instanceof Mesh)) return;
     const mesh = object as Mesh;
+    const flags = mesh as Partial<Record<'isInstancedMesh' | 'isBatchedMesh', boolean>>;
+    if (flags.isBatchedMesh && instances) {
+      entries.push(planBatched(mesh as unknown as BatchedMesh, minTriangles, geometries));
+      return;
+    }
     const triangles = countGeometryTriangles(mesh.geometry);
-    const reason = checkEligibility(mesh, triangles, minTriangles);
-    entries.push({ mesh, triangles, reason });
+    const reason = checkEligibility(mesh, triangles, minTriangles, instances);
+    const kind = flags.isInstancedMesh ? 'instanced' : 'mesh';
+    entries.push({ kind, mesh, triangles, reason });
     if (!reason) geometries.set(mesh.geometry, triangles);
   });
 
@@ -243,6 +270,8 @@ export function applyPlan(
     noReduction: 0,
   };
   const lods: AutoLod[] = [];
+  const instancedLods: InstancedLod[] = [];
+  const batchedLods: BatchedLod[] = [];
   let originalTriangles = 0;
   const levelTriangles = new Array<number>(plan.ratios.length + 1).fill(0);
   const addSceneTriangles = (perLevel: readonly number[]): void => {
@@ -252,16 +281,53 @@ export function applyPlan(
     }
   };
 
-  for (const { mesh, triangles, reason } of plan.entries) {
-    originalTriangles += triangles;
+  for (const entry of plan.entries) {
+    if (entry.kind === 'batched') {
+      const perGeometry = entry.geometries.map(({ geometry, triangles }, id) => {
+        const levels = levelsByGeometry.get(geometry) ?? [];
+        const counts = [triangles, ...levels.map((l) => l.triangleCount)];
+        return counts.map((t) => t * (entry.instances[id] ?? 0));
+      });
+      const total = (level: number): number =>
+        perGeometry.reduce((sum, c) => sum + (c[Math.min(level, c.length - 1)] ?? 0), 0);
+      originalTriangles += total(0);
+      const hasLevels = perGeometry.some((c) => c.length > 1);
+      if (entry.reason || !hasLevels) {
+        skipped[
+          entry.reason ?? (entry.geometries.some((g) => g.eligible) ? 'noReduction' : 'small')
+        ]++;
+        addSceneTriangles([total(0)]);
+        continue;
+      }
+      const lod = createBatchedLod(
+        entry.mesh,
+        entry.geometries.map((g) => g.geometry),
+        entry.geometries.map((g) => levelsByGeometry.get(g.geometry) ?? []),
+        plan.hysteresis,
+      );
+      replaceObject(entry.mesh, lod);
+      batchedLods.push(lod);
+      const maxLevels = Math.max(...perGeometry.map((c) => c.length));
+      addSceneTriangles(Array.from({ length: maxLevels }, (_, l) => total(l)));
+      continue;
+    }
+    const { mesh, triangles, reason } = entry;
+    const instances = entry.kind === 'instanced' ? (mesh as InstancedMesh).count : 1;
+    originalTriangles += triangles * instances;
     const levels = reason ? undefined : levelsByGeometry.get(mesh.geometry);
     if (reason || !levels || levels.length === 0) {
       skipped[reason ?? 'noReduction']++;
-      addSceneTriangles([triangles]);
+      addSceneTriangles([triangles * instances]);
       continue;
     }
-    lods.push(replaceWithLod(mesh, levels, plan.hysteresis));
-    addSceneTriangles([triangles, ...levels.map((l) => l.triangleCount)]);
+    if (entry.kind === 'instanced') {
+      const lod = new InstancedLod(mesh as InstancedMesh, levels, plan.hysteresis);
+      replaceObject(mesh, lod);
+      instancedLods.push(lod);
+    } else {
+      lods.push(replaceWithLod(mesh, levels, plan.hysteresis));
+    }
+    addSceneTriangles([triangles, ...levels.map((l) => l.triangleCount)].map((t) => t * instances));
   }
 
   let simplifiedGeometries = 0;
@@ -270,9 +336,11 @@ export function applyPlan(
   const result: BuildLodResult = {
     root: plan.target,
     lods,
+    instancedLods,
+    batchedLods,
     stats: {
       meshes: plan.entries.length,
-      lodMeshes: lods.length,
+      lodMeshes: lods.length + instancedLods.length + batchedLods.length,
       skipped,
       simplifiedGeometries,
       originalTriangles,
@@ -293,15 +361,21 @@ export function applyPlan(
   return result;
 }
 
-function checkEligibility(mesh: Mesh, triangles: number, minTriangles: number): SkipReason | null {
+function checkEligibility(
+  mesh: Mesh,
+  triangles: number,
+  minTriangles: number,
+  instances: boolean,
+): SkipReason | null {
   const flags = mesh as Partial<
     Record<'isSkinnedMesh' | 'isInstancedMesh' | 'isBatchedMesh', boolean>
   >;
   if (flags.isSkinnedMesh) return 'skinned';
-  if (flags.isInstancedMesh) return 'instanced';
+  if (flags.isInstancedMesh && !instances) return 'instanced';
   if (flags.isBatchedMesh) return 'batched';
   const geometry = mesh.geometry;
   if (Object.keys(geometry.morphAttributes).length > 0) return 'morph';
+  if ((mesh as Partial<InstancedMesh>).morphTexture) return 'morph';
   if (!isSimplifiable(geometry)) return 'unsupported';
   if (triangles < minTriangles) return 'small';
   return null;
@@ -348,12 +422,11 @@ function yieldToEventLoop(): Promise<void> {
   });
 }
 
-function replaceWithLod(
-  mesh: Mesh,
-  levels: readonly SimplifiedLevel[],
-  hysteresis: number,
-): AutoLod {
-  const lod = new AutoLod();
+/**
+ * Puts `lod` in the place of `mesh` (transform, visibility, layers, user data, position among
+ * its siblings, children) and resets the mesh's transform.
+ */
+function replaceObject(mesh: Object3D, lod: Object3D): void {
   lod.name = mesh.name;
   lod.position.copy(mesh.position);
   lod.quaternion.copy(mesh.quaternion);
@@ -379,6 +452,50 @@ function replaceWithLod(
   mesh.scale.set(1, 1, 1);
   mesh.visible = true;
   mesh.updateMatrix();
+}
+
+/** Plans a `BatchedMesh`: its geometries are extracted and simplified individually. */
+function planBatched(
+  mesh: BatchedMesh,
+  minTriangles: number,
+  geometries: Map<BufferGeometry, number>,
+): MeshEntry {
+  const extracted = extractBatchedGeometries(mesh);
+  const instances: number[] = [];
+  const info = (mesh as unknown as { _instanceInfo: { active: boolean; geometryIndex: number }[] })
+    ._instanceInfo;
+  for (const instance of info) {
+    if (instance.active) {
+      instances[instance.geometryIndex] = (instances[instance.geometryIndex] ?? 0) + 1;
+    }
+  }
+  if (!extracted || Array.isArray(mesh.material)) {
+    return {
+      kind: 'batched',
+      mesh,
+      triangles: 0,
+      reason: 'unsupported',
+      geometries: [],
+      instances,
+    };
+  }
+  const list = extracted.map((geometry) => {
+    const triangles = countGeometryTriangles(geometry);
+    const eligible = isSimplifiable(geometry) && triangles >= minTriangles;
+    if (eligible) geometries.set(geometry, triangles);
+    return { geometry, triangles, eligible };
+  });
+  const triangles = list.reduce((sum, g) => sum + g.triangles, 0);
+  return { kind: 'batched', mesh, triangles, reason: null, geometries: list, instances };
+}
+
+function replaceWithLod(
+  mesh: Mesh,
+  levels: readonly SimplifiedLevel[],
+  hysteresis: number,
+): AutoLod {
+  const lod = new AutoLod();
+  replaceObject(mesh, lod);
   lod.addErrorLevel(mesh, 0, hysteresis);
 
   levels.forEach((level, i) => {

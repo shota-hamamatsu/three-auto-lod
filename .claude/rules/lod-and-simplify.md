@@ -52,19 +52,43 @@ paths:
   - `THREE.LOD` は表示中レベルを `visible` で判定するが、フェード中は複数レベルが見えるため、
     選択中レベルを自前で持つ（`getCurrentLevel()` も上書き）。最初の `update` で選択外のレベルを隠す。
 - `buildLod.ts`: 階層をたどり、対象の `Mesh` を `AutoLod` に置き換える（既定では clone に対して）。
-  同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / Instanced / Batched / morph /
-  小さいメッシュはスキップし、`stats.skipped` に理由ごとの件数を記録する。
+  同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / morph / 小さいメッシュはスキップし、
+  `stats.skipped` に理由ごとの件数を記録する。`InstancedMesh` → `InstancedLod`、`BatchedMesh` → `BatchedLod`
+  （`instances: false` ならスキップ）。計画の entry は `kind`（mesh / instanced / batched）で分かれる。
   - `buildLod`（同期）と `buildLodAsync`（Worker）は計画（`createPlan`）と適用（`applyPlan`）を共有し、
     準備と簡略化の実行場所だけが違う。**両者の結果は一致させる**（テストとブラウザで確認済み）。
   - `buildLodAsync` ではメインスレッドは `toRawGeometry` + postMessage と、結果のラップだけを行う。
   - 大きいジオメトリから投入する（長いジョブを先に始め、並列化の効果を得るため）。
+- `InstancedLod.ts`: `isLOD = true` を duck typing で持たせて、レンダラ（WebGL / WebGPU の projectObject）に
+  `update(camera)` を呼ばせる（シャドウパスでは呼ばれない）。`THREE.LOD` は継承しない
+  （レンダラは `isLOD` のオブジェクト自体を描かないので、描画はレベルごとの子 `InstancedMesh` が行う）。
+  - 元の `InstancedMesh` は `source`（シーンに入れない）。行列・色の正は `source` で、`instanceMatrix.version` /
+    `instanceColor.version` / `count` の変化を見て位置・拡大率をキャッシュし直す。
+  - レベルの `InstancedMesh` は容量 = 元の容量。変化（選択・フェード・インスタンス）があったフレームだけ
+    全インスタンスを書き直す。フェードは `previous`（フェードアウト中のレベル）と `progress` をインスタンスごとに持つ
+    （3 つ目のレベルへ移るときは古い previous を捨てる）。
+  - `lodFade` 属性はユーザー / レベルのジオメトリを変えないよう、属性・index を共有する別 `BufferGeometry`
+    （`shareGeometry`）に付ける。**この共有ジオメトリは dispose しない**（WebGL の geometry dispose は共有している
+    属性の GPU バッファも消すため）。`dispose()` はレベルの `InstancedMesh.dispose()`（インスタンスバッファ）だけ。
+  - バウンディングスフィアは `source` の全インスタンス分を全レベルで共有（レベルごとに計算し直さない）。
+  - レイキャストは `source` に委譲し、`object` を `InstancedLod` に書き換える。
+  - Object3D には r18x で `count` があるので、インスタンス数の getter は `instanceCount`。
+- `BatchedLod.ts`: `BatchedMesh` から各ジオメトリを取り出し（`getGeometryRangeAt` の vertexStart / indexStart。
+  BatchedMesh の index は vertexStart を足した値で入っている）、簡略化したレベルを **使う頂点だけに詰めて**
+  （`compactGeometry`）新しい `BatchedMesh` に足す。元のジオメトリを先に同じ順で足すので ID は元と同じ。
+  インスタンスは `_instanceInfo` を順に辿って addInstance し、削除済みのものは追加後に deleteInstance して ID を揃える。
+  `_instanceInfo` / `_geometryInfo` は private だが r170 と r187 の両方にある（確認済み）。
+  - 毎フレーム全インスタンスの行列を読み、レベルが変わったものだけ `setGeometryIdAt`。ジオメトリ ID →
+    (元 ID, レベル) の表（`owners`）を持つので、利用者が元の ID でインスタンスを足しても動く。
+  - フェードしない（BatchedMesh にはインスタンスごとの任意の値を渡す口がない）。
 
 ## 保存データ（src/lod/lodData.ts, src/io/）
 
 - `exportLod(result)` は `lodRecords`（`applyPlan` が結果ごとに WeakMap に記録する、計画順の対象ジオメトリと
   残したレベル）から書き出す。`importLod` は保存した `ratios` / `minTriangles` で `createPlan` し直し、
   `plan.geometries`（走査順・初出順）と頂点数・三角形数で照合してから `applyPlan` する。
-  **`createPlan` の対象判定や走査順を変えると保存データとの対応が崩れる**ので、そのときは `FORMAT_VERSION` を上げる。
+  **`createPlan` の対象判定や走査順を変えると保存データとの対応が崩れる**ので、そのときは `FORMAT_VERSION` を上げる
+  （Instanced / Batched を対象に加えたときに 2 にした）。BatchedMesh は取り出したジオメトリが plan.geometries に入る。
 - 溶接したジオメトリは、レベルが参照する溶接後の属性も保存する（再溶接より速く、決定的）。
 - 形式（`src/io/container.ts`）: マジック "TALD" + 形式バージョン + JSON ヘッダ + 8 byte 境界の typed array 列。
   読み込んだ配列はデータの buffer の view（コピーしない）。互換性のない変更では `FORMAT_VERSION` を上げる。

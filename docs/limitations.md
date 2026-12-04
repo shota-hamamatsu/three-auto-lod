@@ -2,9 +2,15 @@
 
 ## 全般
 
-- 描画は `WebGLRenderer` のみ対応です。WebGPU / TSL のマテリアルには未対応です。
-- `SkinnedMesh`・モーフターゲットを持つメッシュ・`InstancedMesh`・`BatchedMesh` は LoD / HLOD の対象外です
-  （そのまま残ります）。
+- `WebGPURenderer` では、メッシュ LoD（`AutoLod` / `InstancedLod` / `BatchedLod`）の切り替えと
+  クロスフェード（`enableWebGPUFade()`）を確認しています。HLOD は WebGPU では確認していません
+  （[WebGPU](/guide/webgpu)）。`precompileFade` は WebGPU では影用のマテリアルを扱いません。
+- `SkinnedMesh`・モーフターゲットを持つメッシュは LoD / HLOD の対象外です（そのまま残ります）。
+  `InstancedMesh`・`BatchedMesh` はメッシュ LoD の対象ですが、HLOD では対象外です。
+- `BatchedMesh` の LoD はフェードせず即時に切り替わります。ジオメトリを削除した跡のある `BatchedMesh` と、
+  マテリアルが配列の `BatchedMesh` は対象外です。
+- `InstancedLod` はレベルごとにインスタンス数分の行列（と色）のバッファを持つので、その分メモリが増えます。
+  インスタンスの選択は毎フレーム全インスタンスを辿ります（インスタンス数に比例）。
 - 誤差は幾何的な誤差なので、シェーディングの劣化は過小評価されがちです。`pixelError` は 1〜2 px から調整してください。
 - 0.x の間は API がマイナーバージョンで変わることがあります。
 

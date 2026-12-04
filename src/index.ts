@@ -18,6 +18,8 @@ export {
   type SkipReason,
 } from './lod/buildLod.js';
 export { exportLod, importLod, type ImportLodOptions } from './lod/lodData.js';
+export { InstancedLod, isInstancedLod, type InstancedLodLevel } from './lod/InstancedLod.js';
+export { BatchedLod, isBatchedLod, type BatchedLodGeometry } from './lod/BatchedLod.js';
 
 // HLOD
 export { Hlod, isHlod, type HlodNode, type HlodSelection } from './hlod/Hlod.js';
@@ -46,7 +48,13 @@ export {
 } from './worker/SimplifyWorkerPool.js';
 
 // Cross-fading
-export { FadeMaterialCache, fadeMaterialCache } from './render/crossFade.js';
+export {
+  FadeMaterialCache,
+  fadeMaterialCache,
+  type FadeMode,
+  type FadeSpec,
+  type NodeFadeApplier,
+} from './render/crossFade.js';
 export { FadeController, fadeClock } from './render/FadeController.js';
 export {
   isFadeSource,

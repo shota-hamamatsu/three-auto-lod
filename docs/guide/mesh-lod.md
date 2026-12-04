@@ -46,6 +46,7 @@ pool.dispose();
 | `minReduction` | `0.8`                    | 前のレベルの 80% 以下に減らないレベルは捨てる                                  |
 | `hysteresis`   | `0.1`                    | `THREE.LOD` のヒステリシス（切り替え境界でのちらつき防止）                     |
 | `inPlace`      | `false`                  | 入力を直接書き換える                                                           |
+| `instances`    | `true`                   | `InstancedMesh` / `BatchedMesh` もインスタンスごとの LoD にする                |
 | `maxError`     | `Infinity`               | 簡略化の誤差上限（ローカル単位）                                               |
 | `lockBorder`   | `false`                  | 開いた境界の頂点を動かさない                                                   |
 | `prune`        | `true`                   | 誤差以下の小さな孤立部分を消す                                                 |
@@ -62,18 +63,60 @@ pool.dispose();
 | 理由          | 内容                                            |
 | ------------- | ----------------------------------------------- |
 | `skinned`     | `SkinnedMesh`（ボーン変形で簡略化が壊れやすい） |
-| `instanced`   | `InstancedMesh`                                 |
-| `batched`     | `BatchedMesh`                                   |
+| `instanced`   | `InstancedMesh`（`instances: false` のとき）    |
+| `batched`     | `BatchedMesh`（`instances: false` のとき）      |
 | `morph`       | モーフターゲットを持つ                          |
 | `unsupported` | position がない等                               |
 | `small`       | 三角形数が `minTriangles` 未満                  |
 | `noReduction` | 簡略化してもほとんど減らなかった                |
 
+`BatchedMesh` は、ジオメトリを削除した跡がある・マテリアルが配列のときも `unsupported` になります。
+
+## InstancedMesh と BatchedMesh
+
+`InstancedMesh` と `BatchedMesh` は、**インスタンスごとにレベルを選ぶ** LoD に置き換えます
+（`instances: false` で従来どおり対象外にできます）。ジオメトリはメッシュと同じく簡略化し、
+レベルの選び方（距離 / zoom、ヒステリシス、`pixelError` からの距離）も `AutoLod` と同じです。
+インスタンスの拡大率も考慮します。
+
+```ts
+const { root, lods, instancedLods, batchedLods } = await buildLodAsync(gltf.scene, { pool });
+updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // 3 種類とも設定される
+```
+
+| 元              | 置き換え後     | 描画                                                                               | フェード                 |
+| --------------- | -------------- | ---------------------------------------------------------------------------------- | ------------------------ |
+| `InstancedMesh` | `InstancedLod` | レベルごとの `InstancedMesh`（そのレベルを表示中のインスタンスだけを持つ）         | インスタンスごとにディザ |
+| `BatchedMesh`   | `BatchedLod`   | 1 つの新しい `BatchedMesh`。インスタンスのジオメトリ ID をレベルのものに切り替える | なし（即時に切り替え）   |
+
+### `InstancedLod`
+
+- 元の `InstancedMesh` は `lod.source` に残ります（描画はしない）。インスタンスの行列・色は `source` が持ち、
+  レベルの `InstancedMesh` には毎フレーム、変化があったときだけ書き写します。
+- インスタンスを動かすときは `lod.setMatrixAt(i, matrix)` / `lod.setColorAt(i, color)` を使うか、
+  `source` を直接変えて `needsUpdate = true` にします。
+- `lod.getLevelAt(i)`（インスタンス i のレベル）、`lod.isFading` / `lod.fadingCount`、`lod.fadeDuration`。
+- レベルのマテリアルを変えるときは `lod.levels[i].material` に入れます（`levels[i].object.material` は
+  フェード中にクローンへ差し替わるため）。
+- レイキャストは元のインスタンス（レベル 0 の形状）に対して行い、`instanceId` は元のインデックスです。
+- フェード中は、切り替え中のインスタンスが新旧 2 つのレベルに入り、インスタンスごとの属性（`lodFade`）で
+  ディザの割合を決めます。新旧は画素単位で相補的です（[クロスフェード](./cross-fade)）。
+
+### `BatchedLod`
+
+- `lod.mesh` が新しい `BatchedMesh` です。元のジオメトリ（同じ ID）の後にレベルのジオメトリを足し、
+  インスタンスの ID・行列・色・表示状態は元と同じです。`lod.mesh` は元の `BatchedMesh` と同じように使えます
+  （インスタンスの追加・移動・削除。`setGeometryIdAt` には元のジオメトリ ID を渡せます）。
+- レベルのジオメトリは使う頂点だけに詰めて追加するので、`BatchedMesh` の頂点バッファはレベルの分だけ大きくなります。
+- `lod.getLevelAt(instanceId)`、`lod.geometries[geometryId]`（各レベルのジオメトリ ID と誤差）。
+- 切り替えは即時です（`BatchedMesh` にはインスタンスごとの値を渡す手段がないため、フェードしません）。
+
 ## 統計（`BuildLodStats`）
 
-- `meshes` / `lodMeshes`: 見つかったメッシュ数 / `AutoLod` にした数
+- `meshes` / `lodMeshes`: 見つかったメッシュ数 / LoD にした数（`AutoLod` / `InstancedLod` / `BatchedLod`）
 - `simplifiedGeometries`: 簡略化した（重複を除いた）ジオメトリ数
 - `originalTriangles` / `levelTriangles[i]`: 全体をレベル i で描いたときの三角形数
+  （`InstancedMesh` / `BatchedMesh` は全インスタンス分）
 - `buildTimeMs`: ビルドにかかった時間
 
 ## `AutoLod` を直接使う

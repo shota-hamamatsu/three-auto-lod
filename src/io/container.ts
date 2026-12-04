@@ -9,7 +9,7 @@ import type { TypedArray } from '../simplify/prepareCore.js';
 
 const MAGIC = 0x444c4154; // "TALD"
 /** Bumped on incompatible changes; older data is rejected with a clear error. */
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 
 const ARRAY_TYPES = {
   Int8Array,

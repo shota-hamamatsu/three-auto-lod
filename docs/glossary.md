@@ -59,6 +59,9 @@
 | 相補的                     | 同じ進捗でフェードインするものとフェードアウトするものが、どの画素でもちょうど一方だけ描かれること                          |
 | interleaved gradient noise | ディザに使う画面座標のノイズ関数                                                                                            |
 | フェード用クローン         | ディザを注入したマテリアルのコピー。元マテリアルごと・不透明度の段階ごとに作り、全メッシュで共有する（`fadeMaterialCache`） |
+| インスタンスごとの LoD     | `InstancedMesh` / `BatchedMesh` の各インスタンスが距離に応じて別々のレベルを使うこと（`InstancedLod` / `BatchedLod`）       |
+| `lodFade`                  | `InstancedLod` のフェードでインスタンスごとの不透明度と向きを渡す属性                                                       |
+| `maskNode`                 | WebGPU（TSL）のノードマテリアルで fragment を捨てる条件。WebGPU のフェードはこれでディザする（`enableWebGPUFade`）          |
 | 量子化 / `FADE_STEPS`      | 不透明度を 16 段階に丸めること。段階ごとにクローンを持つ                                                                    |
 | 事前コンパイル             | フェード用クローンのシェーダを、最初のフェードより前にコンパイルしておくこと（`precompileFade`）                            |
 | バリアント                 | 事前コンパイルの単位。(元マテリアル, 頂点レイアウト) の組                                                                   |

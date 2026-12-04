@@ -26,7 +26,7 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 - Worker プールは dispatch 時に **空いている Worker だけ** を使い、busy な Worker を待たない（待つと deadlock しうる）。
 - **ユーザーの入力・マテリアルを変更しない**（LoD / HLOD は clone、フェードはマテリアルのクローンを差し替えて戻す）。
 - `buildLod`（同期）と `buildLodAsync`（Worker）の結果は一致させる。
-- スキニング / モーフ / Instanced / Batched のメッシュは LoD 対象外。UV シーム・法線などの頂点属性を壊さない。
+- スキニング / モーフのメッシュは LoD 対象外（Instanced / Batched はインスタンスごとの LoD、HLOD では対象外）。UV シーム・法線などの頂点属性を壊さない。
 - `three` は peerDependency。three 内部（`three/src/...`）には依存しない。addons は `three/addons/...`。
 
 ## どこに何があるか

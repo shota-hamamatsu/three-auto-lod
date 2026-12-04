@@ -1,0 +1,299 @@
+import {
+  BatchedMesh,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Matrix4,
+  Object3D,
+  Vector3,
+} from 'three';
+import type { Camera } from 'three';
+import { distanceFactor, type ScreenSpaceErrorParams } from './AutoLod.js';
+
+/** The internals of `BatchedMesh` read here (present in three r170 – r187). */
+interface BatchedInternals {
+  _instanceInfo: { active: boolean; visible: boolean; geometryIndex: number }[];
+  _geometryInfo: { active?: boolean }[];
+  _geometryCount: number;
+  _colorsTexture: unknown;
+}
+
+function internals(mesh: BatchedMesh): BatchedInternals {
+  return mesh as unknown as BatchedInternals;
+}
+
+/** LoD levels of one geometry of a {@link BatchedLod}. */
+export interface BatchedLodGeometry {
+  /** Geometry ids in `mesh` of each level; `ids[0]` is the original geometry. */
+  ids: number[];
+  /** Geometric error per level in local units (`errors[0]` is 0). */
+  errors: number[];
+  /** Switch distance per level for an instance of scale 1 (set by `updateThresholds`). */
+  distances: number[];
+}
+
+const _camera = new Vector3();
+const _inverse = new Matrix4();
+const _matrix = new Matrix4();
+const _scale = new Vector3();
+const _color = new Color();
+
+/**
+ * LoD for a `BatchedMesh`: a new batched mesh ({@link mesh}) holds the original geometries
+ * and their simplified levels, and every instance switches its geometry id to the level
+ * chosen for its distance and scale (like `THREE.LOD`, with hysteresis).
+ *
+ * Instance ids, matrices, colors and visibility are those of the original; use `mesh` like
+ * the original `BatchedMesh` (instances may be added, moved and removed; an instance's
+ * geometry can be set with either the original geometry id or a level's id).
+ * Level switches are instant (no cross-fade).
+ *
+ * Like `THREE.LOD`, renderers call {@link update} while rendering (`autoUpdate`).
+ */
+export class BatchedLod extends Object3D {
+  readonly isBatchedLod = true;
+  /** Makes renderers call {@link update} with the rendering camera, like `THREE.LOD`. */
+  readonly isLOD = true;
+  /** Whether renderers call {@link update} (as `THREE.LOD.autoUpdate`). */
+  autoUpdate = true;
+  /** Hysteresis of every level (as in `THREE.LOD`). */
+  hysteresis: number;
+  /** The batched mesh with all levels; draws the instances. */
+  readonly mesh: BatchedMesh;
+  /** Levels per original geometry id. */
+  readonly geometries: BatchedLodGeometry[];
+  /** Original geometry id and level of each geometry id of {@link mesh}. */
+  private readonly owners: { base: number; level: number }[] = [];
+
+  constructor(
+    mesh: BatchedMesh = new BatchedMesh(0, 0),
+    geometries: BatchedLodGeometry[] = [],
+    hysteresis = 0,
+  ) {
+    super();
+    this.mesh = mesh;
+    this.geometries = geometries;
+    this.hysteresis = hysteresis;
+    this.name = mesh.name;
+    geometries.forEach((g, base) => {
+      g.ids.forEach((id, level) => (this.owners[id] = { base, level }));
+    });
+    this.add(mesh);
+  }
+
+  /** The level shown by instance `instanceId`. */
+  getLevelAt(instanceId: number): number {
+    return this.owners[this.mesh.getGeometryIdAt(instanceId)]?.level ?? 0;
+  }
+
+  /** Recomputes the switch distances from the level errors and screen-space error params. */
+  updateThresholds(params: ScreenSpaceErrorParams): void {
+    const worldScale = this.matrixWorld.getMaxScaleOnAxis();
+    const k = distanceFactor(params);
+    for (const g of this.geometries) g.distances = g.errors.map((e) => e * worldScale * k);
+  }
+
+  /** Selects the level of every instance for `camera`. */
+  update(camera: Camera & { zoom?: number }): void {
+    const mesh = this.mesh;
+    mesh.updateMatrixWorld();
+    _inverse.copy(mesh.matrixWorld).invert();
+    _camera.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(_inverse);
+    const distanceScale = mesh.matrixWorld.getMaxScaleOnAxis() / (camera.zoom ?? 1);
+    const info = internals(mesh)._instanceInfo;
+    for (let id = 0; id < info.length; id++) {
+      const instance = info[id];
+      if (!instance?.active) continue;
+      const owner = this.owners[instance.geometryIndex];
+      if (!owner) continue;
+      const g = this.geometries[owner.base] as BatchedLodGeometry;
+      if (g.ids.length <= 1) continue;
+      mesh.getMatrixAt(id, _matrix);
+      const e = _matrix.elements;
+      const dx = e[12] - _camera.x;
+      const dy = e[13] - _camera.y;
+      const dz = e[14] - _camera.z;
+      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz) * distanceScale;
+      _scale.setFromMatrixScale(_matrix);
+      const scale = Math.max(_scale.x, _scale.y, _scale.z);
+
+      let l = 1;
+      for (; l < g.ids.length; l++) {
+        let levelDistance = (g.distances[l] ?? 0) * scale;
+        if (l === owner.level) levelDistance -= levelDistance * this.hysteresis;
+        if (distance < levelDistance) break;
+      }
+      const next = l - 1;
+      if (next !== owner.level) mesh.setGeometryIdAt(id, g.ids[next] as number);
+    }
+  }
+
+  /** Disposes the batched mesh (its buffers belong to this LoD). */
+  override dispose(): void {
+    this.mesh.dispose();
+    this.dispatchEvent({ type: 'dispose' } as never);
+  }
+}
+
+/** Type guard for {@link BatchedLod}. */
+export function isBatchedLod(object: Object3D): object is BatchedLod {
+  return (object as Partial<BatchedLod>).isBatchedLod === true;
+}
+
+/**
+ * The geometries of a `BatchedMesh`, by geometry id, as standalone geometries (copies of
+ * their vertex range; indices relative to it). Returns null if a geometry was deleted.
+ * @internal
+ */
+export function extractBatchedGeometries(mesh: BatchedMesh): BufferGeometry[] | null {
+  const batch = mesh.geometry;
+  const index = batch.getIndex();
+  const result: BufferGeometry[] = [];
+  const { _geometryCount: count, _geometryInfo: infos } = internals(mesh);
+  for (let id = 0; id < count; id++) {
+    if (infos[id]?.active === false) return null;
+    const range = mesh.getGeometryRangeAt(id);
+    if (!range) return null;
+    const { vertexStart, vertexCount } = range as { vertexStart: number; vertexCount: number };
+    const geometry = new BufferGeometry();
+    for (const [name, attribute] of Object.entries(batch.attributes)) {
+      const a = attribute as BufferAttribute;
+      const array = a.array.slice(
+        vertexStart * a.itemSize,
+        (vertexStart + vertexCount) * a.itemSize,
+      );
+      geometry.setAttribute(name, new BufferAttribute(array, a.itemSize, a.normalized));
+    }
+    if (index) {
+      const { indexStart, indexCount } = range as { indexStart: number; indexCount: number };
+      const source = index.array;
+      const array = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+      for (let i = 0; i < indexCount; i++) {
+        array[i] = (source[indexStart + i] as number) - vertexStart;
+      }
+      geometry.setIndex(new BufferAttribute(array, 1));
+    }
+    result.push(geometry);
+  }
+  return result;
+}
+
+/**
+ * Builds a {@link BatchedLod} from a `BatchedMesh`, its extracted geometries and their levels.
+ * The new batched mesh is indexed; levels are compacted to the vertices they use.
+ * @internal
+ */
+export function createBatchedLod(
+  source: BatchedMesh,
+  originals: readonly BufferGeometry[],
+  levels: readonly (readonly { geometry: BufferGeometry; error: number }[])[],
+  hysteresis: number,
+): BatchedLod {
+  const parts = originals.map((original, i) => [
+    withIndex(original),
+    ...(levels[i] ?? []).map((l) => compactGeometry(l.geometry)),
+  ]);
+  let vertexCount = 0;
+  let indexCount = 0;
+  for (const geometry of parts.flat()) {
+    vertexCount += geometry.getAttribute('position').count;
+    indexCount += geometry.getIndex()?.count ?? 0;
+  }
+  const mesh = new BatchedMesh(
+    source.maxInstanceCount,
+    Math.max(vertexCount, 1),
+    Math.max(indexCount, 1),
+    source.material,
+  );
+  mesh.name = source.name;
+  mesh.castShadow = source.castShadow;
+  mesh.receiveShadow = source.receiveShadow;
+  mesh.renderOrder = source.renderOrder;
+  mesh.frustumCulled = source.frustumCulled;
+  mesh.perObjectFrustumCulled = source.perObjectFrustumCulled;
+  mesh.sortObjects = source.sortObjects;
+  mesh.customSort = source.customSort;
+  mesh.layers.mask = source.layers.mask;
+  mesh.customDepthMaterial = source.customDepthMaterial;
+  mesh.customDistanceMaterial = source.customDistanceMaterial;
+
+  // Original geometries first (same ids as in the source), then the levels.
+  const ids = parts.map((p) => [mesh.addGeometry(p[0] as BufferGeometry)]);
+  parts.forEach((p, i) => {
+    for (const geometry of p.slice(1)) (ids[i] as number[]).push(mesh.addGeometry(geometry));
+  });
+  const geometries: BatchedLodGeometry[] = ids.map((levelIds, i) => {
+    const errors = [0, ...(levels[i] ?? []).map((l) => l.error)];
+    return { ids: levelIds, errors, distances: [...errors] };
+  });
+
+  // Same instance ids: deleted instances are added and deleted again afterwards.
+  const info = internals(source)._instanceInfo;
+  const hasColors = internals(source)._colorsTexture != null;
+  const deleted: number[] = [];
+  for (let id = 0; id < info.length; id++) {
+    const instance = info[id];
+    if (!instance?.active) {
+      deleted.push(mesh.addInstance(0));
+      continue;
+    }
+    const added = mesh.addInstance(instance.geometryIndex);
+    source.getMatrixAt(id, _matrix);
+    mesh.setMatrixAt(added, _matrix);
+    if (hasColors) {
+      source.getColorAt(id, _color);
+      mesh.setColorAt(added, _color);
+    }
+    mesh.setVisibleAt(added, source.getVisibleAt(id));
+  }
+  for (const id of deleted) mesh.deleteInstance(id);
+
+  const lod = new BatchedLod(mesh, geometries, hysteresis);
+  lod.name = source.name;
+  return lod;
+}
+
+/** The geometry itself if indexed, otherwise a copy with an identity index. */
+function withIndex(geometry: BufferGeometry): BufferGeometry {
+  if (geometry.getIndex()) return geometry;
+  const count = geometry.getAttribute('position').count;
+  const index = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+  for (let i = 0; i < count; i++) index[i] = i;
+  const result = geometry.clone();
+  result.setIndex(new BufferAttribute(index, 1));
+  return result;
+}
+
+/** A copy of an indexed geometry with only the vertices its index uses (attributes in order). */
+export function compactGeometry(geometry: BufferGeometry): BufferGeometry {
+  const index = geometry.getIndex();
+  if (!index) return geometry;
+  const vertexCount = geometry.getAttribute('position').count;
+  const remap = new Int32Array(vertexCount).fill(-1);
+  const used: number[] = [];
+  const newIndex =
+    vertexCount > 65535 ? new Uint32Array(index.count) : new Uint16Array(index.count);
+  for (let i = 0; i < index.count; i++) {
+    const v = index.getX(i);
+    let r = remap[v] as number;
+    if (r < 0) {
+      r = used.length;
+      remap[v] = r;
+      used.push(v);
+    }
+    newIndex[i] = r;
+  }
+  const result = new BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    const a = attribute as BufferAttribute;
+    const size = a.itemSize;
+    const Array = a.array.constructor as new (length: number) => typeof a.array;
+    const array = new Array(used.length * size);
+    used.forEach((v, j) => {
+      for (let c = 0; c < size; c++) array[j * size + c] = a.array[v * size + c] as number;
+    });
+    result.setAttribute(name, new BufferAttribute(array, size, a.normalized));
+  }
+  result.setIndex(new BufferAttribute(newIndex, 1));
+  return result;
+}

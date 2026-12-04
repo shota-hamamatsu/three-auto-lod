@@ -15,6 +15,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import type { Material, Object3D } from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
@@ -31,14 +32,20 @@ import {
   initSimplifier,
   SimplifyWorkerPool,
   isAutoLod,
+  isBatchedLod,
+  isInstancedLod,
   precompileFade,
   updateLodThresholds,
   type AutoLod,
+  type BatchedLod,
   type BuildLodResult,
   type BuildLodStats,
+  type FadeShaderCompiler,
+  type InstancedLod,
 } from '../../src/index.js';
 import * as lib from '../../src/index.js';
 import { clearData, loadData, saveData } from '../shared/dataCache.js';
+import { createInstancedGrid, type GridMode } from './instancedGrid.js';
 import { createSampleGlb } from './sampleModel.js';
 
 // ---------------------------------------------------------------------------
@@ -55,6 +62,7 @@ const params = {
   normalWeight: 0.5,
   hysteresis: 0.1,
   grid: 3,
+  instancing: 'copies' as GridMode,
   colorLevels: false,
   wireframe: false,
   autoRotate: false,
@@ -68,7 +76,17 @@ const LEVEL_COLORS = ['#3cb44b', '#ffe119', '#f58231', '#e6194b', '#911eb4', '#4
 const hud = document.getElementById('hud') as HTMLDivElement;
 const fileInput = document.getElementById('file') as HTMLInputElement;
 
-const renderer = new WebGLRenderer({ antialias: true });
+// `?renderer=webgpu` renders with WebGPURenderer (cross-fades through `enableWebGPUFade`).
+const useWebGPU = new URLSearchParams(location.search).get('renderer') === 'webgpu';
+const webgpu = useWebGPU ? await import('three/webgpu') : null;
+const renderer: WebGLRenderer | WebGPURenderer = webgpu
+  ? new webgpu.WebGPURenderer({ antialias: true })
+  : new WebGLRenderer({ antialias: true });
+if (webgpu) {
+  await (renderer as WebGPURenderer).init();
+  const { enableWebGPUFade } = await import('../../src/webgpu.js');
+  enableWebGPUFade();
+}
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = ACESFilmicToneMapping;
@@ -76,7 +94,11 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new Scene();
 scene.background = new Color('#20232a');
-scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = (
+  webgpu
+    ? new webgpu.PMREMGenerator(renderer as WebGPURenderer)
+    : new PMREMGenerator(renderer as WebGLRenderer)
+).fromScene(new RoomEnvironment(), 0.04).texture;
 
 const camera = new PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.01, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -113,9 +135,13 @@ let modelKey = '';
 /** Aborts the build in progress when a newer one starts. */
 let buildAbort: AbortController | null = null;
 let source: Object3D | null = null;
+/** What was built: `source`, or an instanced grid of it. */
+let buildInput: Object3D | null = null;
 let lodRoot: Object3D | null = null;
 let buildStats: BuildLodStats | null = null;
 let gridLods: AutoLod[] = [];
+let instancedLods: InstancedLod[] = [];
+let batchedLods: BatchedLod[] = [];
 let buildMode = '';
 // Main-thread blocking during the last build, measured with the Long Tasks API
 // (independent of requestAnimationFrame, which is throttled in hidden tabs).
@@ -133,6 +159,22 @@ const originalMaterials = new WeakMap<Mesh, Material | Material[]>();
 const debugMaterials = LEVEL_COLORS.map(
   (c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.6 }),
 );
+const batchedDebugMaterial = new MeshStandardMaterial({ roughness: 0.6 });
+const levelColors = LEVEL_COLORS.map((c) => new Color(c));
+const white = new Color('#ffffff');
+
+/** Colors each instance of the BatchedLods by its level (or white with `reset`). */
+function colorBatchedLevels(reset = false): void {
+  for (const lod of batchedLods) {
+    for (let id = 0; id < lod.mesh.instanceCount; id++) {
+      const level = lod.getLevelAt(id);
+      lod.mesh.setColorAt(
+        id,
+        reset ? white : (levelColors[Math.min(level, levelColors.length - 1)] as Color),
+      );
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Loading & building
@@ -171,7 +213,13 @@ async function rebuild(): Promise<void> {
     normalWeight: params.normalWeight,
     hysteresis: params.hysteresis,
   };
-  const cacheKey = `lod|${modelKey}|${JSON.stringify(options)}`;
+  const instancing = params.instancing;
+  const input =
+    instancing === 'copies'
+      ? source
+      : createInstancedGrid(source, params.grid, gridSpacing(source), instancing);
+  const grid = instancing === 'copies' ? '' : `|${instancing}x${params.grid}`;
+  const cacheKey = `lod|${modelKey}${grid}|${JSON.stringify(options)}`;
   const cached = params.cacheData ? await loadData(cacheKey).catch(() => undefined) : undefined;
   if (generation !== buildGeneration) return;
   buildMode = cached
@@ -188,9 +236,9 @@ async function rebuild(): Promise<void> {
   let result: BuildLodResult;
   try {
     result = cached
-      ? importLod(source, cached)
+      ? importLod(input, cached)
       : params.useWorker
-        ? await buildLodAsync(source, {
+        ? await buildLodAsync(input, {
             ...options,
             pool,
             signal: abort.signal,
@@ -198,7 +246,7 @@ async function rebuild(): Promise<void> {
               if (generation === buildGeneration) setStatus(`Building LoD ... ${done}/${total}`);
             },
           })
-        : buildLod(source, options);
+        : buildLod(input, options);
   } catch (error) {
     // Superseded by a newer build.
     if (abort.signal.aborted) return;
@@ -223,6 +271,7 @@ async function rebuild(): Promise<void> {
 
   disposeLodGeometries(lodRoot);
   lodRoot = result.root;
+  buildInput = input;
   buildStats = result.stats;
   console.info('buildLod stats', result.stats);
 
@@ -232,15 +281,24 @@ async function rebuild(): Promise<void> {
   updateThresholds();
 }
 
+function gridSpacing(object: Object3D): number {
+  const size = new Box3().setFromObject(object).getSize(new Vector3());
+  return Math.max(size.x, size.z) * 1.3;
+}
+
 function layoutGrids(): void {
-  if (!source || !lodRoot) return;
+  if (!source || !lodRoot || !buildInput) return;
   originalGrid.clear();
   lodGrid.clear();
 
-  const size = new Box3().setFromObject(source).getSize(new Vector3());
-  const spacing = Math.max(size.x, size.z) * 1.3;
+  const spacing = gridSpacing(source);
   const n = params.grid;
-  for (let i = 0; i < n; i++) {
+  if (buildInput !== source) {
+    // Instanced: one object draws the whole grid.
+    originalGrid.add(buildInput);
+    lodGrid.add(lodRoot);
+  }
+  for (let i = 0; i < n && buildInput === source; i++) {
     for (let j = 0; j < n; j++) {
       const offset = new Vector3((i - (n - 1) / 2) * spacing, 0, (j - (n - 1) / 2) * spacing);
       const original = cloneHierarchy(source);
@@ -253,8 +311,12 @@ function layoutGrids(): void {
   }
 
   gridLods = [];
+  instancedLods = [];
+  batchedLods = [];
   lodGrid.traverse((o) => {
     if (isAutoLod(o)) gridLods.push(o);
+    if (isInstancedLod(o)) instancedLods.push(o);
+    if (isBatchedLod(o)) batchedLods.push(o);
   });
   applyFadeDuration();
 
@@ -301,6 +363,7 @@ function disposeLodGeometries(root: Object3D | null): void {
   // Only levels > 0 own their geometry; level 0 is the original mesh shared with `source`.
   const disposed = new Set<unknown>();
   root?.traverse((o) => {
+    if (isInstancedLod(o) || isBatchedLod(o)) o.dispose();
     if (!isAutoLod(o)) return;
     o.levels.slice(1).forEach((l) => {
       const geometry = (l.object as Mesh).geometry;
@@ -336,7 +399,7 @@ function applyVisibility(): void {
 }
 
 function applyFadeDuration(): void {
-  for (const lod of gridLods) lod.fadeDuration = params.fadeDuration;
+  for (const lod of [...gridLods, ...instancedLods]) lod.fadeDuration = params.fadeDuration;
 }
 
 function updateThresholds(): void {
@@ -352,6 +415,23 @@ function applyMaterials(): void {
         ? (debugMaterials[Math.min(i, debugMaterials.length - 1)] as Material)
         : (originalMaterials.get(mesh) as Material | Material[]);
     });
+  }
+  for (const lod of instancedLods) {
+    lod.levels.forEach((level, i) => {
+      if (!originalMaterials.has(level.object)) originalMaterials.set(level.object, level.material);
+      level.material = params.colorLevels
+        ? (debugMaterials[Math.min(i, debugMaterials.length - 1)] as Material)
+        : (originalMaterials.get(level.object) as Material | Material[]);
+    });
+  }
+  // BatchedMesh has one material: levels are colored per instance (see colorBatchedLevels).
+  for (const lod of batchedLods) {
+    const mesh = lod.mesh as unknown as Mesh;
+    if (!originalMaterials.has(mesh)) originalMaterials.set(mesh, mesh.material);
+    mesh.material = params.colorLevels
+      ? batchedDebugMaterial
+      : (originalMaterials.get(mesh) as Material);
+    if (!params.colorLevels) colorBatchedLevels(true);
   }
   const setWireframe = (m: Material): void => {
     if ('wireframe' in m) (m as MeshStandardMaterial).wireframe = params.wireframe;
@@ -376,7 +456,11 @@ async function precompileFadeShaders(): Promise<void> {
   const start = performance.now();
   // Materials may have changed (debug colors, wireframe): drop clones made from old state.
   lib.fadeMaterialCache.dispose();
-  const { variants, materials, shadowMaterials } = await precompileFade(renderer, scene, camera);
+  const { variants, materials, shadowMaterials } = await precompileFade(
+    renderer as FadeShaderCompiler,
+    scene,
+    camera,
+  );
   if (generation !== fadeCompileGeneration) return;
   fadeCompile.variants = variants;
   fadeCompile.materials = materials;
@@ -418,14 +502,23 @@ function updateHud(): void {
     .join(' ');
 
   const distribution = new Array<number>(s.levelTriangles.length).fill(0);
-  for (const lod of gridLods) {
-    const level = lod.getCurrentLevel();
+  const count = (level: number): void => {
     distribution[level] = (distribution[level] ?? 0) + 1;
+  };
+  for (const lod of gridLods) count(lod.getCurrentLevel());
+  for (const lod of instancedLods) {
+    for (let i = 0; i < lod.instanceCount; i++) count(lod.getLevelAt(i));
   }
+  for (const lod of batchedLods) {
+    for (let id = 0; id < lod.mesh.instanceCount; id++) count(lod.getLevelAt(id));
+  }
+  const fading =
+    gridLods.filter((l) => l.isFading).length +
+    instancedLods.reduce((sum, l) => sum + l.fadingCount, 0);
 
-  const info = renderer.info.render;
+  const info = renderer.info.render as { triangles: number; calls?: number; drawCalls?: number };
   hud.textContent = [
-    `model: ${modelName}  (x${copies} copies)`,
+    `model: ${modelName}  (x${copies} ${params.instancing === 'copies' ? 'copies' : `instances, ${params.instancing}`})  ${webgpu ? 'WebGPU' : 'WebGL'}`,
     `meshes: ${s.meshes}  lod: ${s.lodMeshes}  skipped: ${skipped || '-'}`,
     `build: ${s.buildTimeMs.toFixed(0)} ms ${buildMode}  (${s.simplifiedGeometries} geometries)`,
     blocking.supported
@@ -433,14 +526,16 @@ function updateHud(): void {
       : 'main thread blocked: (Long Tasks API unavailable)',
     fadeCompileText(),
     '',
-    'triangles per copy at level:',
+    params.instancing === 'copies'
+      ? 'triangles per copy at level:'
+      : 'triangles (all instances) at level:',
     ...s.levelTriangles.map(
       (t, i) =>
         `  L${i}: ${fmt(t).padStart(11)}  (${((t / s.originalTriangles) * 100).toFixed(1)}%)`,
     ),
     '',
-    `rendered: ${fmt(info.triangles)} tris, ${info.calls} calls`,
-    `LoD in use: ${distribution.map((c, i) => `L${i}=${c}`).join(' ')}`,
+    `rendered: ${fmt(info.triangles)} tris, ${info.calls ?? info.drawCalls ?? 0} calls`,
+    `LoD in use: ${distribution.map((c, i) => `L${i}=${c}`).join(' ')}  (fading: ${fading})`,
   ].join('\n');
 }
 
@@ -468,7 +563,20 @@ build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
 build.add(params, 'ratios').name('ratios').onFinishChange(requestRebuild);
 build.add(params, 'normalWeight', 0, 4, 0.1).name('normal weight').onFinishChange(requestRebuild);
 build.add(params, 'hysteresis', 0, 0.5, 0.01).onFinishChange(requestRebuild);
-build.add(params, 'grid', 1, 10, 1).name('grid N x N').onFinishChange(requestRebuild);
+build.add(params, 'grid', 1, 30, 1).name('grid N x N').onFinishChange(requestRebuild);
+build
+  .add(params, 'instancing', ['copies', 'InstancedMesh', 'BatchedMesh'])
+  .name('grid as')
+  .onChange(requestRebuild);
+gui
+  .add({ renderer: webgpu ? 'WebGPU' : 'WebGL' }, 'renderer', ['WebGL', 'WebGPU'])
+  .name('renderer (reload)')
+  .onChange((value: string) => {
+    const url = new URL(location.href);
+    if (value === 'WebGPU') url.searchParams.set('renderer', 'webgpu');
+    else url.searchParams.delete('renderer');
+    location.href = url.href;
+  });
 build.add(params, 'cacheData').name('save / reuse LoD data');
 build
   .add({ clear: () => void clearData().then(() => setStatus('Saved LoD data cleared.')) }, 'clear')
@@ -513,6 +621,8 @@ Object.assign(window, {
     renderer,
     params,
     getLods: () => gridLods,
+    getInstancedLods: () => instancedLods,
+    getBatchedLods: () => batchedLods,
     getStats: () => buildStats,
     getBlocking: () => ({ ...blocking }),
     lib,
@@ -522,9 +632,10 @@ Object.assign(window, {
 });
 
 let lastHud = 0;
-renderer.setAnimationLoop((time) => {
+void renderer.setAnimationLoop((time) => {
   controls.autoRotate = params.autoRotate;
   controls.update();
+  if (params.colorLevels) colorBatchedLevels();
   renderer.render(scene, camera);
   stats.update();
   if (time - lastHud > 250) {

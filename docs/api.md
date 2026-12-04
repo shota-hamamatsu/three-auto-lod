@@ -5,19 +5,24 @@
 
 ## メッシュ LoD
 
-| 名前                                                    | 説明                                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `buildLodAsync(root, options?)`                         | Worker で簡略化し、メッシュを `AutoLod` に置き換える。`Promise<BuildLodResult>` |
-| `buildLod(root, options?)`                              | 同期版（`await initSimplifier()` の後に呼ぶ）                                   |
-| `updateLodThresholds(root, camera, height, pixelError)` | `root` 以下の全 `AutoLod` の切り替え距離を設定                                  |
-| `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`           |
-| `isAutoLod(object)`                                     | 型ガード                                                                        |
-| `distanceFactor({ fov, viewportHeight, pixelError })`   | 誤差（ワールド単位）→ 切り替え距離の係数                                        |
-| `exportLod(result)`                                     | ビルド結果（生成したレベル）を `ArrayBuffer` に保存                             |
-| `importLod(root, data, options?)`                       | 保存したデータから簡略化せずに LoD を作り直す。`BuildLodResult`                 |
+| 名前                                                    | 説明                                                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `buildLodAsync(root, options?)`                         | Worker で簡略化し、メッシュを `AutoLod` に置き換える。`Promise<BuildLodResult>`                 |
+| `buildLod(root, options?)`                              | 同期版（`await initSimplifier()` の後に呼ぶ）                                                   |
+| `updateLodThresholds(root, camera, height, pixelError)` | `root` 以下の全 `AutoLod` / `InstancedLod` / `BatchedLod` の切り替え距離を設定                  |
+| `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`                           |
+| `isAutoLod(object)`                                     | 型ガード                                                                                        |
+| `class InstancedLod extends Object3D`                   | `InstancedMesh` のインスタンスごとの LoD。`source`, `levels`, `getLevelAt(i)`, `setMatrixAt` 等 |
+| `isInstancedLod(object)`                                | 型ガード                                                                                        |
+| `class BatchedLod extends Object3D`                     | `BatchedMesh` のインスタンスごとの LoD。`mesh`, `geometries`, `getLevelAt(id)`                  |
+| `isBatchedLod(object)`                                  | 型ガード                                                                                        |
+| `distanceFactor({ fov, viewportHeight, pixelError })`   | 誤差（ワールド単位）→ 切り替え距離の係数                                                        |
+| `exportLod(result)`                                     | ビルド結果（生成したレベル）を `ArrayBuffer` に保存                                             |
+| `importLod(root, data, options?)`                       | 保存したデータから簡略化せずに LoD を作り直す。`BuildLodResult`                                 |
 
-型: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult`（`root`, `lods`, `stats`）,
-`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions`（`inPlace`, `hysteresis`）
+型: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult`（`root`, `lods`, `instancedLods`, `batchedLods`, `stats`）,
+`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions`（`inPlace`, `hysteresis`）,
+`InstancedLodLevel`, `BatchedLodGeometry`
 
 ## HLOD
 
@@ -55,7 +60,7 @@
 | `fadeClock`                                         | `now()` が現在時刻（秒）を返す。差し替え可能                                        |
 | `isFadeSource(object)`                              | `fadeObjects()` を持つか                                                            |
 
-型: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`
+型: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`, `FadeMode`, `FadeSpec`, `NodeFadeApplier`
 
 ## ユーティリティ
 
@@ -66,6 +71,7 @@
 
 ## サブパス
 
-| パス                    | 内容                                                 |
-| ----------------------- | ---------------------------------------------------- |
-| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合） |
+| パス                    | 内容                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合）                                                   |
+| `three-auto-lod/webgpu` | `enableWebGPUFade(cache?)`: `WebGPURenderer` でクロスフェードを有効にする（TSL）。`fadeMaskNode(spec)` |

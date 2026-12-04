@@ -2,9 +2,15 @@
 
 ## General
 
-- Only `WebGLRenderer` is supported. WebGPU / TSL materials are not.
-- `SkinnedMesh`, meshes with morph targets, `InstancedMesh` and `BatchedMesh` are excluded from LoD / HLOD
-  (they are left as they are).
+- On `WebGPURenderer`, mesh LoD switching (`AutoLod` / `InstancedLod` / `BatchedLod`) and
+  cross-fades (`enableWebGPUFade()`) are tested; HLOD is not tested on WebGPU
+  ([WebGPU](/en/guide/webgpu)). On WebGPU, `precompileFade` does not handle shadow materials.
+- A `BatchedMesh` LoD switches instantly (no fade). A `BatchedMesh` with deleted geometries or a
+  material array is skipped.
+- An `InstancedLod` keeps a matrix (and color) buffer of the full instance count per level, and
+  its selection visits every instance each frame (proportional to the instance count).
+- `SkinnedMesh` and meshes with morph targets are excluded from LoD / HLOD (left as they are).
+  `InstancedMesh` and `BatchedMesh` get mesh LoD, but are excluded from HLOD.
 - The error is geometric, so shading degradation tends to be underestimated. Start tuning `pixelError` at 1–2 px.
 - While in 0.x, the API may change in minor versions.
 

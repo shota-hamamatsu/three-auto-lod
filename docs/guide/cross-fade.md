@@ -1,6 +1,6 @@
 # クロスフェード
 
-`AutoLod` と `Hlod` は、レベル（proxy）の切り替えを `fadeDuration` 秒（既定 0.25 秒）かけてクロスフェードします。
+`AutoLod`・`InstancedLod`・`Hlod` は、レベル（proxy）の切り替えを `fadeDuration` 秒（既定 0.25 秒）かけてクロスフェードします。
 アルファブレンドではなく **ディザ（スクリーンドア）** で混ぜるので、マテリアルは不透明・深度書き込みのままで、
 ソートも不要です。
 
@@ -48,6 +48,21 @@ const result = await precompileFade(renderer, scene, camera);
   第 4 引数で対象を指定することもできます。
 - `renderer.compileAsync`（`KHR_parallel_shader_compile`）を使うので、メインスレッドはほとんど止まりません。
 - ライトや影の設定、マテリアルを変えた後は、もう一度呼んでください。
+
+## InstancedMesh
+
+`InstancedLod` はインスタンスごとにフェードします。切り替え中のインスタンスは新旧 2 つのレベルの
+`InstancedMesh` に入り、インスタンスごとの属性（`lodFade`）でディザの割合と向きを決めます。
+不透明度は量子化せず、元マテリアルごとにクローンは 1 つです（`fadeMaterialCache.instanced(material)`）。
+フェード中のインスタンスがあるレベルだけ、そのクローンに差し替えます。`precompileFade` はこれもコンパイルします。
+
+`BatchedLod`（`BatchedMesh`）はフェードせず、即時に切り替わります。
+
+## WebGPU
+
+`WebGPURenderer` では `onBeforeCompile` が使われないので、`three-auto-lod/webgpu` の `enableWebGPUFade()` を
+1 回呼ぶと、ディザを TSL の `maskNode` として付けます（影も同じ maskNode でフェードします）。
+呼ばない場合は `fadeDuration = 0` にしてください。詳しくは [WebGPU](./webgpu)。
 
 ## 影
 

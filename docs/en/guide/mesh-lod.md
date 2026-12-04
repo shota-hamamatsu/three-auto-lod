@@ -46,6 +46,7 @@ pool.dispose();
 | `minReduction` | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less                                    |
 | `hysteresis`   | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)                                        |
 | `inPlace`      | `false`                  | Modify the input directly                                                                                |
+| `instances`    | `true`                   | Also turn `InstancedMesh` / `BatchedMesh` into per-instance LoD                                          |
 | `maxError`     | `Infinity`               | Upper limit of the simplification error (local units)                                                    |
 | `lockBorder`   | `false`                  | Do not move vertices on open borders                                                                     |
 | `prune`        | `true`                   | Remove small isolated parts below the error                                                              |
@@ -62,18 +63,61 @@ The following meshes are left as they are, and `stats.skipped` counts them by re
 | Reason        | Description                                                   |
 | ------------- | ------------------------------------------------------------- |
 | `skinned`     | `SkinnedMesh` (bone deformation breaks simplification easily) |
-| `instanced`   | `InstancedMesh`                                               |
-| `batched`     | `BatchedMesh`                                                 |
+| `instanced`   | `InstancedMesh` (with `instances: false`)                     |
+| `batched`     | `BatchedMesh` (with `instances: false`)                       |
 | `morph`       | Has morph targets                                             |
 | `unsupported` | No position, etc.                                             |
 | `small`       | Fewer triangles than `minTriangles`                           |
 | `noReduction` | Simplification barely reduced it                              |
 
+A `BatchedMesh` with deleted geometries or a material array is also `unsupported`.
+
+## InstancedMesh and BatchedMesh
+
+`InstancedMesh` and `BatchedMesh` are replaced with LoD objects that **choose the level per
+instance** (`instances: false` skips them as before). Their geometries are simplified like those
+of meshes, and the level is chosen the same way as in `AutoLod` (distance / zoom, hysteresis,
+distances from `pixelError`), taking the instance's scale into account.
+
+```ts
+const { root, lods, instancedLods, batchedLods } = await buildLodAsync(gltf.scene, { pool });
+updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // sets all three kinds
+```
+
+| Original        | Replaced with  | Drawing                                                                             | Fade                  |
+| --------------- | -------------- | ----------------------------------------------------------------------------------- | --------------------- |
+| `InstancedMesh` | `InstancedLod` | One `InstancedMesh` per level, holding the instances that currently show that level | Dithered per instance |
+| `BatchedMesh`   | `BatchedLod`   | One new `BatchedMesh`; each instance's geometry id is switched to the level's       | None (instant)        |
+
+### `InstancedLod`
+
+- The original `InstancedMesh` is kept as `lod.source` (not drawn). It holds the instance matrices
+  and colors, which are copied to the level meshes when something changed.
+- Move instances with `lod.setMatrixAt(i, matrix)` / `lod.setColorAt(i, color)`, or change
+  `source` directly and set `needsUpdate = true`.
+- `lod.getLevelAt(i)` (level of instance i), `lod.isFading` / `lod.fadingCount`, `lod.fadeDuration`.
+- To change a level's material, assign `lod.levels[i].material` (`levels[i].object.material` is
+  swapped for fade clones while instances fade).
+- Raycasting tests the original instances (level 0 shape); `instanceId` is the original index.
+- During a fade, a switching instance is in both levels, and a per-instance attribute (`lodFade`)
+  sets its dither; the two levels cover complementary pixels ([Cross-fade](./cross-fade)).
+
+### `BatchedLod`
+
+- `lod.mesh` is the new `BatchedMesh`. It holds the original geometries (same ids) followed by
+  the levels; instance ids, matrices, colors and visibility are the original ones. Use `lod.mesh`
+  like the original `BatchedMesh` (add, move and delete instances; `setGeometryIdAt` accepts the
+  original geometry ids).
+- Levels are compacted to the vertices they use, so the batch's vertex buffer grows by the levels.
+- `lod.getLevelAt(instanceId)`, `lod.geometries[geometryId]` (geometry ids and errors of the levels).
+- Switches are instant (a `BatchedMesh` has no way to pass a per-instance fade value).
+
 ## Statistics (`BuildLodStats`)
 
-- `meshes` / `lodMeshes`: meshes found / meshes turned into `AutoLod`
+- `meshes` / `lodMeshes`: meshes found / meshes turned into LoD (`AutoLod` / `InstancedLod` / `BatchedLod`)
 - `simplifiedGeometries`: geometries simplified (without duplicates)
 - `originalTriangles` / `levelTriangles[i]`: triangle count when everything is drawn at level i
+  (all instances of `InstancedMesh` / `BatchedMesh`)
 - `buildTimeMs`: time the build took
 
 ## Using `AutoLod` directly

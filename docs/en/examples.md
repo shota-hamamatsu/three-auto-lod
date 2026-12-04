@@ -27,11 +27,14 @@ A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
 - Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression supported).
   `?url=<URL>` also works (a `.gltf` loads its external files relative to the URL).
 - GUI: LoD on/off, pixel error, cross-fade duration, precompiling the fade materials, coloring by level,
-  wireframe, shadows, using workers, simplification ratios, grid copies, rebuild,
+  wireframe, shadows, using workers, simplification ratios, grid copies, how the grid is drawn
+  (copies / `InstancedMesh` / `BatchedMesh`; the latter two get per-instance LoD), the renderer
+  (WebGL / WebGPU; reloads with `?renderer=webgpu`, [WebGPU](/en/guide/webgpu)), rebuild,
   saving and reusing build results (IndexedDB, [Saving and cancelling](/en/guide/saving)), clearing the saved data.
   Changing a setting during a rebuild cancels the previous build.
 - Bottom left: build time and where it ran, main-thread blocking during the build (Long Tasks), the
-  precompile result, triangles per level, triangles / draw calls actually drawn, and the distribution of levels in use.
+  precompile result, triangles per level, triangles / draw calls actually drawn, the distribution of levels in use
+  (per instance) and how many are fading.
 
 ## HLOD viewer (generated city)
 

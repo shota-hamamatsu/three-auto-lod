@@ -6,7 +6,10 @@ Automatic Level of Detail for [three.js](https://threejs.org/): give it any load
 by on-screen error with dithered cross-fades.
 
 - **Mesh LoD** (`buildLodAsync` → `AutoLod`): each mesh becomes a `THREE.LOD` subclass whose
-  switch distances come from a screen-space error in pixels.
+  switch distances come from a screen-space error in pixels. `InstancedMesh` and `BatchedMesh`
+  get per-instance levels (`InstancedLod`, `BatchedLod`).
+- **WebGL and WebGPU**: works with `WebGLRenderer` and `WebGPURenderer` (cross-fades on WebGPU
+  via `enableWebGPUFade()` from `three-auto-lod/webgpu`).
 - **HLOD** (`buildHlod` → `Hlod`): for scenes with many small meshes (cities, plants). Distant
   regions are drawn as one merged and simplified proxy, cutting draw calls as well as triangles.
   Simple materials are baked into vertex colors and textures are packed into an atlas, so that a
@@ -31,7 +34,7 @@ npm install three-auto-lod three
 ```
 
 `three` (r170 or newer) is a peer dependency. The package is ESM-only and runs in browsers
-(WebGL renderer). The worker is created with
+(`WebGLRenderer` or `WebGPURenderer`). The worker is created with
 `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })`, which Vite
 and webpack 5 bundle without configuration; with other bundlers, pass your own `createWorker` to
 `SimplifyWorkerPool` (the worker entry is exported as `three-auto-lod/worker`).
@@ -64,10 +67,35 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera)); // AutoLod upda
 
 Options (`BuildLodOptions`): `ratios` (target triangle ratios per level, default
 `[0.5, 0.25, 0.1, 0.03]`), `minTriangles` (default 256), `minReduction`, `hysteresis`, `inPlace`,
-plus `onProgress` and `pool` for the async version. A synchronous `buildLod` exists for Node and
+`instances` (default true: `InstancedMesh` / `BatchedMesh` get per-instance LoD), plus
+`onProgress`, `pool` and `signal` for the async version. A synchronous `buildLod` exists for Node and
 tests (call `await initSimplifier()` first).
 
-Skinned, instanced, batched and morph-target meshes are left as they are (`stats.skipped`).
+Skinned and morph-target meshes are left as they are (`stats.skipped`).
+
+### InstancedMesh and BatchedMesh
+
+An `InstancedMesh` becomes an `InstancedLod`: one `InstancedMesh` per level holds the instances
+currently showing that level, and switches cross-fade per instance. A `BatchedMesh` becomes a
+`BatchedLod` whose new `BatchedMesh` holds the original geometries plus their levels; each
+instance's geometry id is switched to the chosen level (instantly, no fade). Both choose levels
+like `AutoLod` (distance, instance scale, hysteresis) and are set up by `updateLodThresholds`.
+
+```ts
+const { root, lods, instancedLods, batchedLods } = await buildLodAsync(scene, { pool });
+instancedLods[0].setMatrixAt(3, matrix); // move instance 3 (or edit lod.source and set needsUpdate)
+batchedLods[0].mesh.setMatrixAt(3, matrix); // use the BatchedMesh as before
+```
+
+### WebGPU
+
+```ts
+import { enableWebGPUFade } from 'three-auto-lod/webgpu';
+
+enableWebGPUFade(); // once: the dither becomes a TSL maskNode (shadows included)
+```
+
+Without it, set `fadeDuration = 0` on WebGPU. Building and switching do not depend on the renderer.
 
 ## Saving and cancelling builds
 
@@ -115,7 +143,7 @@ materials) plus proxy meshes. Main options (`BuildHlodOptions`): `maxMeshesPerLe
 
 ## Cross-fades
 
-`AutoLod` and `Hlod` have a `fadeDuration` (seconds, default 0.25; 0 switches instantly).
+`AutoLod`, `InstancedLod` and `Hlod` have a `fadeDuration` (seconds, default 0.25; 0 switches instantly).
 Fading meshes temporarily use shared dithering clones of their materials; your materials are
 never modified. Clones are created from a material the first time it fades, so if you change a
 material afterwards (color, wireframe, ...), call `fadeMaterialCache.dispose()`.
@@ -137,7 +165,8 @@ explicit time.
   draw call per material in a proxy; textures with a transform, a second UV set or a non-sRGB
   color space are not put in the atlas. Baked proxies lose per-material roughness / metalness and
   texture detail (controlled by `textureDetailTolerance`).
-- WebGL only (`WebGLRenderer`); WebGPU / TSL materials are not supported yet.
+- On WebGPU, HLOD is untested and `precompileFade` does not handle shadow materials.
+- `BatchedLod` switches without a cross-fade; `InstancedMesh` / `BatchedMesh` are not part of HLOD.
 - Saved LoD / HLOD data must be imported with the same model, and the data format may change
   between 0.x versions (build again in that case).
 - With `VSMShadowMap`, a fading shadow caster with nothing behind it in the shadow map loses most

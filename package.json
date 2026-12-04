@@ -11,7 +11,9 @@
     "simplification",
     "meshoptimizer",
     "gltf",
-    "webgl"
+    "webgl",
+    "webgpu",
+    "instancing"
   ],
   "license": "MIT",
   "type": "module",
@@ -21,6 +23,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./webgpu": {
+      "types": "./dist/webgpu.d.ts",
+      "import": "./dist/webgpu.js"
     },
     "./worker": "./dist/worker/simplify.worker.js",
     "./package.json": "./package.json"

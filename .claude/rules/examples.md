@@ -20,7 +20,13 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
     グリッド全体に合わせて置く。読み込んだメッシュは castShadow / receiveShadow を付け、buildLod がレベルへ写す。
 - 左下: ビルド時間と実行場所、Long Task の最長 / 合計、事前コンパイル結果、レベル別の三角形数、
   実際に描画された三角形数 / draw call、使用中のレベル分布。
-- コンソールから `window.lodDebug`（scene / camera / LoD の一覧）。
+- GUI の「grid as」: copies（従来の階層コピー）/ InstancedMesh / BatchedMesh。後の 2 つは
+  `instancedGrid.ts` で元モデルをメッシュごとの InstancedMesh、またはマテリアル + 頂点レイアウトごとの BatchedMesh
+  （マテリアル配列のメッシュは InstancedMesh）にした N x N グリッドを作り、それをビルドする（キャッシュキーに含める）。
+  BatchedMesh の色分けは、白のデバッグマテリアル + インスタンス色をアニメーションループで毎フレーム設定する。
+- `?renderer=webgpu` で WebGPURenderer（GUI の renderer で再読み込み）。PMREMGenerator は three/webgpu のものを使い、
+  `enableWebGPUFade()` を呼ぶ。HUD の draw call は WebGPU では `info.render.drawCalls`。
+- コンソールから `window.lodDebug`（scene / camera / LoD の一覧、`getInstancedLods()` / `getBatchedLods()`）。
 - ビルド結果を IndexedDB（`examples/shared/dataCache.ts`）に保存し、同じモデル・設定なら `importLod` で読む
   （キーはファイル名 + バイト数 + ビルドオプション）。生成サンプルは決定的なので再読み込みで保存データが使われる。
   計測でビルドし直したいときは GUI の「save / reuse LoD data」を off にするか保存データを消す。
