@@ -30,5 +30,5 @@ First release.
 - Baked proxies take `roughnessMap` / `metalnessMap` into account, and texture averages are
   computed in linear space.
 - `three-auto-lod/worker` subpath for custom `createWorker` setups.
-- Documentation site (VitePress, `docs/`) with guides, algorithm notes and the examples.
+- Documentation site (VitePress 2 alpha, `docs/`) with guides, algorithm notes and the examples.
 - Tested with three r170 and r187, Vite 8 and webpack 5, and on Sponza (glTF Sample Assets).

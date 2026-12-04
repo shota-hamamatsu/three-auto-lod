@@ -10,6 +10,9 @@ paths:
 更新のルールは `docs-site.md`。ここはサイト自体を触るときの情報。
 
 - VitePress（`docs/.vitepress/config.mts` にナビ・サイドバー）。ページを足したらサイドバーにも足す。
+  - **2.0.0-alpha.21 に固定**（`^` なし）。1.6.4 は Vite 5 / esbuild 0.21 に依存し、開発サーバの脆弱性
+    （`npm audit` で high 1 / moderate 2）が 1.x では直らないため上げた。設定・テーマの変更は不要だった。
+    alpha を上げるときは `docs:build` と日英ページ・examples の埋め込み・検索を確認する。安定版が出たら移る。
 - i18n は VitePress の `locales`。日本語が root（`/`）、英語が `/en/`（`docs/en/`）。ナビ・サイドバー・UI の文言は
   ロケールごとに `config.mts` で持つ（ローカル検索は自動でロケール別になる）。
 - ページ固有の CSS は Markdown の `<style>` に書かず `docs/.vitepress/theme/custom.css` に置く（両言語のページで共有するため）。
