@@ -9,6 +9,12 @@ Automatic Level of Detail for [three.js](https://threejs.org/): give it any load
 [meshoptimizer](https://github.com/zeux/meshoptimizer) in Web Workers, then switches between them
 by on-screen error with dithered cross-fades.
 
+![Meshes colored by the displayed level, switching as the camera moves](docs/public/images/lod-levels.gif)
+
+_Each mesh colored by its displayed level (green = full detail, then yellow, orange, red, purple =
+coarsest), switching with cross-fades as the camera moves. The pixel error is lowered from the default
+so that the switches are visible on this sample._
+
 - **Mesh LoD** (`buildLodAsync` → `AutoLod`): each mesh becomes a `THREE.LOD` subclass whose
   switch distances come from a screen-space error in pixels. `InstancedMesh` and `BatchedMesh`
   get per-instance levels (`InstancedLod`, `BatchedLod`).
