@@ -33,6 +33,10 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
 - 新しいビルドを始めると前のビルドを `AbortController` で中断する。
 - `?url=` は `.gltf` も読める（外部ファイルは URL からの相対パス）。実モデルの確認には glTF Sample Assets の
   Sponza（`https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Sponza/glTF/Sponza.gltf`）を使った。
+- 大規模なテストモデル: `node scripts/make-museum-glb.js <out.glb>` で架空の美術館（既定 132 室・5,278 メッシュ・
+  約 390 万三角形・17 MB。ジオメトリ共有・部屋ごとに固有の彫刻・繰り返し / 非繰り返しテクスチャ・半透明・両面・発光を含む）
+  を生成する。決定的。GLB はリポジトリに入れない（`examples/` に置けば `?url=/<名前>.glb` で読める）。
+  `--rooms-x` / `--rooms-z` / `--floors` / `--seed` で規模を変えられる。HLOD ビューアで構築 約 2.5 秒・深さ 9。
 
 ## HLOD PoC ビューア（examples/hlod）
 
