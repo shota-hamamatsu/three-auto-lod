@@ -1,4 +1,12 @@
-import { Group, Mesh, MeshStandardMaterial, PerspectiveCamera, SphereGeometry } from 'three';
+import {
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Raycaster,
+  SphereGeometry,
+  Vector3,
+} from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildHlod } from '../../src/hlod/buildHlod.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
@@ -143,5 +151,33 @@ describe('Hlod cross-fade', () => {
     const objects = new Set(hlod.fadeObjects());
     expect(objects.has(hlod.root.proxy!)).toBe(true);
     expect(hlod.root.originals.every((m) => objects.has(m))).toBe(true);
+  });
+});
+
+describe('Hlod raycast', () => {
+  it('hits each original mesh once and never a proxy, whatever is shown', async () => {
+    const root = new Group();
+    const material = new MeshStandardMaterial();
+    for (let i = 0; i < 16; i++) {
+      const mesh = new Mesh(new SphereGeometry(1, 16, 8), material);
+      mesh.position.set((i % 4) * 3, Math.floor(i / 4) * 3, 0);
+      mesh.name = `m${i}`;
+      root.add(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
+    const { hlod } = await buildHlod(root, { pool, maxMeshesPerLeaf: 4 });
+    pool.dispose();
+    hlod.updateMatrixWorld(true);
+
+    const camera = new PerspectiveCamera(50, 1, 0.01, 1e6);
+    for (const distance of [1e5, 5]) {
+      camera.position.set(3, 3, distance);
+      camera.updateMatrixWorld();
+      hlod.update(camera, 800, 0);
+      const raycaster = new Raycaster(new Vector3(3, 3, 100), new Vector3(0, 0, -1));
+      const hits = raycaster.intersectObject(hlod, true);
+      expect(hits).toHaveLength(1);
+      expect(hits[0]!.object.name).toBe('m5');
+    }
   });
 });

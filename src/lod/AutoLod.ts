@@ -1,5 +1,5 @@
 import { LOD, MathUtils, Vector3 } from 'three';
-import type { Camera, Object3D } from 'three';
+import type { Camera, Intersection, Object3D, Raycaster } from 'three';
 import { FadeController, fadeClock } from '../render/FadeController.js';
 
 /** Parameters for converting screen-space error into LoD switch distances. */
@@ -27,6 +27,10 @@ export function distanceFactor({
 
 const _cameraPosition = new Vector3();
 const _objectPosition = new Vector3();
+
+/** The own `raycast` of each level object, which is disabled while it is a level. */
+const levelRaycasts = new WeakMap<Object3D, Object3D['raycast']>();
+const noRaycast = (): void => undefined;
 
 /**
  * A `THREE.LOD` whose switch distances are derived from each level's geometric error.
@@ -106,6 +110,45 @@ export class AutoLod extends LOD {
   override dispose(): void {
     this.fader.dispose();
     super.dispose();
+  }
+
+  /**
+   * Adds a level like `THREE.LOD.addLevel`. The level object is no longer raycast on its own
+   * (see {@link raycast}); its `raycast` is restored by {@link removeLevel}.
+   */
+  override addLevel(object: Object3D, distance = 0, hysteresis = 0): this {
+    super.addLevel(object, distance, hysteresis);
+    if (!levelRaycasts.has(object)) {
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- called with `call(object)`
+      levelRaycasts.set(object, object.raycast);
+      object.raycast = noRaycast;
+    }
+    return this;
+  }
+
+  override removeLevel(distance: number): boolean {
+    const level = this.levels.find((l) => l.distance === distance);
+    const removed = super.removeLevel(distance);
+    if (removed && level) {
+      const raycast = levelRaycasts.get(level.object);
+      levelRaycasts.delete(level.object);
+      if (level.object.raycast === noRaycast) {
+        // Back to the prototype's method, or to the own one it had before.
+        delete (level.object as Partial<Object3D>).raycast;
+        if (raycast && level.object.raycast !== raycast) level.object.raycast = raycast;
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * Raycasts level 0 (the original shape) whatever level is shown, so a hit is reported once,
+   * with `object` set to the level 0 mesh (the original mesh). The other levels are not tested.
+   */
+  override raycast(raycaster: Raycaster, intersects: Intersection[]): void {
+    const object = this.levels[0]?.object;
+    if (!object || !object.layers.test(raycaster.layers)) return;
+    levelRaycasts.get(object)?.call(object, raycaster, intersects);
   }
 
   addErrorLevel(object: Object3D, error: number, hysteresis = 0): this {

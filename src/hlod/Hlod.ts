@@ -66,6 +66,7 @@ const _frustum = new Frustum();
 const _projScreen = new Matrix4();
 const _sphere = new Sphere();
 const _cameraPosition = new Vector3();
+const noRaycast = (): void => undefined;
 
 /**
  * Hierarchical LoD: shows, per region of the scene, either the original meshes or a merged
@@ -77,6 +78,9 @@ const _cameraPosition = new Vector3();
  * the outgoing and incoming meshes keep complementary pixels, so the scene stays opaque
  * and depth-correct (no sorting). Fading meshes temporarily use shared dithering clones of their
  * materials; the original materials are not modified.
+ *
+ * Raycasting tests the original meshes (clones of the input meshes) whatever is shown, so each
+ * hit is reported once with `object` set to an original mesh. Proxies are never hit.
  */
 export class Hlod extends Object3D {
   readonly isHlod = true;
@@ -133,6 +137,8 @@ export class Hlod extends Object3D {
       this.nodes.push(node);
       for (const proxy of [node.proxy, node.atlasProxy, node.bakedProxy]) {
         if (!proxy) continue;
+        // Raycasting tests the original meshes only (see the class comment).
+        proxy.raycast = noRaycast;
         this.proxiesGroup.add(proxy);
         this.meshes.push(proxy);
       }

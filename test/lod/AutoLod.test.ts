@@ -1,8 +1,11 @@
 import {
   BoxGeometry,
+  type Intersection,
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
+  Raycaster,
+  Vector3,
   type Material,
   type Object3D,
 } from 'three';
@@ -151,5 +154,60 @@ describe('AutoLod cross-fade', () => {
     at(d2 * 2, 0.5);
     lod.dispose();
     expect(lod.levels.some((l) => isFaded(l.object))).toBe(false);
+  });
+});
+
+describe('AutoLod raycast', () => {
+  const createBoxLod = (): AutoLod => {
+    const lod = new AutoLod()
+      .addErrorLevel(new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial()), 0)
+      .addErrorLevel(new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial()), 0.5);
+    lod
+      .add(new Mesh(new BoxGeometry(1, 1, 1)))
+      .children.at(-1)!
+      .position.set(10, 0, 0);
+    lod.updateMatrixWorld(true);
+    return lod;
+  };
+  const cast = (object: Object3D, x = 0): Intersection[] =>
+    // Off the face diagonal, so that a box face is hit once.
+    new Raycaster(new Vector3(x + 0.3, 0.2, 100), new Vector3(0, 0, -1)).intersectObject(
+      object,
+      true,
+    );
+
+  it('hits level 0 once, whatever level is shown', () => {
+    const lod = createBoxLod();
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 0, 1e6);
+    camera.updateMatrixWorld();
+    lod.update(camera, 0);
+    expect(lod.getCurrentLevel()).toBe(1);
+
+    const hits = cast(lod);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.object).toBe(lod.levels[0]!.object);
+    expect(hits[0]!.distance).toBeCloseTo(99); // the level 0 box (size 2)
+  });
+
+  it('still raycasts non-level children and respects layers', () => {
+    const lod = createBoxLod();
+    expect(cast(lod, 10)).toHaveLength(1);
+    const raycaster = new Raycaster(new Vector3(0, 0, 100), new Vector3(0, 0, -1));
+    raycaster.layers.set(1);
+    expect(raycaster.intersectObject(lod, true)).toHaveLength(0);
+  });
+
+  it('keeps working after clone and restores raycast on removeLevel', () => {
+    const lod = createBoxLod();
+    const clone = lod.clone();
+    clone.updateMatrixWorld(true);
+    expect(cast(clone)).toHaveLength(1);
+    expect(cast(clone)[0]!.object).toBe(clone.levels[0]!.object);
+
+    const level1 = lod.levels[1]!.object;
+    expect(lod.removeLevel(lod.levels[1]!.distance)).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(level1, 'raycast')).toBe(false);
+    expect(cast(level1)).toHaveLength(1);
   });
 });

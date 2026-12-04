@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Raycasting `AutoLod` and `Hlod` reports each hit once against the original shape. `AutoLod`
+  used to hit every level (and the level chosen by distance twice), and `Hlod` hit hidden
+  proxies and originals at every depth. Hits now have `object` set to the level 0 mesh /
+  original mesh.
 - `InstancedLod.frustumCulling` (default off): draws only the instances in view, recomputing the
   drawn set lazily with a margin (`cullingMargin`) so a moving camera does not rewrite the
   instance buffers every frame; `culledCount`. With 100 K instances viewed from inside the field,
