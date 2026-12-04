@@ -6,6 +6,9 @@
   used to hit every level (and the level chosen by distance twice), and `Hlod` hit hidden
   proxies and originals at every depth. Hits now have `object` set to the level 0 mesh /
   original mesh.
+- Cross-fade: moving clipping planes now also applies to fading meshes. The fade clones copied
+  the planes of `material.clippingPlanes` when created, so a mesh was clipped at the old position
+  while it faded.
 - `InstancedLod.frustumCulling` (default off): draws only the instances in view, recomputing the
   drawn set lazily with a margin (`cullingMargin`) so a moving camera does not rewrite the
   instance buffers every frame; `culledCount`. With 100 K instances viewed from inside the field,

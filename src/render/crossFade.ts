@@ -417,6 +417,9 @@ interface MeshMaterials {
 
 function createFadeClone(material: Material, spec: FadeSpec): Material {
   const clone = material.clone();
+  // `Material.copy` clones each plane, which would freeze moving clipping planes (e.g. a
+  // section view) in the cached clones. Share the array so the planes stay live.
+  clone.clippingPlanes = material.clippingPlanes;
   const baseCompile = material.onBeforeCompile.bind(material);
   const baseKey = material.customProgramCacheKey.bind(material);
   if (spec === 'instanced') {

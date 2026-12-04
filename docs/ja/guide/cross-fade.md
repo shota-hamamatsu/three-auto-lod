@@ -28,6 +28,9 @@ fadeMaterialCache.dispose();
 ```
 
 元マテリアルを `material.dispose()` した場合は、そのクローンは自動で破棄されます。
+
+クリッピング面はクローンと共有します。`material.clippingPlanes` の `Plane` を動かす（断面表示など）だけなら
+フェード中にも反映されます。配列自体を差し替えた場合だけ `fadeMaterialCache.dispose()` が必要です。
 :::
 
 ## シェーダの事前コンパイル

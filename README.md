@@ -159,7 +159,8 @@ materials) plus proxy meshes. Main options (`BuildHlodOptions`): `maxMeshesPerLe
 `AutoLod`, `InstancedLod` and `Hlod` have a `fadeDuration` (seconds, default 0.25; 0 switches instantly).
 Fading meshes temporarily use shared dithering clones of their materials; your materials are
 never modified. Clones are created from a material the first time it fades, so if you change a
-material afterwards (color, wireframe, ...), call `fadeMaterialCache.dispose()`.
+material afterwards (color, wireframe, ...), call `fadeMaterialCache.dispose()`. Clipping planes
+are shared with the clones, so moving them needs no call.
 
 Call `precompileFade(renderer, scene, camera)` after lights, fog and shadows are set up, since
 they affect the compiled programs. Shadow maps (`PCFShadowMap`, `BasicShadowMap`, `VSMShadowMap`)

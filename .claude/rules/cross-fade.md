@@ -29,6 +29,8 @@ paths:
   量子化し、元マテリアルごとに「段階 × 向き」= 30 個。フェードアウトは補数側から量子化する（`fadeLevel`）ので
   量子化後も相補的。元マテリアルが `dispose` されるとクローンも破棄。クローン作成後の元マテリアルの変更は
   反映されないので、変えたら `fadeMaterialCache.dispose()`（examples はマテリアル変更時にそうしている）。
+  - 例外: `clippingPlanes` は配列ごと共有する（`createFadeClone`）。`Material.copy` は `Plane` を 1 つずつ clone
+    するので、そのままだと断面表示などで動かした面がフェード中だけ古い位置になる。
 
 ## three.js の挙動による制約
 
