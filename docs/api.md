@@ -5,20 +5,20 @@ documented in its type definitions (TSDoc).
 
 ## Mesh LoD
 
-| Name                                                    | Description                                                                                     |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `buildLodAsync(root, options?)`                         | Simplifies in workers and replaces meshes with `AutoLod`. `Promise<BuildLodResult>`             |
-| `buildLod(root, options?)`                              | Synchronous version (call after `await initSimplifier()`)                                       |
-| `updateLodThresholds(root, camera, height, pixelError)` | Sets the switch distances of every `AutoLod` / `InstancedLod` / `BatchedLod` under `root`       |
-| `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`                           |
-| `isAutoLod(object)`                                     | Type guard                                                                                      |
-| `class InstancedLod extends Object3D`                   | Per-instance LoD of an `InstancedMesh`: `source`, `levels`, `getLevelAt(i)`, `setMatrixAt`, ... |
-| `isInstancedLod(object)`                                | Type guard                                                                                      |
-| `class BatchedLod extends Object3D`                     | Per-instance LoD of a `BatchedMesh`: `mesh`, `geometries`, `getLevelAt(id)`                     |
-| `isBatchedLod(object)`                                  | Type guard                                                                                      |
-| `distanceFactor({ fov, viewportHeight, pixelError })`   | Factor from error (world units) to switch distance                                              |
-| `exportLod(result)`                                     | Saves a build result (the generated levels) to an `ArrayBuffer`                                 |
-| `importLod(root, data, options?)`                       | Rebuilds the LoD from saved data without simplifying. `BuildLodResult`                          |
+| Name                                                    | Description                                                                                                       |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `buildLodAsync(root, options?)`                         | Simplifies in workers and replaces meshes with `AutoLod`. `Promise<BuildLodResult>`                               |
+| `buildLod(root, options?)`                              | Synchronous version (call after `await initSimplifier()`)                                                         |
+| `updateLodThresholds(root, camera, height, pixelError)` | Sets the switch distances of every `AutoLod` / `InstancedLod` / `BatchedLod` under `root`                         |
+| `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`                                             |
+| `isAutoLod(object)`                                     | Type guard                                                                                                        |
+| `class InstancedLod extends Object3D`                   | Per-instance LoD of an `InstancedMesh`: `source`, `levels`, `getLevelAt(i)`, `setMatrixAt`, `frustumCulling`, ... |
+| `isInstancedLod(object)`                                | Type guard                                                                                                        |
+| `class BatchedLod extends Object3D`                     | Per-instance LoD of a `BatchedMesh`: `mesh`, `geometries`, `getLevelAt(id)`                                       |
+| `isBatchedLod(object)`                                  | Type guard                                                                                                        |
+| `distanceFactor({ fov, viewportHeight, pixelError })`   | Factor from error (world units) to switch distance                                                                |
+| `exportLod(result)`                                     | Saves a build result (the generated levels) to an `ArrayBuffer`                                                   |
+| `importLod(root, data, options?)`                       | Rebuilds the LoD from saved data without simplifying. `BuildLodResult`                                            |
 
 Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lods`, `instancedLods`, `batchedLods`, `stats`),
 `BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions` (`inPlace`, `hysteresis`), `InstancedLodLevel`, `BatchedLodGeometry`

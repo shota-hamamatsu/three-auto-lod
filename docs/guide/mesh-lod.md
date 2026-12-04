@@ -97,6 +97,13 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // sets 
 - Move instances with `lod.setMatrixAt(i, matrix)` / `lod.setColorAt(i, color)`, or change
   `source` directly and set `needsUpdate = true`.
 - `lod.getLevelAt(i)` (level of instance i), `lod.isFading` / `lod.fadingCount`, `lod.fadeDuration`.
+- `lod.frustumCulling = true` draws only the instances in view (tested with the geometry's bounding
+  sphere scaled by the instance), which helps a lot when most instances are off-screen
+  ([Performance](../logic/performance#many-instances)). It is off by default because shadow passes
+  do not call `update`: with it on, instances outside the camera's view cast no shadows. The drawn
+  set includes instances within `lod.cullingMargin` (default 0.2, a fraction of the distance) of
+  the view and is recomputed only when needed, so a moving camera does not rewrite the instance
+  buffers every frame. Culled instances switch levels without a fade; `lod.culledCount`.
 - To change a level's material, assign `lod.levels[i].material` (`levels[i].object.material` is
   swapped for fade clones while instances fade).
 - Raycasting tests the original instances (level 0 shape); `instanceId` is the original index.

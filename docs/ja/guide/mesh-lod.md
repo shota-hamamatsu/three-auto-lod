@@ -96,6 +96,13 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // 3 種
 - インスタンスを動かすときは `lod.setMatrixAt(i, matrix)` / `lod.setColorAt(i, color)` を使うか、
   `source` を直接変えて `needsUpdate = true` にします。
 - `lod.getLevelAt(i)`（インスタンス i のレベル）、`lod.isFading` / `lod.fadingCount`、`lod.fadeDuration`。
+- `lod.frustumCulling = true` にすると視野内のインスタンスだけを描きます（ジオメトリのバウンディングスフィアを
+  インスタンスの拡大率で拡大して判定）。インスタンスの大半が画面外にあるときに大きく効きます
+  （[計測結果](../logic/performance#多数のインスタンス)）。シャドウパスは `update` を呼ばないので既定は off です。
+  on にするとカメラの視野外のインスタンスは影を落としません。描くのは視野から `lod.cullingMargin`
+  （既定 0.2, 距離に対する比）以内のインスタンスで、必要なときだけ計算し直すので、カメラが動いても毎フレーム
+  インスタンスのバッファを書き直すことはありません。カリング中のインスタンスはフェードせずに切り替わります。
+  `lod.culledCount`。
 - レベルのマテリアルを変えるときは `lod.levels[i].material` に入れます（`levels[i].object.material` は
   フェード中にクローンへ差し替わるため）。
 - レイキャストは元のインスタンス（レベル 0 の形状）に対して行い、`instanceId` は元のインデックスです。

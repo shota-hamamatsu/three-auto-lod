@@ -1,6 +1,7 @@
 import {
   BufferGeometry,
   DynamicDrawUsage,
+  Frustum,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
@@ -31,6 +32,10 @@ const _camera = new Vector3();
 const _inverse = new Matrix4();
 const _matrix = new Matrix4();
 const _scale = new Vector3();
+const _center = new Vector3();
+const _frustum = new Frustum();
+/** Frustum planes in the local space of the `InstancedLod`: (nx, ny, nz, constant) x 6. */
+const _planes = new Float32Array(24);
 
 /**
  * LoD for an `InstancedMesh`: the level is chosen per instance (by its distance and scale,
@@ -42,6 +47,7 @@ const _scale = new Vector3();
  * or on `source` directly followed by `needsUpdate = true` on its attribute.
  *
  * Like `THREE.LOD`, renderers call {@link update} while rendering (`autoUpdate`).
+ * With {@link frustumCulling}, instances outside the view are not drawn.
  */
 export class InstancedLod extends Object3D {
   readonly isInstancedLod = true;
@@ -56,6 +62,23 @@ export class InstancedLod extends Object3D {
   fadeDuration = 0.25;
   /** The original instanced mesh: instance data, material, geometry (level 0). */
   source: InstancedMesh;
+  /**
+   * Draws only the instances in the view of the camera passed to {@link update} (tested with the
+   * source geometry's bounding sphere scaled by the instance). Off by default: shadow passes do
+   * not call `update`, so instances outside the view would also stop casting shadows into it.
+   *
+   * Culling is lazy: the drawn set includes the instances within {@link cullingMargin} of the
+   * view, and is recomputed only when an instance that is not drawn comes into view or a drawn
+   * one gets twice the margin away from it, so the instance buffers are not rewritten on every
+   * frame of a camera rotation. An instance outside
+   * the view switches levels without a cross-fade, and a fade ends when its instance is culled.
+   */
+  frustumCulling = false;
+  /**
+   * Margin of {@link frustumCulling}, as a fraction of each instance's distance from the camera
+   * (roughly an angle in radians). Larger values redraw less often but draw more instances.
+   */
+  cullingMargin = 0.2;
 
   private selected = new Uint8Array(0);
   /** Level fading out per instance, or -1. */
@@ -70,6 +93,17 @@ export class InstancedLod extends Object3D {
   private lastTime: number | null = null;
   private fadingInstances = 0;
   private needsRebuild = true;
+  /** 1 for instances not drawn by {@link frustumCulling}. */
+  private culled = new Uint8Array(0);
+  private culledInstances = 0;
+  /** Bounding sphere center (local) and radius per instance. */
+  private centers = new Float32Array(0);
+  private radii = new Float32Array(0);
+  private cullingActive = false;
+  private cullingMarginUsed = -1;
+  /** Local-to-clip matrix of the last culling check (skipped while it is unchanged). */
+  private readonly cullingView = new Matrix4().makeScale(0, 0, 0);
+  private needsCulling = true;
 
   /**
    * @param source The instanced mesh (its geometry is level 0). Not modified, except that it
@@ -103,6 +137,11 @@ export class InstancedLod extends Object3D {
   /** Number of instances that are being cross-faded. */
   get fadingCount(): number {
     return this.fadingInstances;
+  }
+
+  /** Number of instances not drawn because of {@link frustumCulling}. */
+  get culledCount(): number {
+    return this.culledInstances;
   }
 
   /** The selected level of instance `index`. */
@@ -204,8 +243,9 @@ export class InstancedLod extends Object3D {
     // Distances in world units (thresholds include the world scale, see updateThresholds).
     const distanceScale = this.matrixWorld.getMaxScaleOnAxis() / (camera.zoom ?? 1);
 
-    const { selected, previous, progress, positions, scales } = this;
-    let changed = this.needsRebuild;
+    let changed = this.updateCulling(camera, cx, cy, cz) || this.needsRebuild;
+
+    const { selected, previous, progress, positions, scales, culled } = this;
     let fading = 0;
     for (let i = 0; i < n; i++) {
       const dx = (positions[i * 3] as number) - cx;
@@ -223,11 +263,13 @@ export class InstancedLod extends Object3D {
         if (distance < levelDistance) break;
       }
       const next = l - 1;
+      // Instances that are not drawn switch without a fade (and need no rebuild).
+      const hidden = culled[i] === 1;
 
       if (next !== current) {
-        changed = true;
+        if (!hidden) changed = true;
         selected[i] = next;
-        if (step === Infinity) {
+        if (step === Infinity || hidden) {
           previous[i] = -1;
           progress[i] = 1;
         } else if (previous[i] === next) {
@@ -241,7 +283,7 @@ export class InstancedLod extends Object3D {
       }
       if ((previous[i] as number) >= 0) {
         changed = true;
-        const p = (progress[i] as number) + step;
+        const p = hidden ? 1 : (progress[i] as number) + step;
         if (p >= 1) {
           progress[i] = 1;
           previous[i] = -1;
@@ -287,6 +329,8 @@ export class InstancedLod extends Object3D {
     this.levelErrors = [];
     this.fadeDuration = source.fadeDuration;
     this.autoUpdate = source.autoUpdate;
+    this.frustumCulling = source.frustumCulling;
+    this.cullingMargin = source.cullingMargin;
     for (const [i, level] of source.levels.entries()) {
       const geometry = i === 0 ? this.source.geometry : level.object.geometry;
       this.addInstancedLevel(geometry, source.levelErrors[i] ?? 0, level.hysteresis);
@@ -302,6 +346,74 @@ export class InstancedLod extends Object3D {
     return this;
   }
 
+  /**
+   * Updates which instances are culled (see {@link frustumCulling}).
+   * @param cx Camera position in local space.
+   * @returns Whether the culled set changed.
+   */
+  private updateCulling(camera: Camera, cx: number, cy: number, cz: number): boolean {
+    const culled = this.culled;
+    const n = this.source.count;
+    if (!this.frustumCulling) {
+      if (!this.cullingActive) return false;
+      this.cullingActive = false;
+      culled.fill(0);
+      this.culledInstances = 0;
+      return true;
+    }
+    const margin = this.cullingMargin;
+    if (!this.cullingActive || margin !== this.cullingMarginUsed) {
+      this.cullingActive = true;
+      this.cullingMarginUsed = margin;
+      this.needsCulling = true;
+    }
+
+    _matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _matrix.multiply(this.matrixWorld);
+    if (!this.needsCulling && _matrix.equals(this.cullingView)) return false;
+    this.cullingView.copy(_matrix);
+    _frustum.setFromProjectionMatrix(_matrix, camera.coordinateSystem, camera.reversedDepth);
+    // The planes are normalized in local space: distances are in local units.
+    _frustum.planes.forEach((plane, p) => {
+      _planes[p * 4] = plane.normal.x;
+      _planes[p * 4 + 1] = plane.normal.y;
+      _planes[p * 4 + 2] = plane.normal.z;
+      _planes[p * 4 + 3] = plane.constant;
+    });
+    const { centers, radii } = this;
+
+    const distanceTo = (i: number): number => {
+      const dx = (centers[i * 3] as number) - cx;
+      const dy = (centers[i * 3 + 1] as number) - cy;
+      const dz = (centers[i * 3 + 2] as number) - cz;
+      return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    // Lazy: recompute only when an instance that is not drawn comes into view, or a drawn one
+    // is twice the margin away from it.
+    let recompute = this.needsCulling;
+    for (let i = 0; i < n && !recompute; i++) {
+      const radius = radii[i] as number;
+      if (culled[i] === 1) recompute = inFrustum(centers, i, radius);
+      else recompute = !inFrustum(centers, i, radius + 2 * margin * distanceTo(i));
+    }
+    if (!recompute) return false;
+    this.needsCulling = false;
+
+    let changed = false;
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+      const out = inFrustum(centers, i, (radii[i] as number) + margin * distanceTo(i)) ? 0 : 1;
+      if (out !== culled[i]) {
+        culled[i] = out;
+        changed = true;
+      }
+      count += out;
+    }
+    this.culledInstances = count;
+    return changed;
+  }
+
   /** Re-reads instance positions / scales when the source's instances changed. */
   private refreshInstances(): void {
     const source = this.source;
@@ -313,6 +425,10 @@ export class InstancedLod extends Object3D {
       this.progress = new Float32Array(capacity).fill(1);
       this.positions = new Float32Array(capacity * 3);
       this.scales = new Float32Array(capacity);
+      this.culled = new Uint8Array(capacity);
+      this.culledInstances = 0;
+      this.centers = new Float32Array(capacity * 3);
+      this.radii = new Float32Array(capacity);
       this.matrixVersion = -1;
     }
     const colorVersion = source.instanceColor?.version ?? -1;
@@ -324,18 +440,29 @@ export class InstancedLod extends Object3D {
     this.matrixVersion = matrices.version;
     this.lastCount = source.count;
     this.needsRebuild = true;
+    this.needsCulling = true;
 
+    // The renderer culls each level with one sphere around all instances (the level-0 geometry
+    // bounds them all); computing it also computes the geometry's sphere.
+    source.computeBoundingSphere();
+    source.computeBoundingBox();
+    const sphere = source.geometry.boundingSphere;
+    const radius = sphere?.radius ?? 0;
     for (let i = 0; i < capacity; i++) {
       _matrix.fromArray(matrices.array, i * 16);
       this.positions[i * 3] = _matrix.elements[12];
       this.positions[i * 3 + 1] = _matrix.elements[13];
       this.positions[i * 3 + 2] = _matrix.elements[14];
       _scale.setFromMatrixScale(_matrix);
-      this.scales[i] = Math.max(_scale.x, _scale.y, _scale.z);
+      const scale = Math.max(_scale.x, _scale.y, _scale.z);
+      this.scales[i] = scale;
+      if (sphere) _center.copy(sphere.center).applyMatrix4(_matrix);
+      else _center.set(0, 0, 0).applyMatrix4(_matrix);
+      this.centers[i * 3] = _center.x;
+      this.centers[i * 3 + 1] = _center.y;
+      this.centers[i * 3 + 2] = _center.z;
+      this.radii[i] = radius * scale;
     }
-    // Culling uses one sphere around all instances (the level-0 geometry bounds them all).
-    source.computeBoundingSphere();
-    source.computeBoundingBox();
     for (const level of this.levels) {
       level.object.boundingSphere = source.boundingSphere;
       level.object.boundingBox = source.boundingBox;
@@ -375,6 +502,7 @@ export class InstancedLod extends Object3D {
     };
 
     for (let i = 0; i < source.count; i++) {
+      if (this.culled[i] === 1) continue;
       const previous = this.previous[i] as number;
       const p = previous >= 0 ? (this.progress[i] as number) : 1;
       push(this.selected[i] as number, i, p, 1);
@@ -391,6 +519,22 @@ export class InstancedLod extends Object3D {
       setLevelMaterials(levels[l] as InstancedLodLevel, source, fadingLevel[l] === true);
     });
   }
+}
+
+/** Whether the sphere of instance `i` (center in `centers`) intersects the frustum `_planes`. */
+function inFrustum(centers: Float32Array, i: number, radius: number): boolean {
+  const x = centers[i * 3] as number;
+  const y = centers[i * 3 + 1] as number;
+  const z = centers[i * 3 + 2] as number;
+  for (let p = 0; p < 24; p += 4) {
+    const d =
+      (_planes[p] as number) * x +
+      (_planes[p + 1] as number) * y +
+      (_planes[p + 2] as number) * z +
+      (_planes[p + 3] as number);
+    if (d < -radius) return false;
+  }
+  return true;
 }
 
 /** Shows the level's materials, or their instanced fade clones while instances fade. */

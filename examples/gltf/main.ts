@@ -56,6 +56,7 @@ const params = {
   lodEnabled: true,
   pixelError: 2,
   fadeDuration: 0.25,
+  cullInstances: false,
   precompileFade: true,
   shadows: false,
   ratios: '0.5, 0.25, 0.1, 0.03',
@@ -318,7 +319,7 @@ function layoutGrids(): void {
     if (isInstancedLod(o)) instancedLods.push(o);
     if (isBatchedLod(o)) batchedLods.push(o);
   });
-  applyFadeDuration();
+  applyLodSettings();
 
   camera.far = Math.max(1000, spacing * n * 20);
   camera.updateProjectionMatrix();
@@ -398,8 +399,9 @@ function applyVisibility(): void {
   lodGrid.visible = params.lodEnabled;
 }
 
-function applyFadeDuration(): void {
+function applyLodSettings(): void {
   for (const lod of [...gridLods, ...instancedLods]) lod.fadeDuration = params.fadeDuration;
+  for (const lod of instancedLods) lod.frustumCulling = params.cullInstances;
 }
 
 function updateThresholds(): void {
@@ -515,6 +517,7 @@ function updateHud(): void {
   const fading =
     gridLods.filter((l) => l.isFading).length +
     instancedLods.reduce((sum, l) => sum + l.fadingCount, 0);
+  const culled = instancedLods.reduce((sum, l) => sum + l.culledCount, 0);
 
   const info = renderer.info.render as { triangles: number; calls?: number; drawCalls?: number };
   hud.textContent = [
@@ -536,6 +539,7 @@ function updateHud(): void {
     '',
     `rendered: ${fmt(info.triangles)} tris, ${info.calls ?? info.drawCalls ?? 0} calls`,
     `LoD in use: ${distribution.map((c, i) => `L${i}=${c}`).join(' ')}  (fading: ${fading})`,
+    ...(instancedLods.length > 0 ? [`instances culled: ${culled}`] : []),
   ].join('\n');
 }
 
@@ -547,7 +551,8 @@ const gui = new GUI();
 gui.add(params, 'openFile').name('Open .glb ...');
 gui.add(params, 'lodEnabled').name('LoD enabled').onChange(applyVisibility);
 gui.add(params, 'pixelError', 0.25, 32, 0.25).name('pixel error').onChange(updateThresholds);
-gui.add(params, 'fadeDuration', 0, 2, 0.05).name('cross-fade (s)').onChange(applyFadeDuration);
+gui.add(params, 'fadeDuration', 0, 2, 0.05).name('cross-fade (s)').onChange(applyLodSettings);
+gui.add(params, 'cullInstances').name('cull instances (InstancedMesh)').onChange(applyLodSettings);
 gui
   .add(params, 'precompileFade')
   .name('precompile fade shaders (next build)')
