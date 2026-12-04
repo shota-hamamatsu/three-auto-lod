@@ -4,7 +4,7 @@
 
 - `WebGPURenderer` では、メッシュ LoD（`AutoLod` / `InstancedLod` / `BatchedLod`）の切り替えと
   クロスフェード（`enableWebGPUFade()`）を確認しています。HLOD は WebGPU では確認していません
-  （[WebGPU](/guide/webgpu)）。`precompileFade` は WebGPU では影用のマテリアルを扱いません。
+  （[WebGPU](/ja/guide/webgpu)）。`precompileFade` は WebGPU では影用のマテリアルを扱いません。
 - `SkinnedMesh`・モーフターゲットを持つメッシュは LoD / HLOD の対象外です（そのまま残ります）。
   `InstancedMesh`・`BatchedMesh` はメッシュ LoD の対象ですが、HLOD では対象外です。
 - `BatchedMesh` の LoD はフェードせず即時に切り替わります。ジオメトリを削除した跡のある `BatchedMesh` と、

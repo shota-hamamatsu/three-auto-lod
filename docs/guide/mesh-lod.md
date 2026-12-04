@@ -144,4 +144,4 @@ The synchronous and worker versions share the same planning and applying code, s
 ## Choosing pixelError
 
 meshoptimizer's error is a **geometric error**, so shading changes (faceted surfaces) tend to be underestimated.
-Start tuning at 1–2 px. See [Screen-space error](/en/logic/screen-space-error) for how it works.
+Start tuning at 1–2 px. See [Screen-space error](/logic/screen-space-error) for how it works.

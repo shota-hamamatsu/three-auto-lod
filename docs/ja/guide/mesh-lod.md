@@ -143,4 +143,4 @@ const { root } = buildLod(object);
 ## pixelError の目安
 
 meshoptimizer の誤差は **幾何的な誤差** なので、シェーディングの変化（面の角張り）は過小評価されがちです。
-まずは 1〜2 px から調整してください。仕組みは [画面上の誤差と切り替え距離](/logic/screen-space-error) を参照。
+まずは 1〜2 px から調整してください。仕組みは [画面上の誤差と切り替え距離](/ja/logic/screen-space-error) を参照。

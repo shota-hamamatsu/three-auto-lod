@@ -4,7 +4,7 @@
 
 - On `WebGPURenderer`, mesh LoD switching (`AutoLod` / `InstancedLod` / `BatchedLod`) and
   cross-fades (`enableWebGPUFade()`) are tested; HLOD is not tested on WebGPU
-  ([WebGPU](/en/guide/webgpu)). On WebGPU, `precompileFade` does not handle shadow materials.
+  ([WebGPU](/guide/webgpu)). On WebGPU, `precompileFade` does not handle shadow materials.
 - A `BatchedMesh` LoD switches instantly (no fade). A `BatchedMesh` with deleted geometries or a
   material array is skipped.
 - An `InstancedLod` keeps a matrix (and color) buffer of the full instance count per level, and

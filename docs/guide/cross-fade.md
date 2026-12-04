@@ -96,4 +96,4 @@ fadeClock.now = () => myTime;
 
 `Hlod.update(camera, height, time)` also takes the time as an argument.
 
-See [Cross-fade and shadows](/en/logic/cross-fade) for how it works.
+See [Cross-fade and shadows](/logic/cross-fade) for how it works.

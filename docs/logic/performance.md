@@ -106,7 +106,7 @@ adds 60 shadow materials.
 
 ## Loading saved data
 
-Data saved with `exportLod` / `exportHlod`, loaded with `importLod` / `importHlod` ([Saving and cancelling](/en/guide/saving)).
+Data saved with `exportLod` / `exportHlod`, loaded with `importLod` / `importHlod` ([Saving and cancelling](/guide/saving)).
 Indices, errors and selections match the build.
 
 | Target                                       | Build              | From saved data | Saved data (gzipped) |

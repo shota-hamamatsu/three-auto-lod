@@ -94,4 +94,4 @@ fadeClock.now = () => myTime;
 
 `Hlod.update(camera, height, time)` は時刻を引数でも受け取れます。
 
-仕組みは [クロスフェードと影](/logic/cross-fade) を参照してください。
+仕組みは [クロスフェードと影](/ja/logic/cross-fade) を参照してください。

@@ -90,4 +90,4 @@ into one value. Materials that cannot be baked keep their own group (draw call) 
 The texture atlas (`textureAtlas`) takes the `map` of bakeable materials that is sRGB, uses the first UV set and has
 no texture transform (offset / repeat / rotation). Other textures keep their own draw call in the textured proxy.
 
-See [Building and selecting HLOD](/en/logic/hlod) for how it works.
+See [Building and selecting HLOD](/logic/hlod) for how it works.

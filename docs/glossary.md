@@ -4,15 +4,15 @@ Terms used in this documentation and in the code.
 
 ## LoD and error
 
-| Term                              | Meaning                                                                                                                                                                  |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| LoD (Level of Detail)             | Switching between shapes of different detail by distance. In this library, discrete per-mesh LoD (`AutoLod`)                                                             |
-| Level                             | One step of an LoD. Level 0 is the original mesh; higher numbers are coarser                                                                                             |
-| Geometric error                   | How far a simplified shape deviates from the original. The value meshoptimizer returns, **in local units** (`levelErrors`, `HlodNode.error`)                             |
-| Screen-space error / `pixelError` | The size of the geometric error projected on screen (px). A coarser level is used from the distance where this drops to `pixelError` or below                            |
-| Distance factor k                 | The value of `distanceFactor()`. Geometric error × k is the distance at which that error appears as `pixelError` px ([Screen-space error](/en/logic/screen-space-error)) |
-| Hysteresis                        | Extra margin given only to the displayed level so that levels do not flip back and forth near a switch distance (`hysteresis` of `THREE.LOD`)                            |
-| Ratio                             | The target triangle count of each mesh LoD level, relative to the original (`ratios`)                                                                                    |
+| Term                              | Meaning                                                                                                                                                               |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| LoD (Level of Detail)             | Switching between shapes of different detail by distance. In this library, discrete per-mesh LoD (`AutoLod`)                                                          |
+| Level                             | One step of an LoD. Level 0 is the original mesh; higher numbers are coarser                                                                                          |
+| Geometric error                   | How far a simplified shape deviates from the original. The value meshoptimizer returns, **in local units** (`levelErrors`, `HlodNode.error`)                          |
+| Screen-space error / `pixelError` | The size of the geometric error projected on screen (px). A coarser level is used from the distance where this drops to `pixelError` or below                         |
+| Distance factor k                 | The value of `distanceFactor()`. Geometric error × k is the distance at which that error appears as `pixelError` px ([Screen-space error](/logic/screen-space-error)) |
+| Hysteresis                        | Extra margin given only to the displayed level so that levels do not flip back and forth near a switch distance (`hysteresis` of `THREE.LOD`)                         |
+| Ratio                             | The target triangle count of each mesh LoD level, relative to the original (`ratios`)                                                                                 |
 
 ## Simplification and workers
 

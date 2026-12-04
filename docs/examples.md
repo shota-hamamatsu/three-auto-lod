@@ -21,7 +21,7 @@ The demos use WebGL and Web Workers. If the embedded view is too small, use "Ope
 
 <iframe class="example-frame" :src="withBase('/examples/gltf/')" title="glTF LoD viewer" loading="lazy"></iframe>
 
-A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
+A demo of per-mesh LoD ([Mesh LoD](/guide/mesh-lod)).
 
 - On start it generates a high-poly sample scene and loads it through GLTFExporter → GLTFLoader.
 - Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression supported).
@@ -29,8 +29,8 @@ A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
 - GUI: LoD on/off, pixel error, cross-fade duration, precompiling the fade materials, coloring by level,
   wireframe, shadows, using workers, simplification ratios, grid copies, how the grid is drawn
   (copies / `InstancedMesh` / `BatchedMesh`; the latter two get per-instance LoD), the renderer
-  (WebGL / WebGPU; reloads with `?renderer=webgpu`, [WebGPU](/en/guide/webgpu)), rebuild,
-  saving and reusing build results (IndexedDB, [Saving and cancelling](/en/guide/saving)), clearing the saved data.
+  (WebGL / WebGPU; reloads with `?renderer=webgpu`, [WebGPU](/guide/webgpu)), rebuild,
+  saving and reusing build results (IndexedDB, [Saving and cancelling](/guide/saving)), clearing the saved data.
   Changing a setting during a rebuild cancels the previous build.
 - Bottom left: build time and where it ran, main-thread blocking during the build (Long Tasks), the
   precompile result, triangles per level, triangles / draw calls actually drawn, the distribution of levels in use
@@ -42,7 +42,7 @@ A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
 
 <iframe class="example-frame" :src="withBase('/examples/hlod/')" title="HLOD viewer" loading="lazy"></iframe>
 
-A demo of HLOD ([HLOD](/en/guide/hlod)).
+A demo of HLOD ([HLOD](/guide/hlod)).
 
 - On start it generates a city (buildings, roofs, trees) and builds an HLOD. It can also load a `.glb`, or `?url=<URL>`.
 - GUI: HLOD on/off, pixel error, cross-fade duration, precompile, coloring by depth (originals are white),

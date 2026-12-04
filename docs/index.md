@@ -15,27 +15,27 @@ hero:
   actions:
     - theme: brand
       text: Getting started
-      link: /en/guide/getting-started
+      link: /guide/getting-started
     - theme: alt
       text: How it works
-      link: /en/logic/overview
+      link: /logic/overview
     - theme: alt
       text: Examples
-      link: /en/examples
+      link: /examples
 
 features:
   - title: Per-mesh LoD
     details: buildLodAsync replaces meshes with AutoLod (a THREE.LOD subclass). Switch distances are computed from how many pixels the simplification would be off on screen.
-    link: /en/guide/mesh-lod
+    link: /guide/mesh-lod
   - title: HLOD
     details: For scenes with many small meshes, such as cities, distant regions are drawn as a single merged and simplified proxy, which also cuts draw calls. Simple materials are baked into vertex colors.
-    link: /en/guide/hlod
+    link: /guide/hlod
   - title: Dithered cross-fade
     details: Level switches are blended with complementary screen-door dithering. Materials stay opaque with no sorting, shadows fade along, and the shaders can be precompiled.
-    link: /en/guide/cross-fade
+    link: /guide/cross-fade
   - title: Keeps the main thread free
     details: Simplification with meshoptimizer and attribute preparation run in a worker pool. Large geometries split their levels across several workers.
-    link: /en/logic/simplification
+    link: /logic/simplification
 ---
 
 <script setup>
@@ -61,4 +61,4 @@ scene.add(root);
 updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 ```
 
-See [Getting started](/en/guide/getting-started) for details and [How it works](/en/logic/overview) for the internals.
+See [Getting started](/guide/getting-started) for details and [How it works](/logic/overview) for the internals.

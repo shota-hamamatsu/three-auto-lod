@@ -89,4 +89,4 @@ roughness / metalness はマップ（`roughnessMap` / `metalnessMap`）の平均
 テクスチャ変換（offset / repeat / rotation）がないものです。それ以外のテクスチャは、テクスチャ版の proxy で
 自分の draw call を持ちます。
 
-仕組みは [HLOD の構築と選択](/logic/hlod) を参照してください。
+仕組みは [HLOD の構築と選択](/ja/logic/hlod) を参照してください。

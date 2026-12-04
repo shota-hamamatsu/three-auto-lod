@@ -15,27 +15,27 @@ hero:
   actions:
     - theme: brand
       text: はじめに
-      link: /guide/getting-started
+      link: /ja/guide/getting-started
     - theme: alt
       text: ロジック解説
-      link: /logic/overview
+      link: /ja/logic/overview
     - theme: alt
       text: Examples
-      link: /examples
+      link: /ja/examples
 
 features:
   - title: メッシュ単位の LoD
     details: buildLodAsync でメッシュを AutoLod（THREE.LOD のサブクラス）に置き換えます。切り替え距離は「画面上で何 px ずれるか」から計算します。
-    link: /guide/mesh-lod
+    link: /ja/guide/mesh-lod
   - title: HLOD
     details: 小さなメッシュが大量にある街並みなどでは、遠くの領域を結合・簡略化した proxy 1 つで描き、draw call も減らします。単純なマテリアルは頂点カラーに焼き込みます。
-    link: /guide/hlod
+    link: /ja/guide/hlod
   - title: ディザによるクロスフェード
     details: レベルの切り替えをスクリーンドア（ディザ）で相補的に混ぜます。不透明のままでソート不要、影も一緒にフェードします。シェーダは事前コンパイルできます。
-    link: /guide/cross-fade
+    link: /ja/guide/cross-fade
   - title: メインスレッドを止めない
     details: meshoptimizer による簡略化と属性の準備は Worker プールで行います。大きなジオメトリはレベルごとに複数の Worker に分けます。
-    link: /logic/simplification
+    link: /ja/logic/simplification
 ---
 
 <script setup>
@@ -61,4 +61,4 @@ scene.add(root);
 updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 ```
 
-詳しくは [はじめに](/guide/getting-started) を、仕組みは [ロジック解説](/logic/overview) を参照してください。
+詳しくは [はじめに](/ja/guide/getting-started) を、仕組みは [ロジック解説](/ja/logic/overview) を参照してください。

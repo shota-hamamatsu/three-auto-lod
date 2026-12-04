@@ -13,7 +13,7 @@ paths:
   - **2.0.0-alpha.21 に固定**（`^` なし）。1.6.4 は Vite 5 / esbuild 0.21 に依存し、開発サーバの脆弱性
     （`npm audit` で high 1 / moderate 2）が 1.x では直らないため上げた。設定・テーマの変更は不要だった。
     alpha を上げるときは `docs:build` と日英ページ・examples の埋め込み・検索を確認する。安定版が出たら移る。
-- i18n は VitePress の `locales`。日本語が root（`/`）、英語が `/en/`（`docs/en/`）。ナビ・サイドバー・UI の文言は
+- i18n は VitePress の `locales`。英語が root（`/`, `docs/`）、日本語が `/ja/`（`docs/ja/`）。サイトを開くと英語が表示される。ナビ・サイドバー・UI の文言は
   ロケールごとに `config.mts` で持つ（ローカル検索は自動でロケール別になる）。
 - ページ固有の CSS は Markdown の `<style>` に書かず `docs/.vitepress/theme/custom.css` に置く（両言語のページで共有するため）。
 - `.github/workflows/docs.yml` が main への push でビルドして GitHub Pages に公開する
@@ -38,7 +38,7 @@ paths:
   ドット絵のように拡大して見せたい画像は `{.pixelated}` を付ける。
 - 図は手書きの SVG。ダークモードでも読めるよう、背景（`#f8fafc` の角丸矩形）を SVG 自身に持たせる。
 - SVG は XML なので、文字の `<` / `&` は `&lt;` / `&amp;` にする（しないと画像全体が表示されない）。
-- 文字を含む図は言語ごとに持つ: `x.svg`（日本語）と `x.en.svg`（英語）。英語ページは `.en.svg` を参照する。
+- 文字を含む図は言語ごとに持つ: `x.svg`（日本語）と `x.en.svg`（英語）。英語ページ（`docs/`）は `.en.svg` を参照する。
   図を直したら両方を直し、英語は文字が長くなるのではみ出していないか表示で確認する。
   スクリーンショットは文字を写さないので共通。
 - `dither.svg` / `dither.en.svg` はシェーダと同じノイズ式から `node scripts/make-dither-figure.js` で生成する。手で編集しない。

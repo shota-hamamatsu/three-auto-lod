@@ -21,7 +21,7 @@ import { withBase } from 'vitepress';
 
 <iframe class="example-frame" :src="withBase('/examples/gltf/')" title="glTF LoD viewer" loading="lazy"></iframe>
 
-メッシュ単位の LoD（[メッシュ LoD](/guide/mesh-lod)）のデモです。
+メッシュ単位の LoD（[メッシュ LoD](/ja/guide/mesh-lod)）のデモです。
 
 - 起動時に高ポリゴンのサンプルシーンを生成し、GLTFExporter → GLTFLoader を通して読み込みます。
 - `.glb` をファイル選択またはドラッグ＆ドロップで差し替えられます（Draco / meshopt 圧縮にも対応）。
@@ -29,8 +29,8 @@ import { withBase } from 'vitepress';
 - GUI: LoD の on/off、pixel error、クロスフェード時間、フェード用マテリアルの事前コンパイル、レベル別の色分け、
   ワイヤーフレーム、影、Worker 使用の切り替え、簡略化率、グリッド複製数、グリッドの描き方
   （コピー / `InstancedMesh` / `BatchedMesh`。後の 2 つはインスタンスごとの LoD になる）、
-  レンダラ（WebGL / WebGPU。`?renderer=webgpu` で再読み込み, [WebGPU](/guide/webgpu)）、再ビルド、
-  ビルド結果の保存と再利用（IndexedDB, [保存と中断](/guide/saving)）、保存データの削除。
+  レンダラ（WebGL / WebGPU。`?renderer=webgpu` で再読み込み, [WebGPU](/ja/guide/webgpu)）、再ビルド、
+  ビルド結果の保存と再利用（IndexedDB, [保存と中断](/ja/guide/saving)）、保存データの削除。
   再ビルド中に設定を変えると、前のビルドは中断されます。
 - 左下: ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task）、事前コンパイルの結果、
   レベル別の三角形数、実際に描かれた三角形数 / draw call、使用中のレベルの分布（インスタンス単位）と
@@ -42,7 +42,7 @@ import { withBase } from 'vitepress';
 
 <iframe class="example-frame" :src="withBase('/examples/hlod/')" title="HLOD viewer" loading="lazy"></iframe>
 
-HLOD（[HLOD](/guide/hlod)）のデモです。
+HLOD（[HLOD](/ja/guide/hlod)）のデモです。
 
 - 起動時に街（建物・屋根・木）を生成して HLOD を構築します。`.glb` の読み込みや `?url=<URL>` もできます。
 - GUI: HLOD の on/off、pixel error、クロスフェード時間、事前コンパイル、深さ別の色分け（元メッシュは白）、

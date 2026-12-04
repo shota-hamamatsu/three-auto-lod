@@ -58,4 +58,4 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera));
 - [Mesh LoD](./mesh-lod) / [HLOD](./hlod): usage and options in detail
 - [Cross-fade](./cross-fade): how switches look, shadows, precompiling
 - [Bundlers and workers](./bundlers): environments other than Vite / webpack
-- [How it works](/en/logic/overview): what happens inside
+- [How it works](/logic/overview): what happens inside

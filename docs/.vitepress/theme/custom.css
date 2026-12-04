@@ -20,7 +20,7 @@
   width: 100%;
 }
 
-/* Home page (docs/index.md, docs/en/index.md): the home components are laid out for a full-width
+/* Home page (docs/index.md, docs/ja/index.md): the home components are laid out for a full-width
    page; fit them into the doc column. */
 .home-top .VPHero {
   padding: 8px 0 32px !important;
@@ -37,7 +37,7 @@
   max-width: none;
 }
 
-/* Embedded examples (docs/examples.md, docs/en/examples.md). */
+/* Embedded examples (docs/examples.md, docs/ja/examples.md). */
 .example-frame {
   width: 100%;
   height: 520px;

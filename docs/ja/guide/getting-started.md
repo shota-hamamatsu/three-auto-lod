@@ -58,4 +58,4 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera));
 - [メッシュ LoD](./mesh-lod) / [HLOD](./hlod) の詳しい使い方とオプション
 - [クロスフェード](./cross-fade): 切り替えの見た目、影、事前コンパイル
 - [バンドラと Worker](./bundlers): Vite / webpack 以外の環境
-- [ロジック解説](/logic/overview): 内部で何をしているか
+- [ロジック解説](/ja/logic/overview): 内部で何をしているか

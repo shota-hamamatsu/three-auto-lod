@@ -103,7 +103,7 @@ HLOD の有無（マテリアル別 group, 焼き込みなし）:
 
 ## 保存データからの読み込み
 
-`exportLod` / `exportHlod` で保存したデータを `importLod` / `importHlod` で読み込んだ場合（[保存と中断](/guide/saving)）。
+`exportLod` / `exportHlod` で保存したデータを `importLod` / `importHlod` で読み込んだ場合（[保存と中断](/ja/guide/saving)）。
 index・誤差・選択結果はビルドと一致します。
 
 | 対象                                      | ビルド               | 保存データから | 保存データ（gzip 後） |

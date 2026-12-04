@@ -17,14 +17,14 @@ GitHub Pages で公開）も更新する。コードだけ変えてドキュメ�
 
 - docs は利用者向けの説明、`.claude/rules/*.md` は開発者向けの実装メモ（three.js の落とし穴・経緯・計測の方法）、
   CLAUDE.md は毎回読む入口。実装上の注意は rules に、利用者に関係することは docs に書き、CLAUDE.md は増やさない。
-- 新しい用語を導入したら `docs/glossary.md` と `docs/en/glossary.md` に足す。
-- ドキュメントは日本語（`docs/`）と英語（`docs/en/`）の 2 言語。**どちらか一方だけを更新しない**。
-  ページは同じパスで対になる（`docs/guide/hlod.md` ↔ `docs/en/guide/hlod.md`）。ページを足したら両方に作り、
-  `config.mts` の `jaSidebar()` と `enSidebar()` の両方に足す。英語ページ内のリンクは `/en/...`（相対リンクはそのまま）。
+- 新しい用語を導入したら `docs/glossary.md` と `docs/ja/glossary.md` に足す。
+- ドキュメントは英語（`docs/`, サイトの既定）と日本語（`docs/ja/`）の 2 言語。**どちらか一方だけを更新しない**。
+  ページは同じパスで対になる（`docs/guide/hlod.md` ↔ `docs/ja/guide/hlod.md`）。ページを足したら両方に作り、
+  `config.mts` の `jaSidebar()` と `enSidebar()` の両方に足す。日本語ページ内のリンクは `/ja/...`（相対リンクはそのまま）。
   README.md は英語。
 - 内部の関数名（非公開 API）はロジック解説で説明に使ってよいが、ガイドでは公開 API だけを使う。
 
 ## 確認
 
 - `npm run docs:build` が通ること（リンク切れはビルドエラーになる）。
-- 見た目を変えた・ページを足したときは、`npm run docs:preview` で表示を確認する（英語ページも）。
+- 見た目を変えた・ページを足したときは、`npm run docs:preview` で表示を確認する（日本語ページも）。
