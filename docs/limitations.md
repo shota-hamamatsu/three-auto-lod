@@ -39,6 +39,7 @@
 ## Cross-fade
 
 - Both the old and the new are drawn while fading, so draw calls increase temporarily.
-- After changing an original material, call `fadeMaterialCache.dispose()`.
+- After changing an original material, call `fadeMaterialCache.dispose()` (moving its clipping planes does not
+  need it).
 - `precompileFade` approximates the vertex layout, so a missed variant is compiled on its first fade.
 - With `VSMShadowMap`, if nothing is drawn in the shadow map behind a shadow caster, its shadow mostly disappears while fading.

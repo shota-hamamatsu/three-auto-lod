@@ -28,6 +28,9 @@ fadeMaterialCache.dispose();
 ```
 
 If you `material.dispose()` the original material, its clones are disposed automatically.
+
+Clipping planes are shared with the clones: moving a `Plane` of `material.clippingPlanes` (a section view, for
+example) also applies while fading. Only replacing the array itself needs `fadeMaterialCache.dispose()`.
 :::
 
 ## Precompiling shaders

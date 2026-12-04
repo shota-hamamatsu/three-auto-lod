@@ -5,8 +5,10 @@ import {
   MeshDepthMaterial,
   MeshDistanceMaterial,
   MeshStandardMaterial,
+  Plane,
   SphereGeometry,
   Texture,
+  Vector3,
   type Material,
   type Vector2,
 } from 'three';
@@ -93,6 +95,18 @@ describe('FadeMaterialCache', () => {
     expect(disposed).toBe(clones.length);
     expect(cache.size).toBe(0);
     expect(cache.all(material)).not.toBe(clones);
+  });
+
+  it('shares the clipping planes of the source so moving them affects fading meshes', () => {
+    const cache = new FadeMaterialCache();
+    const plane = new Plane(new Vector3(1, 0, 0), 0);
+    const material = new MeshStandardMaterial({ clippingPlanes: [plane] });
+    const clones = [...cache.all(material), cache.instanced(material)];
+    for (const clone of clones) expect(clone.clippingPlanes).toBe(material.clippingPlanes);
+    plane.constant = 2;
+    expect(cache.get(material, 0.5, 'in').clippingPlanes?.[0]?.constant).toBe(2);
+    // Materials without clipping keep none.
+    expect(cache.get(new MeshStandardMaterial(), 0.5, 'in').clippingPlanes).toBeNull();
   });
 });
 
