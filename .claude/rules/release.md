@@ -30,3 +30,10 @@ paths:
   （examples は src を直接 import するので、パッケージとしての問題は examples では見つからない）。
 - リリース手順: CHANGELOG と version を更新 → `npm publish`（`prepublishOnly` で check + build）。
 - CI は `.github/workflows/ci.yml`（check / build / build:examples / docs:build / pack --dry-run）。
+- `main` は GitHub の Ruleset「Protect main」で保護している（Settings → Rules → Rulesets）。
+  - PR 経由のマージのみ。CI の `check` ジョブ（GitHub Actions）の成功が必須。force push・ブランチ削除は禁止。
+  - 必要な承認数は 0（GitHub では自分の PR を自分で承認できないため）。書き込み権限を持つのはオーナーだけなので、
+    マージできるのもオーナーだけ。
+  - リポジトリ管理者ロールはバイパス可（常に）。オーナーは `main` への直接 push や CI 失敗時のマージもできる。
+    Admin を増やすとその人も例外になる。
+  - CI のジョブ名 `check` を変えたら Ruleset の必須チェックも合わせて変える（変えないと PR がマージできなくなる）。
