@@ -103,7 +103,10 @@ describe('BatchedLod', () => {
     expect(lod.parent).toBe(root);
     const mesh = lod.mesh;
     expect(mesh.instanceCount).toBe(6);
-    expect(() => mesh.getGeometryIdAt(2)).toThrow();
+    // Instance 2 was deleted (`getGeometryIdAt` throws for it only in newer three).
+    expect(
+      (mesh as unknown as { _instanceInfo: { active: boolean }[] })._instanceInfo[2]!.active,
+    ).toBe(false);
     expect(mesh.getGeometryIdAt(5)).toBe(1);
     expect(mesh.getVisibleAt(3)).toBe(false);
     const matrix = new Matrix4();

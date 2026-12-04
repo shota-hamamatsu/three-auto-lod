@@ -114,7 +114,8 @@ paths:
   フェード用クローンには `NodeFadeApplier` の第 3 引数（元マテリアル）から `atlasInputsOf` で付け直す。
   **WebGPU は同じキャッシュキーのマテリアルでノードのビルド結果（テクスチャも）を共有する** ので、
   `customProgramCacheKey` にアトラスのテクスチャの uuid を入れている。uint8 非正規化の `atlasTile` は TSL では
-  `attribute(ATLAS_TILE, 'uvec4')` を vec4 にして flat varying にする。WebGPU / WebGL の画素差はほぼ同じ（2.91 / 3.00%）。
+  `attribute(ATLAS_TILE, 'uvec4')` を vec4 にして flat varying にする（r170 には `setInterpolation` がないので補間のまま。
+  三角形の 3 頂点で同じ値なので丸め誤差しか出ない）。WebGPU / WebGL の画素差はほぼ同じ（2.91 / 3.00%）。
 - `createAtlasMaterial`: vertexColors の MeshStandardMaterial に `onBeforeCompile` で注入。`flat varying` でタイル、
   UV は wrap 前の値の微分で `textureGrad`（wrap の継ぎ目で mip が跳ねない）。足跡はタイル以下に制限し、
   座標はその mip の半 texel だけタイル内側に clamp（隣のタイルの滲み防止）。頂点色は「色 × 平均色」なので、

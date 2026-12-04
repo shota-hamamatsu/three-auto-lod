@@ -130,7 +130,13 @@ function wrapCoordinate(x: FloatNode, mode: FloatNode): FloatNode {
  * so the tile sample is divided by the tile's average (its last mip level).
  */
 function atlasColorNode(inputs: AtlasShaderInputs): Node {
-  const tile = varying(vec4(attribute(ATLAS_TILE, 'uvec4'))).setInterpolation('flat');
+  const tileVarying = varying(vec4(attribute(ATLAS_TILE, 'uvec4')));
+  // `setInterpolation` does not exist in three r170. The tile is the same at the three vertices
+  // of a triangle, so an interpolated varying gives the same value up to rounding.
+  const tile =
+    typeof (tileVarying as Partial<typeof tileVarying>).setInterpolation === 'function'
+      ? tileVarying.setInterpolation('flat')
+      : tileVarying;
   const tileSize = float(inputs.tileSize);
   const atlasSize = vec2(inputs.size.x, inputs.size.y);
   const coordinate = uv() as unknown as Vec2Node;

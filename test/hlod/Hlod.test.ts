@@ -174,7 +174,7 @@ describe('Hlod raycast', () => {
       camera.position.set(3, 3, distance);
       camera.updateMatrixWorld();
       hlod.update(camera, 800, 0);
-      const raycaster = new Raycaster(new Vector3(3, 3, 100), new Vector3(0, 0, -1));
+      const raycaster = new Raycaster(new Vector3(3.1, 3.2, 100), new Vector3(0, 0, -1));
       const hits = raycaster.intersectObject(hlod, true);
       expect(hits).toHaveLength(1);
       expect(hits[0]!.object.name).toBe('m5');

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixes for three r170 (the oldest supported release), now tested in CI together with the latest
+  three: `AutoLod.dispose()` and `Hlod.dispose()` threw (`Object3D.dispose` does not exist in
+  r170), `buildLod` lost the instance colors of a `BatchedMesh` (r170's `BatchedMesh.copy`
+  drops them when cloning), and HLOD atlas proxies on `WebGPURenderer` failed to compile
+  (`setInterpolation` does not exist in r170).
 - Raycasting `AutoLod` and `Hlod` reports each hit once against the original shape. `AutoLod`
   used to hit every level (and the level chosen by distance twice), and `Hlod` hit hidden
   proxies and originals at every depth. Hits now have `object` set to the level 0 mesh /

@@ -109,7 +109,8 @@ export class AutoLod extends LOD {
   /** Restores the materials of fading levels and fires `dispose`. */
   override dispose(): void {
     this.fader.dispose();
-    super.dispose();
+    // Not `super.dispose()`: `Object3D.dispose` does not exist in three r170.
+    this.dispatchEvent({ type: 'dispose' } as never);
   }
 
   /**

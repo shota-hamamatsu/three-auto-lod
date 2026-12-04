@@ -1,4 +1,4 @@
-import { Mesh } from 'three';
+import { Color, Mesh } from 'three';
 import type { BatchedMesh, BufferGeometry, InstancedMesh, Object3D } from 'three';
 import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import { simplifyArrays, type RawLevel } from '../simplify/simplifyCore.js';
@@ -219,11 +219,41 @@ export async function buildLodAsync(
   }
 }
 
+/**
+ * Clones `root` (with skeletons). `BatchedMesh.copy` of three r170 drops the instance colors (it
+ * checks the target's color texture instead of the source's), so they are copied here.
+ */
+function cloneRoot(root: Object3D): Object3D {
+  const clone = cloneHierarchy(root);
+  const sources: Object3D[] = [];
+  root.traverse((object) => sources.push(object));
+  let i = 0;
+  clone.traverse((object) => {
+    const source = sources[i++];
+    if (!source || !isBatchedMesh(object) || !isBatchedMesh(source)) return;
+    const colors = (mesh: BatchedMesh): { image: { data: Float32Array } } | null =>
+      (mesh as unknown as { _colorsTexture: { image: { data: Float32Array } } | null })
+        ._colorsTexture;
+    const from = colors(source);
+    if (!from || colors(object)) return;
+    // setColorAt creates the texture; then the whole array (instances included) is copied.
+    object.setColorAt(0, _white);
+    colors(object)!.image.data.set(from.image.data);
+  });
+  return clone;
+}
+
+function isBatchedMesh(object: Object3D): object is BatchedMesh {
+  return (object as Partial<BatchedMesh>).isBatchedMesh === true;
+}
+
+const _white = new Color(1, 1, 1);
+
 /** @internal */
 export function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan {
   const startTime = performance.now();
   const minTriangles = options.minTriangles ?? 256;
-  const target = options.inPlace ? root : cloneHierarchy(root);
+  const target = options.inPlace ? root : cloneRoot(root);
 
   const entries: MeshEntry[] = [];
   const geometries = new Map<BufferGeometry, number>();

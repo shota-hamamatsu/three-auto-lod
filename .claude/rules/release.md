@@ -30,6 +30,13 @@ paths:
   （examples は src を直接 import するので、パッケージとしての問題は examples では見つからない）。
 - リリース手順: CHANGELOG と version を更新 → `npm publish`（`prepublishOnly` で check + build）。
 - CI は `.github/workflows/ci.yml`（check / build / build:examples / docs:build / pack --dry-run）。
+  ジョブ `three` は three の対応範囲の両端（`0.170.0` と `latest`）を `npm install --no-save` で入れて test と build を回す
+  （型は固定の @types/three のまま。古い型では `override dispose` などが通らないが、出力の .d.ts には影響しない）。
+  新しい three の公開で PR が止まらないよう、Ruleset の必須チェックには入れていない。
+- three r170 で見つかった差（CI の `three` ジョブで確認）: `Object3D.dispose` がない（`super.dispose()` を呼ばず
+  `dispatchEvent({ type: 'dispose' })` にする）、`BatchedMesh.copy` が色を落とす（`buildLod` の `cloneRoot` で補う）、
+  削除済みインスタンスで `getGeometryIdAt` が throw しない、TSL の `varying().setInterpolation` がない、
+  `three/tsl` が Node で読めない（r170 / r171。`vitest.config.ts` で `test/webgpu.test.ts` を除外）。
 - `main` は GitHub の Ruleset「Protect main」で保護している（Settings → Rules → Rulesets）。
   - PR 経由のマージのみ。CI の `check` ジョブ（GitHub Actions）の成功が必須。force push・ブランチ削除は禁止。
   - 必要な承認数は 0（GitHub では自分の PR を自分で承認できないため）。書き込み権限を持つのはオーナーだけなので、

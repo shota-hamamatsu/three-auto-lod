@@ -206,7 +206,8 @@ export class Hlod extends Object3D {
     // Materials made for this HLOD (the baked and atlas materials, and the atlas texture);
     // materials of the input are left alone.
     for (const material of this.ownMaterials) material.dispose();
-    super.dispose();
+    // Not `super.dispose()`: `Object3D.dispose` does not exist in three r170.
+    this.dispatchEvent({ type: 'dispose' } as never);
   }
 
   /**
