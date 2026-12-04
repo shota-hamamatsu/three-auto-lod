@@ -5,7 +5,10 @@ import {
   type RawLevel,
   type SimplifyInput,
 } from '../simplify/simplifyCore.js';
+import type { MergeInput } from '../simplify/mergeCore.js';
 import type {
+  BorderPositionsRequest,
+  MergeAndSimplifyRequest,
   PrepareAndSimplifyRequest,
   PreparedLevels,
   SimplifyArraysRequest,
@@ -16,7 +19,9 @@ import type {
 type RequestBody =
   | Omit<SimplifyArraysRequest, 'id'>
   | Omit<PrepareAndSimplifyRequest, 'id'>
-  | Omit<SimplifyFromPortRequest, 'id'>;
+  | Omit<SimplifyFromPortRequest, 'id'>
+  | Omit<MergeAndSimplifyRequest, 'id'>
+  | Omit<BorderPositionsRequest, 'id'>;
 
 /** The subset of the `Worker` API used by the pool (allows fakes in tests). */
 export interface WorkerLike {
@@ -221,6 +226,61 @@ export class SimplifyWorkerPool {
           });
           return { ...prepared, levels };
         },
+      },
+      signal,
+    );
+  }
+
+  /**
+   * Merges meshes (see `mergeArrays`) and simplifies the result once towards `ratio`,
+   * compacting its vertices (HLOD proxies), all in one worker. Buffers in `transfer` are
+   * moved to the worker; everything else is cloned.
+   */
+  mergeAndSimplify(
+    job: { geometries: RawGeometry[]; inputs: MergeInput[]; transfer: readonly ArrayBuffer[] },
+    ratio: number,
+    options: CoreSimplifyOptions &
+      PrepareOptions & { bake?: boolean; atlas?: boolean; quantize?: boolean } = {},
+    signal?: AbortSignal,
+  ): Promise<PreparedLevels> {
+    const body: RequestBody = {
+      kind: 'mergeAndSimplify',
+      geometries: job.geometries,
+      inputs: job.inputs,
+      bake: options.bake ?? false,
+      atlas: options.atlas ?? false,
+      ratio,
+      options: {
+        ...pickOptions(options),
+        ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
+        ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
+        ...(options.lockPositions && { lockPositions: options.lockPositions }),
+      },
+      quantize: options.quantize ?? false,
+    };
+    return this.submit<PreparedLevels>(
+      {
+        desiredWorkers: 1,
+        split: () => [{ body, transfer: [...job.transfer] }],
+        assemble: (results) => results[0],
+      },
+      signal,
+    );
+  }
+
+  /**
+   * Positions on the open border of a geometry (see `borderPositions`), in its local space.
+   */
+  borderPositions(
+    geometry: RawGeometry,
+    transfer: readonly ArrayBuffer[] = [],
+    signal?: AbortSignal,
+  ): Promise<Float32Array> {
+    return this.submit<Float32Array>(
+      {
+        desiredWorkers: 1,
+        split: () => [{ body: { kind: 'borders', geometry }, transfer: [...transfer] }],
+        assemble: (results) => results[0],
       },
       signal,
     );

@@ -83,6 +83,24 @@ describe('Hlod cross-fade', () => {
     }
   });
 
+  it('skips the selection while the view is unchanged, but keeps the fade clock', async () => {
+    const hlod = await buildScene();
+    hlod.fadeDuration = 1;
+    look(100000);
+    hlod.update(camera, 800, 0);
+    hlod.selection.originals = -1; // only a new selection resets it
+    hlod.update(camera, 800, 50);
+    expect(hlod.selection.originals).toBe(-1);
+
+    // A change of the view or of the settings selects again; the fade starts at t = 50.
+    hlod.pixelError = 3;
+    hlod.update(camera, 800, 50.5);
+    expect(hlod.selection.originals).toBe(0);
+    look(3);
+    hlod.update(camera, 800, 50.75);
+    expect(hlod.selection.fading).toBe(5);
+  });
+
   it('reverses a fade from its current opacity', async () => {
     const hlod = await buildScene();
     hlod.fadeDuration = 1;

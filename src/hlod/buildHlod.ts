@@ -8,18 +8,34 @@ import {
   Sphere,
   Vector3,
 } from 'three';
-import type { Color, Material, Object3D } from 'three';
+import type { Color, Material, Object3D, Texture } from 'three';
 import { toBufferAttribute } from '../io/attributes.js';
+import { transformPoint } from '../simplify/mergeCore.js';
 import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import type { PreparedLevels } from '../worker/protocol.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { Hlod, type HlodNode } from './Hlod.js';
-import { bakedColorOf, textureDetailError } from './bakeMaterial.js';
 import {
+  bakedColorOf,
+  bakedSurfaceOf,
+  textureDetailError,
+  textureDetailSize,
+  uvWorldScale,
+} from './bakeMaterial.js';
+import {
+  atlasTileSize as fitTileSize,
+  createAtlasMaterial,
+  createAtlasTexture,
+  isAtlasable,
+  readTile,
+  tileCode,
+  type TextureAtlas,
+} from './textureAtlas.js';
+import {
+  createMergeJob,
   MaterialTable,
   materialRank,
-  mergeMeshes,
   type MergeItem,
   type VertexColorBake,
 } from './mergeMeshes.js';
@@ -71,6 +87,36 @@ export interface BuildHlodOptions extends SimplifyOptions {
    */
   textureDetailTolerance?: number;
   /**
+   * With baked textures, also put the color maps into a texture atlas (downscaled to
+   * square tiles) and give proxies a third variant that draws them from the atlas in the
+   * same call as the untextured materials. It is used between the textured proxy (one call
+   * per texture, until the atlas' texels are small enough on screen) and the baked proxy
+   * (average colors). Maps with a texture transform or a second UV set, non-sRGB maps and
+   * images that cannot be read keep their own draw call.
+   * @default true
+   */
+  textureAtlas?: boolean;
+  /**
+   * Side of an atlas tile in texels (a power of two). Halved when the atlas would exceed
+   * 4096 x 4096 texels.
+   * @default 256
+   */
+  atlasTileSize?: number;
+  /**
+   * Keep vertices fixed in proxies where meshes of different nodes meet (vertices on the
+   * open border of a mesh at exactly the same position as one of a mesh in another node),
+   * so that neighbouring proxies, and proxies next to original meshes, join without gaps
+   * on continuous surfaces such as terrain tiles. Other open borders can still move.
+   * @default true
+   */
+  lockNodeBorders?: boolean;
+  /**
+   * Store proxy normals and colors as 8-bit integers (4 bytes per vertex each instead of
+   * 12). Positions and UVs stay 32-bit floats.
+   * @default true
+   */
+  quantizeProxies?: boolean;
+  /**
    * Worker pool to simplify proxies in. A temporary pool is created when omitted.
    */
   pool?: SimplifyWorkerPool;
@@ -99,12 +145,23 @@ export interface HlodBuildStats {
   drawCallsPerDepth: number[];
   /** Total draw calls per depth of the textured (per-material) proxy variants. */
   texturedDrawCallsPerDepth: number[];
-  /** Time spent merging meshes on the main thread, in milliseconds. */
+  /** Total draw calls per depth of the atlas variants (textured variant where there is none). */
+  atlasDrawCallsPerDepth: number[];
+  /**
+   * Time spent on the main thread preparing merges (collecting the inputs; the merging
+   * itself runs in workers), in milliseconds.
+   */
   mergeTimeMs: number;
+  /** Positions kept fixed in proxies because meshes of different nodes meet there. */
+  lockedBorderVertices: number;
   /** Distinct materials folded into proxy vertex colors. */
   bakedMaterials: number;
   /** Of those, materials with a color map baked as its average color. */
   bakedTexturedMaterials: number;
+  /** Color maps in the texture atlas (0 without an atlas). */
+  atlasTextures: number;
+  /** Tile side of the texture atlas in texels (0 without an atlas). */
+  atlasTileSize: number;
   /**
    * Nodes whose baked proxy has a larger error than the textured one because of lost
    * texture detail (the baked proxy switches in farther away).
@@ -161,9 +218,9 @@ export async function buildHlod(
     node.originals = list.map((item) => cloneOriginal(item, itemIndex.get(item) as number));
   }
 
-  if ((options.proxyVertexColors ?? true) && (options.bakeTextures ?? true)) {
+  if (options.proxyVertexColors ?? true) {
     // Image analysis takes a few ms per large texture; spread it over several tasks.
-    await analyzeTextures(items, signal);
+    await analyzeTextures(items, options.bakeTextures ?? true, signal);
   }
 
   const table = new MaterialTable();
@@ -176,16 +233,28 @@ export async function buildHlod(
       : undefined;
   const bakedMaterials = bake?.count ?? 0;
   const bakedTexturedMaterials = bake?.textured ?? 0;
+  const atlas =
+    bake && bakedTexturedMaterials > 0 && (options.textureAtlas ?? true)
+      ? await buildAtlas(bake, options.atlasTileSize ?? 256, signal)
+      : null;
   const textureTolerance = options.textureDetailTolerance ?? 0.02;
   const measureTextures =
     bake !== undefined && bakedTexturedMaterials > 0 && Number.isFinite(textureTolerance);
   const pool = options.pool ?? new SimplifyWorkerPool();
   const depth = nodes.reduce((max, n) => Math.max(max, n.depth), 0);
+  const quantize = options.quantizeProxies ?? true;
   let mergeTimeMs = 0;
+  let lockedBorderVertices = 0;
   let done = 0;
-  options.onProgress?.(0, nodes.length);
 
   try {
+    const locks =
+      (options.lockNodeBorders ?? true)
+        ? await nodeBorderLocks(rootNode, nodeItems, pool, signal)
+        : new Map<HlodNode, Float32Array>();
+    for (const positions of locks.values()) lockedBorderVertices += positions.length / 3;
+    options.onProgress?.(0, nodes.length);
+
     for (let d = depth; d >= 0; d--) {
       const jobs: Promise<void>[] = [];
       for (const node of nodes.filter((n) => n.depth === d)) {
@@ -209,39 +278,55 @@ export async function buildHlod(
                 }));
         // Per-material groups (textures intact) with baked vertex colors: the same buffers
         // serve the textured proxy and, with other groups, the one-draw-call baked proxy.
-        const merged = mergeMeshes(inputs, table, { bake: bake?.bake, keepMaterialGroups: true });
-        const inputTriangles = countGeometryTriangles(merged);
+        const merge = createMergeJob(inputs, table, {
+          bake: bake?.bake,
+          keepMaterialGroups: true,
+          atlas: atlas !== null,
+          forTransfer: true,
+        });
+        const inputTriangles = merge.triangles;
         // Simplify down to the floor; the error budget decides where it actually stops.
         const target = Math.max(minProxyTriangles, Math.floor(inputTriangles * minRatio));
         const budget = node.sphere.radius * errorRatio;
-        const { raw, transfer } = toRawGeometry(merged, { forTransfer: true, transferOwned: true });
         mergeTimeMs += performance.now() - mergeStart;
 
         const childError = Math.max(0, ...node.children.map((c) => c.error));
-        node.textureError =
-          node.children.length > 0
-            ? Math.max(0, ...node.children.map((c) => c.textureError))
-            : measureTextures && bake
-              ? leafTextureError(node.originals, bake.bake, textureTolerance)
-              : 0;
+        const leaf = node.children.length === 0;
+        node.textureError = !leaf
+          ? Math.max(0, ...node.children.map((c) => c.textureError))
+          : measureTextures && bake
+            ? leafTextureError(node.originals, bake.bake, textureTolerance)
+            : 0;
+        node.atlasTextureError = !leaf
+          ? Math.max(0, ...node.children.map((c) => c.atlasTextureError))
+          : measureTextures && atlas
+            ? leafAtlasError(node.originals, atlas, textureTolerance)
+            : 0;
         const job = pool
-          .prepareAndSimplify(
-            raw,
-            [Math.min(1, target / Math.max(1, inputTriangles))],
+          .mergeAndSimplify(
+            merge,
+            Math.min(1, target / Math.max(1, inputTriangles)),
             {
               ...options,
               // An unbounded error lets Prune drop whole objects even for mild targets.
               maxError: budget,
-              compact: true,
+              bake: bake !== undefined,
+              quantize,
+              lockPositions: locks.get(node) ?? null,
+              atlas: atlas !== null,
             },
-            transfer,
             signal,
           )
           .then((result) => {
             node.proxy = createProxy(result, node, table.list);
-            node.bakedProxy = bake ? applyBakeLayouts(node.proxy, bake.bake, table) : null;
+            const variants = bake
+              ? applyBakeLayouts(node.proxy, bake.bake, table, atlas?.material ?? null)
+              : { baked: null, atlas: null };
+            node.bakedProxy = variants.baked;
+            node.atlasProxy = variants.atlas;
             node.error = childError + (result.levels[0]?.error ?? 0);
             node.bakedError = Math.max(node.error, node.textureError);
+            node.atlasError = Math.max(node.error, node.atlasTextureError);
             options.onProgress?.(++done, nodes.length);
           });
         // Jobs started before an abort reject too; keep them from being reported as unhandled.
@@ -255,15 +340,20 @@ export async function buildHlod(
     // Free the proxies built so far.
     for (const node of nodes) node.proxy?.geometry.dispose();
     bake?.bake.material.dispose();
+    atlas?.material.dispose(); // and the atlas texture
     throw error;
   } finally {
     if (!options.pool) pool.dispose();
   }
 
   applyShadowFlags(rootNode);
-  const hlod = new Hlod(rootNode, table.list);
+  const ownMaterials = table.list.filter((m) => m === bake?.bake.material || m === atlas?.material);
+  // Materials only used by the atlas variants are not in the table if no node needed them.
+  if (atlas && !ownMaterials.includes(atlas.material)) atlas.material.dispose();
+  const hlod = new Hlod(rootNode, table.list, ownMaterials);
   hlod.name = root.name ? `${root.name} (HLOD)` : 'HLOD';
-  bakeCounts.set(hlod, { bakedMaterials, bakedTexturedMaterials });
+  buildCounts.set(hlod, { bakedMaterials, bakedTexturedMaterials, lockedBorderVertices });
+  if (atlas && ownMaterials.includes(atlas.material)) hlodAtlases.set(hlod, atlas.atlas);
   return {
     hlod,
     stats: hlodStats(nodes, {
@@ -271,8 +361,11 @@ export async function buildHlod(
       skippedMeshes,
       originalTriangles,
       mergeTimeMs,
+      lockedBorderVertices,
       bakedMaterials,
       bakedTexturedMaterials,
+      atlasTextures: atlas?.atlas.tiles.size ?? 0,
+      atlasTileSize: atlas?.atlas.tileSize ?? 0,
       buildTimeMs: performance.now() - startTime,
     }),
   };
@@ -317,10 +410,13 @@ export function collectItems(root: Object3D): {
  */
 export const originalIndices = new WeakMap<Mesh, number>();
 
-/** Baked material counts of each Hlod, kept in exported data. @internal */
-export const bakeCounts = new WeakMap<
+/** Texture atlas of each Hlod (kept in exported data). @internal */
+export const hlodAtlases = new WeakMap<Hlod, TextureAtlas>();
+
+/** Build statistics of each Hlod that are kept in exported data. @internal */
+export const buildCounts = new WeakMap<
   Hlod,
-  { bakedMaterials: number; bakedTexturedMaterials: number }
+  { bakedMaterials: number; bakedTexturedMaterials: number; lockedBorderVertices: number }
 >();
 
 /** A clone of an original mesh with its transform relative to the HLOD root. @internal */
@@ -344,6 +440,7 @@ export function hlodStats(
     | 'trianglesPerDepth'
     | 'drawCallsPerDepth'
     | 'texturedDrawCallsPerDepth'
+    | 'atlasDrawCallsPerDepth'
     | 'textureLimitedNodes'
   >,
 ): HlodBuildStats {
@@ -351,6 +448,7 @@ export function hlodStats(
   const trianglesPerDepth = new Array<number>(depth + 1).fill(0);
   const drawCallsPerDepth = new Array<number>(depth + 1).fill(0);
   const texturedDrawCallsPerDepth = new Array<number>(depth + 1).fill(0);
+  const atlasDrawCallsPerDepth = new Array<number>(depth + 1).fill(0);
   for (const node of nodes) {
     if (!node.proxy) continue;
     const cheapest = node.bakedProxy ?? node.proxy;
@@ -360,6 +458,9 @@ export function hlodStats(
       (drawCallsPerDepth[node.depth] ?? 0) + cheapest.geometry.groups.length;
     texturedDrawCallsPerDepth[node.depth] =
       (texturedDrawCallsPerDepth[node.depth] ?? 0) + node.proxy.geometry.groups.length;
+    atlasDrawCallsPerDepth[node.depth] =
+      (atlasDrawCallsPerDepth[node.depth] ?? 0) +
+      (node.atlasProxy ?? node.proxy).geometry.groups.length;
   }
   return {
     ...base,
@@ -369,6 +470,7 @@ export function hlodStats(
     trianglesPerDepth,
     drawCallsPerDepth,
     texturedDrawCallsPerDepth,
+    atlasDrawCallsPerDepth,
     textureLimitedNodes: nodes.filter((n) => n.bakedProxy && n.textureError > n.error).length,
   };
 }
@@ -403,6 +505,9 @@ function partition(
     bakedError: 0,
     proxy: null,
     bakedProxy: null,
+    atlasProxy: null,
+    atlasTextureError: 0,
+    atlasError: 0,
     children: [],
     originals: [],
   };
@@ -471,6 +576,113 @@ function createProxy(result: PreparedLevels, node: HlodNode, materials: Material
   return proxy;
 }
 
+/**
+ * Positions each node's proxy must keep: open-border positions of its meshes that equal
+ * an open-border position of a mesh outside the node (where neighbouring nodes meet).
+ * Border positions are found per geometry in workers, then transformed into HLOD space
+ * with the same arithmetic as the merge, so that they match bit-exactly.
+ */
+async function nodeBorderLocks(
+  root: HlodNode,
+  nodeItems: ReadonlyMap<HlodNode, readonly Item[]>,
+  pool: SimplifyWorkerPool,
+  signal: AbortSignal | undefined,
+): Promise<Map<HlodNode, Float32Array>> {
+  // Leaves in depth-first order: every subtree covers a contiguous range of leaf numbers.
+  const leaves: HlodNode[] = [];
+  const range = new Map<HlodNode, [number, number]>();
+  const parent = new Map<HlodNode, HlodNode>();
+  const visit = (node: HlodNode): void => {
+    const first = leaves.length;
+    if (node.children.length === 0) leaves.push(node);
+    for (const child of node.children) {
+      parent.set(child, node);
+      visit(child);
+    }
+    range.set(node, [first, leaves.length]);
+  };
+  visit(root);
+
+  const geometries = new Map<BufferGeometry, Promise<Float32Array>>();
+  for (const items of nodeItems.values()) {
+    for (const { mesh } of items) {
+      if (geometries.has(mesh.geometry)) continue;
+      const { raw, transfer } = toRawGeometry(mesh.geometry, {
+        forTransfer: true,
+        only: ['position'],
+      });
+      const job = pool.borderPositions(raw, transfer, signal);
+      job.catch(() => undefined);
+      geometries.set(mesh.geometry, job);
+    }
+  }
+  const borders = new Map<BufferGeometry, Float32Array>();
+  for (const [geometry, job] of geometries) borders.set(geometry, await job);
+  signal?.throwIfAborted();
+
+  // Leaves touching each border position (keyed by the bits of the transformed position).
+  const touching = new Map<string, { position: [number, number, number]; leaves: number[] }>();
+  const point = new Float32Array(3);
+  const bits = new Uint32Array(point.buffer);
+  leaves.forEach((leaf, leafIndex) => {
+    for (const { mesh, matrix } of nodeItems.get(leaf) ?? []) {
+      const local = borders.get(mesh.geometry) as Float32Array;
+      for (let i = 0; i < local.length; i += 3) {
+        transformPoint(
+          matrix.elements,
+          local[i] as number,
+          local[i + 1] as number,
+          local[i + 2] as number,
+          point,
+          0,
+        );
+        for (let c = 0; c < 3; c++) if (point[c] === 0) point[c] = 0; // -0 -> 0
+        const key = `${bits[0]},${bits[1]},${bits[2]}`;
+        let entry = touching.get(key);
+        if (!entry) {
+          entry = {
+            position: [point[0] as number, point[1] as number, point[2] as number],
+            leaves: [],
+          };
+          touching.set(key, entry);
+        }
+        if (entry.leaves.at(-1) !== leafIndex) entry.leaves.push(leafIndex);
+      }
+    }
+  });
+
+  // A position is locked in every node that contains some, but not all, of its leaves.
+  const perNode = new Map<HlodNode, Map<string, [number, number, number]>>();
+  for (const [key, { position, leaves: touched }] of touching) {
+    if (touched.length < 2) continue;
+    const lo = Math.min(...touched);
+    const hi = Math.max(...touched);
+    for (const leafIndex of touched) {
+      let node: HlodNode | undefined = leaves[leafIndex];
+      while (node) {
+        const [first, end] = range.get(node) as [number, number];
+        if (first <= lo && hi < end) break; // contains all of them
+        let set = perNode.get(node);
+        if (!set) perNode.set(node, (set = new Map<string, [number, number, number]>()));
+        set.set(key, position);
+        node = parent.get(node);
+      }
+    }
+  }
+  const locks = new Map<HlodNode, Float32Array>();
+  for (const [node, set] of perNode) {
+    const array = new Float32Array(set.size * 3);
+    let o = 0;
+    for (const p of set.values()) {
+      array[o++] = p[0];
+      array[o++] = p[1];
+      array[o++] = p[2];
+    }
+    locks.set(node, array);
+  }
+  return locks;
+}
+
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
     if (typeof MessageChannel === 'undefined') {
@@ -492,6 +704,7 @@ function yieldToEventLoop(): Promise<void> {
  */
 async function analyzeTextures(
   items: readonly Item[],
+  textures: boolean,
   signal: AbortSignal | undefined,
 ): Promise<void> {
   const seen = new Set<Material>();
@@ -500,30 +713,38 @@ async function analyzeTextures(
     for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       if (seen.has(material)) continue;
       seen.add(material);
-      if (!(material as Partial<MeshStandardMaterial>).map) continue;
+      const m = material as Partial<MeshStandardMaterial>;
+      if (!m.map && !m.roughnessMap && !m.metalnessMap) continue;
       if (performance.now() - sliceStart > 8) {
         await yieldToEventLoop();
         signal?.throwIfAborted();
         sliceStart = performance.now();
       }
-      bakedColorOf(material, true);
+      if (bakedColorOf(material, textures) !== null) bakedSurfaceOf(material);
     }
   }
 }
 
 /**
- * Creates the shared vertex-colored material for proxies. Roughness and metalness are the
- * triangle-weighted averages of the bakeable materials (one value per proxy material).
+ * Creates the shared vertex-colored material that baked proxies are drawn with. Roughness and
+ * metalness are the triangle-weighted averages of the bakeable materials (see
+ * `bakedSurfaceOf`). @internal
  */
-/** Material that baked proxies are drawn with. @internal */
 export function createBakedMaterial(roughness: number, metalness: number): MeshStandardMaterial {
   return new MeshStandardMaterial({ name: 'hlod-baked', vertexColors: true, roughness, metalness });
 }
 
-function createBake(
-  meshes: readonly Mesh[],
-  textures: boolean,
-): { bake: VertexColorBake; count: number; textured: number } | undefined {
+interface Bake {
+  bake: VertexColorBake;
+  count: number;
+  textured: number;
+  roughness: number;
+  metalness: number;
+  /** Baked materials, in first-use order. */
+  materials: Material[];
+}
+
+function createBake(meshes: readonly Mesh[], textures: boolean): Bake | undefined {
   const colorOf = (material: Material): Color | null => bakedColorOf(material, textures);
   const seen = new Set<Material>();
   let textured = 0;
@@ -539,14 +760,22 @@ function createBake(
       if (!seen.has(material) && standard.map) textured++;
       seen.add(material);
       weight += triangles;
-      roughness += standard.roughness * triangles;
-      metalness += standard.metalness * triangles;
+      const surface = bakedSurfaceOf(material);
+      roughness += surface.roughness * triangles;
+      metalness += surface.metalness * triangles;
     }
   }
   if (seen.size === 0) return undefined;
   const material = createBakedMaterial(roughness / weight, metalness / weight);
   // The baked material can itself be baked again when child proxies are merged.
-  return { bake: { material, colorOf }, count: seen.size, textured };
+  return {
+    bake: { material, colorOf },
+    count: seen.size,
+    textured,
+    roughness: roughness / weight,
+    metalness: metalness / weight,
+    materials: [...seen],
+  };
 }
 
 /**
@@ -574,20 +803,28 @@ function leafTextureError(
 type Group = BufferGeometry['groups'][number];
 
 /**
- * Sets up the two draw layouts of a proxy whose groups are per material, ordered by
+ * Sets up the draw layouts of a proxy whose groups are per material, ordered by
  * `materialRank` (see `keepMaterialGroups`):
  *
  * - `proxy` (textured): untextured bakeable materials in one vertex-colored group,
  *   textured and non-bakeable materials in their own groups (textures intact).
- * - returned baked variant: all bakeable materials, including textured ones baked as their
- *   average color, in one group. It shares attributes and index with `proxy` (same GPU
- *   buffers). `null` when there is no textured bakeable material (it would equal `proxy`).
+ * - `atlas`: also the textured materials of the atlas in that group, drawn with the atlas
+ *   material. `null` without an atlas material, UVs or atlas tiles, or when no material of
+ *   the proxy is in the atlas.
+ * - `baked`: all bakeable materials, including textured ones baked as their average color,
+ *   in one group. `null` when there is no textured bakeable material (it would equal `proxy`).
+ *
+ * The variants share attributes and index with `proxy` (same GPU buffers).
  */
-function applyBakeLayouts(proxy: Mesh, bake: VertexColorBake, table: MaterialTable): Mesh | null {
+function applyBakeLayouts(
+  proxy: Mesh,
+  bake: VertexColorBake,
+  table: MaterialTable,
+  atlasMaterial: Material | null,
+): { baked: Mesh | null; atlas: Mesh | null } {
   const source = proxy.geometry;
   const perMaterial = source.groups.map((g) => ({ ...g }));
-  const bakedIndex = table.indexOf(bake.material);
-  const collapse = (maxRank: number): Group[] => {
+  const collapse = (maxRank: number, material: Material): Group[] => {
     let end = 0;
     let first = 0;
     for (const group of perMaterial) {
@@ -596,28 +833,117 @@ function applyBakeLayouts(proxy: Mesh, bake: VertexColorBake, table: MaterialTab
       first++;
     }
     if (first === 0) return perMaterial;
-    return [{ start: 0, count: end, materialIndex: bakedIndex }, ...perMaterial.slice(first)];
+    const merged = { start: 0, count: end, materialIndex: table.indexOf(material) };
+    return [merged, ...perMaterial.slice(first)];
   };
 
-  const textured = collapse(0);
+  const textured = collapse(0, bake.material);
   source.clearGroups();
   for (const g of textured) source.addGroup(g.start, g.count, g.materialIndex);
 
-  const baked = collapse(1);
-  if (baked.length >= textured.length) return null;
+  const variant = (groups: Group[], suffix: string): Mesh => {
+    const geometry = new BufferGeometry();
+    for (const [name, attribute] of Object.entries(source.attributes)) {
+      geometry.setAttribute(name, attribute);
+    }
+    geometry.setIndex(source.getIndex());
+    for (const g of groups) geometry.addGroup(g.start, g.count, g.materialIndex);
+    geometry.boundingBox = source.boundingBox?.clone() ?? null;
+    geometry.boundingSphere = source.boundingSphere?.clone() ?? null;
+    const mesh = new Mesh(geometry, proxy.material);
+    mesh.name = `${proxy.name}-${suffix}`;
+    mesh.matrixAutoUpdate = false;
+    mesh.visible = false;
+    return mesh;
+  };
 
-  const geometry = new BufferGeometry();
-  for (const [name, attribute] of Object.entries(source.attributes)) {
-    geometry.setAttribute(name, attribute);
+  const hasAtlasData =
+    atlasMaterial !== null &&
+    source.getAttribute('uv') !== undefined &&
+    source.getAttribute('atlasTile') !== undefined;
+  const atlasGroups = hasAtlasData ? collapse(1, atlasMaterial) : textured;
+  const baked = collapse(2, bake.material);
+  return {
+    atlas: atlasGroups.length < textured.length ? variant(atlasGroups, 'atlas') : null,
+    baked: baked.length < textured.length ? variant(baked, 'baked') : null,
+  };
+}
+
+/**
+ * Builds the texture atlas of the baked textured materials whose maps can be atlased,
+ * reading the images in slices (yielding between them), and the material that draws it.
+ * Sets `bake.tileOf`. `null` when no map could be read.
+ */
+async function buildAtlas(
+  bake: Bake,
+  preferredTileSize: number,
+  signal: AbortSignal | undefined,
+): Promise<{ atlas: TextureAtlas; material: Material } | null> {
+  const textures: Texture[] = [];
+  for (const material of bake.materials) {
+    const map = (material as Partial<MeshStandardMaterial>).map;
+    if (map && isAtlasable(map) && !textures.includes(map)) textures.push(map);
   }
-  geometry.setIndex(source.getIndex());
-  for (const g of baked) geometry.addGroup(g.start, g.count, g.materialIndex);
-  geometry.boundingBox = source.boundingBox?.clone() ?? null;
-  geometry.boundingSphere = source.boundingSphere?.clone() ?? null;
+  const tileSize = fitTileSize(textures.length, preferredTileSize);
+  if (textures.length === 0 || tileSize === null) return null;
 
-  const variant = new Mesh(geometry, proxy.material);
-  variant.name = proxy.name + '-baked';
-  variant.matrixAutoUpdate = false;
-  variant.visible = false;
-  return variant;
+  const tiles: Uint8Array[] = [];
+  const tileOfTexture = new Map<Texture, number>();
+  let sliceStart = performance.now();
+  for (const texture of textures) {
+    if (performance.now() - sliceStart > 8) {
+      await yieldToEventLoop();
+      signal?.throwIfAborted();
+      sliceStart = performance.now();
+    }
+    const pixels = readTile(texture, tileSize);
+    if (!pixels) continue;
+    tileOfTexture.set(texture, tiles.length);
+    tiles.push(pixels);
+  }
+  if (tiles.length === 0) return null;
+
+  const pixels = new Uint8Array(tiles.length * tileSize * tileSize * 4);
+  tiles.forEach((tile, i) => pixels.set(tile, i * tile.length));
+  const { texture, columns } = createAtlasTexture(pixels, tileSize);
+  const atlas: TextureAtlas = { texture, tileSize, columns, tiles: tileOfTexture, pixels };
+  const material = createAtlasMaterial(atlas, bake.roughness, bake.metalness);
+  bake.bake.tileOf = (m: Material) => {
+    const map = (m as Partial<MeshStandardMaterial>).map;
+    if (!map || !tileOfTexture.has(map) || bake.bake.colorOf(m) === null) return null;
+    return tileCode(atlas, map);
+  };
+  return { atlas, material };
+}
+
+/**
+ * Largest texture detail (world units) lost by drawing the atlased materials of these
+ * meshes from the atlas' downscaled tiles: the tile texel size, or the detail lost by
+ * averaging if that is smaller (nearly uniform maps). 0 for maps no larger than a tile.
+ */
+function leafAtlasError(
+  meshes: readonly Mesh[],
+  atlas: { atlas: TextureAtlas },
+  tolerance: number,
+): number {
+  const { tiles, tileSize } = atlas.atlas;
+  let error = 0;
+  for (const mesh of meshes) {
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of new Set(list)) {
+      const m = material as Partial<MeshStandardMaterial>;
+      const map = m.map;
+      if (!map || !tiles.has(map)) continue;
+      const image = map.image as { width: number; height: number };
+      if (Math.max(image.width, image.height) <= tileSize) continue;
+      const tint = m.color ? Math.max(m.color.r, m.color.g, m.color.b) : 1;
+      if (tint <= 0) continue;
+      const averaged = textureDetailSize(map, tolerance / tint);
+      const size = Math.min(averaged ?? 1, 1 / tileSize);
+      if (size === 0) continue;
+      const scale = uvWorldScale(mesh.geometry, mesh.matrix);
+      if (scale !== null) error = Math.max(error, size * scale);
+    }
+  }
+  return error;
 }

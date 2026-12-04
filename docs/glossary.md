@@ -38,7 +38,11 @@
 | proxy（代理メッシュ）                  | ノード以下を結合して簡略化した 1 つのメッシュ                                                                      |
 | テクスチャ版 proxy（`proxy`）          | テクスチャ付き・焼けないマテリアルを自分の group に残した proxy。誤差は幾何誤差のみ                                |
 | 焼き込み版 proxy（`bakedProxy`）       | テクスチャも平均色で焼き、焼けるもの全部を 1 draw call にした proxy。誤差は `bakedError`                           |
+| アトラス版 proxy（`atlasProxy`）       | アトラスに入ったテクスチャも含めて 1 draw call にした proxy。誤差は `atlasError`                                   |
 | 焼き込み（bake）                       | マテリアルの色（テクスチャは平均色）を頂点カラーに書き込み、共有マテリアル `hlod-baked` 1 つで描けるようにすること |
+| テクスチャアトラス                     | 複数のテクスチャを縮小して 1 枚に並べたテクスチャ。各テクスチャの区画をタイルと呼ぶ（`textureAtlas`）              |
+| 境界の固定（`lockNodeBorders`）        | 別のノードのメッシュと接する境界の頂点を、proxy の簡略化で動かさないこと。隣の proxy との隙間を防ぐ                |
+| 量子化（`quantizeProxies`）            | proxy の法線・頂点カラーを 8 bit 整数で持つこと（メモリと保存データを減らす）                                      |
 | 誤差予算（`proxyErrorRatio`）          | proxy をどこまで簡略化するかの上限。ノードの境界球の半径に対する割合                                               |
 | テクスチャ細部の誤差（`textureError`） | 焼き込みで失われるテクスチャの細部を、ワールド単位の誤差として見積もったもの                                       |
 | contrast                               | テクスチャの「平均色との差」（texel ごとの RGB 最大差の RMS, linear）。`textureDetailTolerance` と比べる           |

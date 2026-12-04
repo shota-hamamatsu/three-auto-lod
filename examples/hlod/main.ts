@@ -51,6 +51,7 @@ const params = {
   proxyErrorRatio: 0.01,
   proxyVertexColors: true,
   bakeTextures: true,
+  textureAtlas: true,
   textureDetail: true,
   textureTolerance: 0.02,
   texturedCity: true,
@@ -148,6 +149,7 @@ async function rebuild(): Promise<void> {
     proxyErrorRatio: params.proxyErrorRatio,
     proxyVertexColors: params.proxyVertexColors,
     bakeTextures: params.bakeTextures,
+    textureAtlas: params.textureAtlas,
     textureDetailTolerance: params.textureDetail ? params.textureTolerance : Infinity,
   };
   const cacheKey = `hlod|${sourceKey}|${JSON.stringify(options)}`;
@@ -345,14 +347,15 @@ function updateHud(): void {
     const fmt = (n: number): string => n.toLocaleString();
     lines.push(
       `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
-      `build: ${(s.buildTimeMs / 1000).toFixed(2)} s ${buildMode}  (merge on main: ${s.mergeTimeMs.toFixed(0)} ms)`,
+      `build: ${(s.buildTimeMs / 1000).toFixed(2)} s ${buildMode}  (merge prep on main: ${s.mergeTimeMs.toFixed(0)} ms, locked border vertices: ${fmt(s.lockedBorderVertices)})`,
       `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
       fadeCompileText(),
       `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials}, textured: ${s.bakedTexturedMaterials}, texture-limited nodes: ${s.textureLimitedNodes})`,
-      'proxies per depth (whole scene)   calls: baked / textured',
+      `texture atlas: ${s.atlasTextures ? `${s.atlasTextures} maps, ${s.atlasTileSize}² tiles` : 'none'}`,
+      'proxies per depth (whole scene)   calls: baked / atlas / textured',
       ...s.trianglesPerDepth.map(
         (t, d) =>
-          `  d${String(d).padEnd(2)} ${fmt(t).padStart(10)} tris  ${String(s.drawCallsPerDepth[d] ?? 0).padStart(5)} / ${String(s.texturedDrawCallsPerDepth[d] ?? 0).padStart(5)}`,
+          `  d${String(d).padEnd(2)} ${fmt(t).padStart(10)} tris  ${String(s.drawCallsPerDepth[d] ?? 0).padStart(5)} / ${String(s.atlasDrawCallsPerDepth[d] ?? 0).padStart(5)} / ${String(s.texturedDrawCallsPerDepth[d] ?? 0).padStart(5)}`,
       ),
       '',
     );
@@ -365,7 +368,7 @@ function updateHud(): void {
           .map((c, d) => (c ? `d${d}=${c}` : ''))
           .filter(Boolean)
           .join(' ') || '-'
-      } (baked ${sel.bakedProxies}), culled nodes ${sel.culledNodes}, fading ${sel.fading}`,
+      } (baked ${sel.bakedProxies}, atlas ${sel.atlasProxies}), culled nodes ${sel.culledNodes}, fading ${sel.fading}`,
     );
   }
   hud.textContent = lines.join('\n');
@@ -397,6 +400,7 @@ build
   .name('Clear saved data');
 build.add(params, 'proxyVertexColors').name('proxy vertex colors').onChange(requestRebuild);
 build.add(params, 'bakeTextures').name('bake textures (avg color)').onChange(requestRebuild);
+build.add(params, 'textureAtlas').name('texture atlas').onChange(requestRebuild);
 build.add(params, 'textureDetail').name('texture detail in error').onChange(requestRebuild);
 build
   .add(params, 'textureTolerance', 0.005, 0.5, 0.005)

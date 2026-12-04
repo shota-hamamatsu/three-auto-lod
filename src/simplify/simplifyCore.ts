@@ -92,7 +92,8 @@ export function simplifyArrays(
     const rangeIndices = input.indices.subarray(range.start, range.start + range.count);
     const target = Math.max(3, Math.floor((range.count / 3) * clampedRatio) * 3);
     const [result, rangeError] =
-      input.attributeStride > 0
+      // The plain variant ignores locks; use the attribute variant whenever vertices are locked.
+      input.attributeStride > 0 || input.vertexLock
         ? MeshoptSimplifier.simplifyWithAttributes(
             rangeIndices,
             input.positions,

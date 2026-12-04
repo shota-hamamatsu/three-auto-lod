@@ -9,10 +9,13 @@ by on-screen error with dithered cross-fades.
   switch distances come from a screen-space error in pixels.
 - **HLOD** (`buildHlod` → `Hlod`): for scenes with many small meshes (cities, plants). Distant
   regions are drawn as one merged and simplified proxy, cutting draw calls as well as triangles.
-  Simple materials are baked into vertex colors so that a proxy is a single draw call.
+  Simple materials are baked into vertex colors and textures are packed into an atlas, so that a
+  proxy is a single draw call. Vertices where nodes meet stay fixed, so continuous surfaces such
+  as terrain do not crack.
 - **Cross-fades**: level switches are blended with a screen-door dither (opaque, no sorting),
   shadows included. `precompileFade` compiles the fade shaders ahead of time.
-- **Off the main thread**: simplification and attribute preparation run in a worker pool.
+- **Off the main thread**: simplification, attribute preparation and HLOD merging run in a worker
+  pool.
 
 > Status: early (0.x). The API may change between minor versions.
 
@@ -107,7 +110,8 @@ hlod.dispose();
 The input is not modified: the HLOD holds clones of the original meshes (sharing geometry and
 materials) plus proxy meshes. Main options (`BuildHlodOptions`): `maxMeshesPerLeaf` (16),
 `proxyErrorRatio` (0.01 of the node radius), `proxyVertexColors` (true), `bakeTextures` (true),
-`textureDetailTolerance` (0.02).
+`textureDetailTolerance` (0.02), `textureAtlas` (true), `atlasTileSize` (256), `lockNodeBorders`
+(true), `quantizeProxies` (true). `hlod.update` skips the selection while the view is unchanged.
 
 ## Cross-fades
 
@@ -127,10 +131,11 @@ explicit time.
 
 - Errors are geometric: shading changes (faceting) are underestimated, so start with a
   `pixelError` of 1–2 px.
-- HLOD proxies of neighbouring nodes are simplified independently; a continuous surface (terrain)
-  split across nodes can show cracks at the borders.
+- HLOD border locking only matches vertices at exactly the same position; surfaces that touch
+  slightly apart can still show cracks between proxies.
 - Transparent, double-sided, emissive and compressed-texture materials are not baked and keep one
-  draw call per material in a proxy. Baked proxies lose per-material roughness / metalness and
+  draw call per material in a proxy; textures with a transform, a second UV set or a non-sRGB
+  color space are not put in the atlas. Baked proxies lose per-material roughness / metalness and
   texture detail (controlled by `textureDetailTolerance`).
 - WebGL only (`WebGLRenderer`); WebGPU / TSL materials are not supported yet.
 - Saved LoD / HLOD data must be imported with the same model, and the data format may change

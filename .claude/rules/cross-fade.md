@@ -17,6 +17,9 @@ paths:
 - `FadeController`: オブジェクトごとの不透明度を管理し、`update(selected, time, all?)` で選択されたものを 1 へ、
   それ以外を 0 へ進める。部分的に見えるオブジェクトは、その部分木の全 `Mesh` を `FadeMaterials` で差し替える。
   途中で選択が戻ればその不透明度から逆向きに戻る。最初の `update` は即時。
+  - 状態が変わりうるものだけを辿る: 不透明度 1 で落ち着いた選択中のものは `settled` に入れて飛ばし、
+    「opacity を持つもの（settled 以外）・新たに選ばれたもの・`all` のうち未管理のもの」だけを処理する。
+  - `idle(time)` は選択せずに時計だけ進める（`Hlod.update` が選択を省いたフレーム用）。
 - ディザ: interleaved gradient noise。フェードイン（進捗 p）は noise < p、フェードアウト（残り p）は
   noise >= 1 - p を残すので、同じ進捗の 2 つは画素単位で相補的。
 - `FadeMaterials`: フェード中のメッシュだけマテリアルをクローンに差し替え、終わったら戻す。

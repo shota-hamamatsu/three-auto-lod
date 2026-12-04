@@ -23,6 +23,8 @@ export class FadeController {
   /** Number of objects that were partly faded after the last {@link update}. */
   fading = 0;
   private readonly opacity = new Map<Object3D, number>();
+  /** Objects at opacity 1 (with their own materials). */
+  private readonly settled = new Set<Object3D>();
   private readonly materials = new FadeMaterials();
   private lastTime: number | null = null;
 
@@ -41,30 +43,52 @@ export class FadeController {
     this.lastTime = time;
     const step = this.duration > 0 ? dt / this.duration : Infinity;
 
-    const candidates = new Set<Object3D>([...this.opacity.keys(), ...selected, ...all]);
+    // Only objects whose state can change are visited: settled objects that stay selected
+    // (the common case) cost one set lookup and are not traversed.
     let fading = 0;
-    for (const object of candidates) {
+    const visit = (object: Object3D): void => {
       const current = this.opacity.get(object) ?? 0;
+      const isSelected = selected.has(object);
       // Selected objects move towards 1, others towards 0 (an object at its target stays).
-      const next = selected.has(object) ? Math.min(1, current + step) : Math.max(0, current - step);
+      const next = isSelected ? Math.min(1, current + step) : Math.max(0, current - step);
 
       if (next <= 0) {
         this.opacity.delete(object);
+        this.settled.delete(object);
         this.restore(object);
         object.visible = false;
-        continue;
+        return;
       }
       this.opacity.set(object, next);
       object.visible = true;
       if (next >= 1) {
-        this.restore(object);
+        if (!this.settled.has(object)) {
+          this.settled.add(object);
+          this.restore(object);
+        }
       } else {
-        const mode = selected.has(object) ? 'in' : 'out';
+        this.settled.delete(object);
+        const mode = isSelected ? 'in' : 'out';
         forEachMesh(object, (mesh) => this.materials.apply(mesh, next, mode));
         fading++;
       }
+    };
+    for (const object of [...this.opacity.keys()]) {
+      if (!this.settled.has(object) || !selected.has(object)) visit(object);
+    }
+    for (const object of selected) if (!this.opacity.has(object)) visit(object);
+    for (const object of all) {
+      if (!this.opacity.has(object) && !selected.has(object)) visit(object);
     }
     this.fading = fading;
+  }
+
+  /**
+   * Advances the clock without changing the selection (nothing is fading). Lets callers skip
+   * {@link update} when nothing changed, while the next fade still starts from `time`.
+   */
+  idle(time: number = fadeClock.now()): void {
+    this.lastTime = time;
   }
 
   /** Opacity of `object` (0 when hidden or never selected). */
@@ -76,6 +100,7 @@ export class FadeController {
   dispose(): void {
     this.materials.dispose();
     this.opacity.clear();
+    this.settled.clear();
     this.lastTime = null;
     this.fading = 0;
   }

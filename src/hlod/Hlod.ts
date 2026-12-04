@@ -31,6 +31,16 @@ export interface HlodNode {
   bakedProxy: Mesh | null;
   /** Error of `bakedProxy`: `max(error, textureError)`. */
   bakedError: number;
+  /**
+   * The same proxy with the textured materials of the texture atlas drawn from the atlas,
+   * so that they share one draw call with the untextured bakeable materials (shares the
+   * buffers of `proxy`). `null` when no material of the node is in the atlas.
+   */
+  atlasProxy: Mesh | null;
+  /** World-space size of texture detail lost by the atlas' downscaled tiles (0 when none). */
+  atlasTextureError: number;
+  /** Error of `atlasProxy`: `max(error, atlasTextureError)`. */
+  atlasError: number;
   children: HlodNode[];
   /** Original meshes (leaf nodes only). */
   originals: Mesh[];
@@ -42,6 +52,8 @@ export interface HlodSelection {
   proxiesPerDepth: number[];
   /** Of those, how many are baked (one-draw-call) variants. */
   bakedProxies: number;
+  /** Of those, how many are atlas variants. */
+  atlasProxies: number;
   /** Number of visible original meshes. */
   originals: number;
   /** Nodes skipped because they are outside the frustum. */
@@ -94,22 +106,32 @@ export class Hlod extends Object3D {
   readonly selection: HlodSelection = {
     proxiesPerDepth: [],
     bakedProxies: 0,
+    atlasProxies: 0,
     originals: 0,
     culledNodes: 0,
     fading: 0,
   };
+  private readonly ownMaterials: readonly Material[];
   /** Every mesh managed by this HLOD (originals and proxy variants). */
   private readonly meshes: Mesh[] = [];
   private readonly fader = new FadeController();
+  /** View of the last update (see `sameView`); NaN never compares equal. */
+  private readonly lastView = new Float64Array(52).fill(NaN);
+  private lastCamera: Camera | null = null;
 
-  constructor(root: HlodNode, materials: Material[]) {
+  /**
+   * @param ownMaterials Materials in `materials` that were created for this HLOD and are
+   *   disposed with it.
+   */
+  constructor(root: HlodNode, materials: Material[], ownMaterials: readonly Material[] = []) {
     super();
     this.root = root;
     this.materials = materials;
+    this.ownMaterials = ownMaterials;
     this.nodes = [];
     const visit = (node: HlodNode): void => {
       this.nodes.push(node);
-      for (const proxy of [node.proxy, node.bakedProxy]) {
+      for (const proxy of [node.proxy, node.atlasProxy, node.bakedProxy]) {
         if (!proxy) continue;
         this.proxiesGroup.add(proxy);
         this.meshes.push(proxy);
@@ -141,10 +163,16 @@ export class Hlod extends Object3D {
     viewportHeight: number,
     time: number = fadeClock.now(),
   ): void {
+    // Nothing moved and nothing is fading: the selection cannot change.
+    if (this.fader.fading === 0 && this.sameView(camera, viewportHeight)) {
+      this.fader.idle(time);
+      return;
+    }
     const selected = new Set<Mesh>();
     const selection = this.selection;
     selection.proxiesPerDepth = [];
     selection.bakedProxies = 0;
+    selection.atlasProxies = 0;
     selection.originals = 0;
     selection.culledNodes = 0;
     if (this.enabled) this.select(camera, viewportHeight, selected);
@@ -163,11 +191,44 @@ export class Hlod extends Object3D {
   /** Restores all materials, disposes proxy geometries, then fires `dispose`. */
   override dispose(): void {
     this.fader.dispose();
+    this.lastView.fill(NaN);
     for (const node of this.nodes) {
       node.proxy?.geometry.dispose();
       node.bakedProxy?.geometry.dispose(); // shares attributes with the proxy
+      node.atlasProxy?.geometry.dispose();
     }
+    // Materials made for this HLOD (the baked and atlas materials, and the atlas texture);
+    // materials of the input are left alone.
+    for (const material of this.ownMaterials) material.dispose();
     super.dispose();
+  }
+
+  /**
+   * Whether the view (camera, viewport, HLOD transform and settings) equals the one of the
+   * previous call; remembers the current one.
+   */
+  private sameView(camera: Camera, viewportHeight: number): boolean {
+    this.updateWorldMatrix(true, false);
+    camera.updateWorldMatrix(true, false);
+    const view = this.lastView;
+    let same = this.lastCamera === camera;
+    let i = 0;
+    const check = (value: number): void => {
+      if (view[i] !== value) {
+        same = false;
+        view[i] = value;
+      }
+      i++;
+    };
+    for (const m of [camera.matrixWorld, camera.projectionMatrix, this.matrixWorld]) {
+      for (const e of m.elements) check(e);
+    }
+    check(viewportHeight);
+    check(this.pixelError);
+    check(this.enabled ? 1 : 0);
+    check(this.frustumCulling ? 1 : 0);
+    this.lastCamera = camera;
+    return same;
   }
 
   private select(
@@ -197,16 +258,21 @@ export class Hlod extends Object3D {
         return;
       }
       const distance = Math.max(_sphere.distanceToPoint(_cameraPosition), 0);
-      // Prefer the one-draw-call baked proxy; it may need more distance (lost texture detail).
+      // Prefer the one-draw-call variants; they may need more distance (lost texture detail):
+      // averaged textures, then the atlas' downscaled textures, then the textured proxy.
+      const fits = (error: number): boolean => error * worldScale * k <= distance;
       const proxy =
-        node.bakedProxy && node.bakedError * worldScale * k <= distance
+        node.bakedProxy && fits(node.bakedError)
           ? node.bakedProxy
-          : node.proxy && node.error * worldScale * k <= distance
-            ? node.proxy
-            : null;
+          : node.atlasProxy && fits(node.atlasError)
+            ? node.atlasProxy
+            : node.proxy && fits(node.error)
+              ? node.proxy
+              : null;
       if (proxy) {
         selected.add(proxy);
         if (proxy === node.bakedProxy) selection.bakedProxies++;
+        if (proxy === node.atlasProxy) selection.atlasProxies++;
         selection.proxiesPerDepth[node.depth] = (selection.proxiesPerDepth[node.depth] ?? 0) + 1;
         return;
       }

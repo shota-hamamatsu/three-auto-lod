@@ -97,6 +97,17 @@ paths:
   特殊なバンドラ構成では `new SimplifyWorkerPool({ createWorker })` で差し替える
   （パッケージのサブパス `three-auto-lod/worker` がエントリ）。
 - `simplify.worker.ts`: Worker のエントリ（薄いラッパー）。処理本体は `handleSimplifyRequest.ts`。
+- HLOD 用のリクエスト（`protocol.ts`）:
+  - `mergeAndSimplify`（`pool.mergeAndSimplify(job, ratio, options)`）: `mergeCore.mergeArrays` で結合してから
+    `prepareAndSimplify` と同じ処理（準備・簡略化・compact）を行い、`quantize` なら compact 後に法線を Int8x4、
+    色を Uint8x4（どちらも normalized）にする。位置と UV は Float32 のまま（境界の位置の完全一致のため）。
+  - `borders`（`pool.borderPositions(raw)`）: `mergeCore.borderPositions` でメッシュの開いた境界の位置を返す。
+  - `PrepareOptions.lockPositions`（Float32 の xyz 列）: `prepareArrays` が `lockMatchingVertices` で一致する頂点を
+    `vertexLock` に足す。
+- `simplifyCore` は `vertexLock` があれば属性なしでも `simplifyWithAttributes` を使う
+  （`simplify` はロックを受け取らないので、以前は group 間のロックが属性なしのジオメトリで効いていなかった）。
+- `mergeCore.ts` も three 非依存（Worker で動く）。`prepareCore` の `weld` / `positionRemap` を使う
+  （逆向きの import は循環になるので、共通部分は `prepareCore` に置く）。
 - Node には Web Worker がないので、テストでは `test/helpers/FakeWorker.ts`（`structuredClone` + transfer で
   本物同様に buffer を detach する）を `createWorker` に渡す。
 

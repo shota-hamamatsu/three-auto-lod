@@ -52,10 +52,11 @@ export function isSimplifiable(geometry: BufferGeometry): boolean {
  * are left as-is (they are cloned by `postMessage`, the geometry keeps using them),
  * unless `transferOwned` is set: then they are transferred too and the geometry must not
  * be used afterwards (for temporary geometries such as merged HLOD inputs).
+ * `only` limits the attributes to the listed names.
  */
 export function toRawGeometry(
   geometry: BufferGeometry,
-  options: { forTransfer?: boolean; transferOwned?: boolean } = {},
+  options: { forTransfer?: boolean; transferOwned?: boolean; only?: readonly string[] } = {},
 ): { raw: RawGeometry; transfer: ArrayBuffer[] } {
   const transfer: ArrayBuffer[] = [];
   const copies = new Map<TypedArray, TypedArray>();
@@ -79,6 +80,7 @@ export function toRawGeometry(
 
   const attributes: Record<string, RawAttribute> = {};
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    if (options.only && !options.only.includes(name)) continue;
     const a = attribute;
     const interleaved = (a as Partial<InterleavedBufferAttribute>).isInterleavedBufferAttribute;
     const array = interleaved

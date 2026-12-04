@@ -15,7 +15,12 @@ comparisons **keep both variants loaded and measure them alternately**.
 
 ## HLOD (generated 40x40 city: 5,649 meshes, 1.83 M triangles)
 
-Build: 1,023 proxies in about 0.9 s (4 workers), 0 Long Tasks over 50 ms.
+Build: 1,023 proxies in about 0.97 s (4 workers), no Long Task.
+
+Moving the merge to the workers took merging on the main thread from 400–440 ms to 18 ms (only preparing the list of
+inputs), and the longest Long Task during the build from 61–80 ms to none (build time 0.90 s → 0.97 s).
+
+While the camera is still, `update` does not redo the selection, so it takes almost no time whatever the node count.
 
 ### Rendering (one frame of update + render + GPU sync)
 
@@ -107,20 +112,41 @@ Indices, errors and selections match the build.
 | Target                                       | Build              | From saved data | Saved data (gzipped) |
 | -------------------------------------------- | ------------------ | --------------- | -------------------- |
 | Mesh LoD (generated sample, 830 K triangles) | 1.35 s (4 workers) | 1 ms            | 8.7 MB               |
-| HLOD (generated 40x40 city)                  | 0.90 s (4 workers) | 0.17 s          | 99 MB (17.8 MB)      |
-| HLOD (Sponza)                                | 0.3–0.6 s          | a few ms        | 7.3 MB               |
+| HLOD (generated 40x40 city)                  | 0.97 s (4 workers) | 0.17 s          | 66 MB                |
+| HLOD (Sponza)                                | 1.2 s              | a few ms        | 11.3 MB              |
+
+Storing proxy normals and vertex colors as 8-bit integers (`quantizeProxies`) took the HLOD data from 99 MB to 66 MB
+for the city and from 7.3 MB to 4.9 MB for Sponza. Sponza's 11.3 MB includes the atlas tiles (22 × 256²).
 
 ## A real model (Sponza, glTF Sample Assets)
 
 103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).
 
-| Item                      | Result                                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Mesh LoD build            | 57 geometries in 149 ms (40 skipped as too small, 6 not reduced enough)                                       |
-| Mesh LoD quality          | Pixel difference from no LoD (RGB difference > 30): 0.07% (pixelError 1) / 0.51% (2) / 0.59% (4)              |
-| HLOD build                | 15 nodes in 0.3–0.6 s                                                                                         |
-| HLOD main-thread blocking | Splitting the average-color analysis of textures (about 6 ms per 1024² × 25): longest Long Task 165 ms → none |
-| HLOD (seen from outside)  | 262 K triangles / 104 calls → 29 K triangles / 56 calls, pixel difference 0.00%                               |
+| Item                      | Result                                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Mesh LoD build            | 57 geometries in 149 ms (40 skipped as too small, 6 not reduced enough)                              |
+| Mesh LoD quality          | Pixel difference from no LoD (RGB difference > 30): 0.07% (pixelError 1) / 0.51% (2) / 0.59% (4)     |
+| HLOD build                | 15 nodes in 1.2 s (0.7 s when the textures are already analysed)                                     |
+| HLOD main-thread blocking | Splitting the texture analysis (average color, detail, atlas tiles): longest Long Task 165 ms → none |
+| Locked node borders       | 48 vertices                                                                                          |
 
-Sponza's textures have large detail, so the baked proxies are rarely used and draw calls only go
-down by about half (texture atlasing is not implemented yet).
+Texture analysis no longer relies on browser downscaling (which averages sRGB values) and averages in linear space,
+which takes about 15 ms per texture (about 0.4 s for the 25 `map`s; roughness / metalness maps are read at 256 texels,
+about 4 ms each).
+
+With and without the texture atlas (22 textures, 256² tiles), pixel difference from no HLOD and what is drawn (no
+HLOD: 262 K triangles / 104 calls):
+
+| View          | Without atlas             | With atlas                | Pixel difference (both) |
+| ------------- | ------------------------- | ------------------------- | ----------------------- |
+| Far           | 29 K triangles / 56 calls | 29 K triangles / 13 calls | 0.01% or less           |
+| From outside  | 113 K / 82                | 113 K / 53                | 0.00%                   |
+| Oblique above | 189 K / 90                | 189 K / 74                | 0.00%                   |
+| From above    | 89 K / 72                 | 89 K / 39                 | 0.01%                   |
+
+Sponza's textures have large detail, so the baked proxies (average colors) are rarely used, but the atlas proxies are,
+with as many draw calls as the baked ones (4 / 8 / 11 / 17 per depth, against 25 / 44 / 52 / 62 for the textured ones).
+
+The brightness of the root proxy seen from above (relative to the originals) was 0.23 before roughness / metalness
+maps were taken into account (drawn as metal, nearly black), and is 0.98 for the baked proxy and 0.95 for the atlas
+proxy after.

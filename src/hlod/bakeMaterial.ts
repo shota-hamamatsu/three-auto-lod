@@ -11,6 +11,11 @@ import type {
 
 /** Images are analysed at most at this resolution (longest side). */
 const MAX_SAMPLE_SIZE = 256;
+/**
+ * Images are read at most at this resolution (longest side) and then downscaled in linear
+ * space: canvas downscaling averages sRGB values, which darkens contrasted textures.
+ */
+const MAX_READ_SIZE = 512;
 /** At most this many triangles are sampled to estimate the UV scale of a geometry. */
 const UV_SCALE_SAMPLES = 512;
 
@@ -44,7 +49,8 @@ const analyses = new WeakMap<Texture, TextureAnalysis | null>();
  *
  * Supported: `DataTexture`-style images (`{ data, width, height }` with 8-bit or float
  * RGBA data) and anything `drawImage` accepts (image elements, ImageBitmap, canvases)
- * when a 2D canvas is available; those are downscaled to at most 256 texels per side first.
+ * when a 2D canvas is available. Images are read at up to 1024 texels per side, decoded to
+ * linear and box-filtered to at most 256 texels per side.
  * Compressed textures and cross-origin images that taint the canvas give `null`.
  * Alpha is ignored (baked materials are opaque).
  */
@@ -52,8 +58,8 @@ export function analyzeTexture(texture: Texture): TextureAnalysis | null {
   if (analyses.has(texture)) return analyses.get(texture) ?? null;
   let analysis: TextureAnalysis | null = null;
   try {
-    const base = readLinearImage(texture.image, texture.colorSpace === SRGBColorSpace);
-    analysis = base ? analyse(base) : null;
+    const base = readLinearTexture(texture);
+    analysis = base ? analyse(fitWithin(base, MAX_SAMPLE_SIZE)) : null;
   } catch {
     analysis = null; // e.g. SecurityError for tainted canvases
   }
@@ -137,8 +143,8 @@ export function uvWorldScale(
  * material, transparent, double/back-sided, alpha-tested, clipped, emissive, with an
  * alpha map, or with a map whose average color is unavailable (or `textures` is false).
  *
- * Other maps (normal, roughness, metalness, ao, bump, light) are ignored: their detail
- * is lost in the proxy.
+ * Other maps (normal, ao, bump, light) are ignored: their detail is lost in the proxy.
+ * Roughness and metalness maps are averaged (see {@link bakedSurfaceOf}).
  */
 export function bakedColorOf(material: Material, textures = true): Color | null {
   const m = material as Partial<MeshStandardMaterial>;
@@ -151,6 +157,29 @@ export function bakedColorOf(material: Material, textures = true): Color | null 
   if (!textures) return null;
   const average = averageTextureColor(m.map);
   return average ? m.color.clone().multiply(average) : null;
+}
+
+/**
+ * Roughness and metalness a bakeable material contributes to the proxy material: its
+ * factors times the average of its `roughnessMap` (green channel) / `metalnessMap` (blue
+ * channel), as in the three.js shader. glTF materials usually keep the factors at 1 and
+ * put the actual values into the map, so ignoring the maps would make proxies metallic
+ * (and nearly black). A map that cannot be read counts as 1 for roughness and 0 for
+ * metalness (most surfaces are dielectric).
+ */
+export function bakedSurfaceOf(material: Material): { roughness: number; metalness: number } {
+  const m = material as Partial<MeshStandardMaterial>;
+  let roughness = m.roughness ?? 1;
+  let metalness = m.metalness ?? 0;
+  if (m.roughnessMap) {
+    const average = averageTextureColor(m.roughnessMap);
+    roughness *= average ? average.g : 1;
+  }
+  if (m.metalnessMap) {
+    const average = averageTextureColor(m.metalnessMap);
+    metalness *= average ? average.b : 0;
+  }
+  return { roughness, metalness };
 }
 
 /** Whether {@link bakedColorOf} can represent the material (with texture averaging). */
@@ -189,28 +218,95 @@ export function textureDetailError(
 // Image reading and analysis
 // ---------------------------------------------------------------------------
 
-interface LinearImage {
-  /** Linear RGB, 3 floats per texel. */
+/** A linear-RGB image. */
+export interface LinearImage {
+  /** Linear RGB, 3 floats per texel, rows from the first image row. */
   rgb: Float32Array;
   width: number;
   height: number;
 }
 
-function readLinearImage(image: unknown, srgb: boolean): LinearImage | null {
+/**
+ * Reads a texture's image as linear RGB (sRGB textures decoded per texel), at up to 1024
+ * texels per side (larger images are downscaled once by the canvas, then by the caller in
+ * linear space). `null` when the image cannot be read (see {@link analyzeTexture}).
+ */
+export function readLinearTexture(texture: Texture): LinearImage | null {
+  try {
+    const srgb = texture.colorSpace === SRGBColorSpace;
+    // Canvas downscaling averages the stored values, which is only wrong for sRGB data.
+    return readLinearImage(texture.image, srgb, srgb ? MAX_READ_SIZE : MAX_SAMPLE_SIZE);
+  } catch {
+    return null; // e.g. SecurityError for tainted canvases
+  }
+}
+
+function readLinearImage(image: unknown, srgb: boolean, maxSize: number): LinearImage | null {
   if (!image) return null;
   if (isImageDataLike(image)) return decodePixels(image, srgb, 'auto');
   const source = image as CanvasImageSource & { width?: number; height?: number };
   if (!source.width || !source.height) return null; // not loaded / not drawable
   const context = getContext();
   if (!context) return null;
-  const scale = Math.min(1, MAX_SAMPLE_SIZE / Math.max(source.width, source.height));
+  const scale = Math.min(1, maxSize / Math.max(source.width, source.height));
   const width = Math.max(1, Math.round(source.width * scale));
   const height = Math.max(1, Math.round(source.height * scale));
-  context.clearRect(0, 0, MAX_SAMPLE_SIZE, MAX_SAMPLE_SIZE);
+  context.clearRect(0, 0, MAX_READ_SIZE, MAX_READ_SIZE);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = 'high';
   context.drawImage(source, 0, 0, width, height);
   return decodePixels(context.getImageData(0, 0, width, height), srgb, 'rgba8');
+}
+
+/** Box-filters `image` (in linear space) so that its longest side is at most `size`. */
+export function fitWithin(image: LinearImage, size: number): LinearImage {
+  const scale = Math.min(1, size / Math.max(image.width, image.height));
+  if (scale === 1) return image;
+  return resampleLinear(
+    image,
+    Math.max(1, Math.round(image.width * scale)),
+    Math.max(1, Math.round(image.height * scale)),
+  );
+}
+
+/**
+ * Resamples a linear image to `width` x `height`: each target texel averages the source
+ * texels it covers (box filter; nearest when enlarging).
+ */
+export function resampleLinear(image: LinearImage, width: number, height: number): LinearImage {
+  const rgb = new Float32Array(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.floor((y * image.height) / height);
+    const y1 = Math.max(y0 + 1, Math.floor(((y + 1) * image.height) / height));
+    for (let x = 0; x < width; x++) {
+      const x0 = Math.floor((x * image.width) / width);
+      const x1 = Math.max(x0 + 1, Math.floor(((x + 1) * image.width) / width));
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        for (let sx = x0; sx < x1; sx++) {
+          const i = (sy * image.width + sx) * 3;
+          r += image.rgb[i] as number;
+          g += image.rgb[i + 1] as number;
+          b += image.rgb[i + 2] as number;
+        }
+      }
+      const n = (y1 - y0) * (x1 - x0);
+      const o = (y * width + x) * 3;
+      rgb[o] = r / n;
+      rgb[o + 1] = g / n;
+      rgb[o + 2] = b / n;
+    }
+  }
+  return { rgb, width, height };
+}
+
+/** Encodes a linear value (0..1) as an 8-bit sRGB value. */
+export function linearToSrgbByte(value: number): number {
+  const c = Math.min(1, Math.max(0, value));
+  const s = c < 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return Math.round(s * 255);
 }
 
 function isImageDataLike(image: unknown): image is ImageDataLike {
@@ -237,12 +333,19 @@ function decodePixels(
     format === 'rgba8' || data instanceof Uint8Array || data instanceof Uint8ClampedArray;
   if (!integer && !(data instanceof Float32Array)) return null;
   const rgb = new Float32Array(pixels * 3);
+  if (integer) {
+    const table = srgb ? SRGB_TO_LINEAR : UNORM_TO_FLOAT;
+    for (let p = 0; p < pixels; p++) {
+      rgb[p * 3] = table[data[p * 4] as number] as number;
+      rgb[p * 3 + 1] = table[data[p * 4 + 1] as number] as number;
+      rgb[p * 3 + 2] = table[data[p * 4 + 2] as number] as number;
+    }
+    return { rgb, width, height };
+  }
   for (let p = 0; p < pixels; p++) {
     for (let c = 0; c < 3; c++) {
-      let value = data[p * 4 + c] as number;
-      if (integer) value /= 255;
-      if (srgb) value = srgbToLinear(value);
-      rgb[p * 3 + c] = value;
+      const value = data[p * 4 + c] as number;
+      rgb[p * 3 + c] = srgb ? srgbToLinear(value) : value;
     }
   }
   return { rgb, width, height };
@@ -290,18 +393,28 @@ function levelContrast(image: LinearImage, average: Color): number {
 
 /** Next mip level: 2x2 box filter (odd sizes clamp at the edge). */
 function downsample(image: LinearImage): LinearImage {
-  const width = Math.max(1, Math.ceil(image.width / 2));
-  const height = Math.max(1, Math.ceil(image.height / 2));
+  const { width: w, height: h, rgb: src } = image;
+  const width = Math.max(1, Math.ceil(w / 2));
+  const height = Math.max(1, Math.ceil(h / 2));
   const rgb = new Float32Array(width * height * 3);
   for (let y = 0; y < height; y++) {
+    const row0 = 2 * y * w;
+    const row1 = Math.min(2 * y + 1, h - 1) * w;
     for (let x = 0; x < width; x++) {
-      const xs = [2 * x, Math.min(2 * x + 1, image.width - 1)];
-      const ys = [2 * y, Math.min(2 * y + 1, image.height - 1)];
-      for (let c = 0; c < 3; c++) {
-        let sum = 0;
-        for (const sy of ys)
-          for (const sx of xs) sum += image.rgb[(sy * image.width + sx) * 3 + c] as number;
-        rgb[(y * width + x) * 3 + c] = sum / 4;
+      const x0 = 2 * x;
+      const x1 = Math.min(2 * x + 1, w - 1);
+      const a = (row0 + x0) * 3;
+      const b = (row0 + x1) * 3;
+      const c = (row1 + x0) * 3;
+      const d = (row1 + x1) * 3;
+      const o = (y * width + x) * 3;
+      for (let k = 0; k < 3; k++) {
+        rgb[o + k] =
+          ((src[a + k] as number) +
+            (src[b + k] as number) +
+            (src[c + k] as number) +
+            (src[d + k] as number)) /
+          4;
       }
     }
   }
@@ -312,19 +425,22 @@ function srgbToLinear(c: number): number {
   return c < 0.04045 ? c * 0.0773993808 : Math.pow(c * 0.9478672986 + 0.0521327014, 2.4);
 }
 
+const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => srgbToLinear(i / 255));
+const UNORM_TO_FLOAT = Float32Array.from({ length: 256 }, (_, i) => i / 255);
+
 let sharedContext: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null | undefined;
 
 function getContext(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
   if (sharedContext !== undefined) return sharedContext;
   sharedContext = null;
   if (typeof OffscreenCanvas !== 'undefined') {
-    sharedContext = new OffscreenCanvas(MAX_SAMPLE_SIZE, MAX_SAMPLE_SIZE).getContext('2d', {
+    sharedContext = new OffscreenCanvas(MAX_READ_SIZE, MAX_READ_SIZE).getContext('2d', {
       willReadFrequently: true,
     });
   } else if (typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
-    canvas.width = MAX_SAMPLE_SIZE;
-    canvas.height = MAX_SAMPLE_SIZE;
+    canvas.width = MAX_READ_SIZE;
+    canvas.height = MAX_READ_SIZE;
     sharedContext = canvas.getContext('2d', { willReadFrequently: true });
   }
   return sharedContext;

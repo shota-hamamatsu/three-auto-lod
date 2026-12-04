@@ -58,6 +58,11 @@ export interface PrepareOptions {
    * @default 1
    */
   colorWeight?: number;
+  /**
+   * Positions (3 floats each) whose vertices must not move, e.g. where the mesh meets
+   * neighbouring meshes that are simplified separately. Matched bit-exactly.
+   */
+  lockPositions?: Float32Array | null;
 }
 
 /** An index range with its material index. */
@@ -137,7 +142,13 @@ export function prepareArrays(geometry: RawGeometry, options: PrepareOptions = {
   const drawStart = Math.max(0, geometry.drawRange.start);
   const drawEnd = Math.min(indexCount, drawStart + geometry.drawRange.count);
   const ranges = computeRanges(geometry.groups, drawStart, drawEnd);
-  const vertexLock = ranges.length > 1 ? lockSharedVertices(indices, ranges, vertexCount) : null;
+  let vertexLock = ranges.length > 1 ? lockSharedVertices(indices, ranges, vertexCount) : null;
+  if (options.lockPositions && options.lockPositions.length > 0) {
+    const matching = lockMatchingVertices(positions, options.lockPositions);
+    if (vertexLock) {
+      for (let v = 0; v < vertexCount; v++) if (matching[v]) vertexLock[v] = 1;
+    } else vertexLock = matching;
+  }
   const triangleCount = ranges.reduce((sum, r) => sum + Math.floor(r.count / 3), 0);
 
   return {
@@ -215,7 +226,7 @@ const hashBits = new Uint32Array(hashScratch.buffer);
  * Returns the remap (original vertex -> welded vertex, usable as index buffer)
  * and de-interleaved attributes of the welded vertices, keeping each array type.
  */
-function weld(attributes: Record<string, RawAttribute>): {
+export function weld(attributes: Record<string, RawAttribute>): {
   remap: Uint32Array;
   attributes: Record<string, WeldedAttribute>;
 } {
@@ -376,4 +387,61 @@ function gather(a: RawAttribute, vertices: readonly number[]): WeldedAttribute {
     for (let c = 0; c < a.itemSize; c++) out[u * a.itemSize + c] = a.array[base + c] as number;
   });
   return { array: out, itemSize: a.itemSize, normalized: a.normalized, float16: a.float16 };
+}
+
+/**
+ * Maps every vertex to the first vertex with a bit-identical position (-0 equals 0).
+ */
+export function positionRemap(positions: Float32Array): Uint32Array {
+  const count = positions.length / 3;
+  const bits = new Uint32Array(positions.buffer, positions.byteOffset, positions.length);
+  let size = 1;
+  while (size < count * 2) size <<= 1;
+  const mask = size - 1;
+  const table = new Int32Array(size).fill(-1);
+  const remap = new Uint32Array(count);
+  const key = (v: number, c: number): number => {
+    const b = bits[v * 3 + c] as number;
+    return b === 0x80000000 ? 0 : b;
+  };
+  for (let v = 0; v < count; v++) {
+    const x = key(v, 0);
+    const y = key(v, 1);
+    const z = key(v, 2);
+    let slot = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+    for (;;) {
+      const entry = table[slot] as number;
+      if (entry === -1) {
+        table[slot] = v;
+        remap[v] = v;
+        break;
+      }
+      if (key(entry, 0) === x && key(entry, 1) === y && key(entry, 2) === z) {
+        remap[v] = entry;
+        break;
+      }
+      slot = (slot + 1) & mask;
+    }
+  }
+  return remap;
+}
+
+/**
+ * Lock flags (1 = locked) for the vertices whose position is bit-identical (-0 equals 0) to
+ * one of `locked` (3 floats per position).
+ */
+export function lockMatchingVertices(positions: Float32Array, locked: Float32Array): Uint8Array {
+  const count = positions.length / 3;
+  const lock = new Uint8Array(count);
+  if (locked.length === 0) return lock;
+  // Remap the concatenation: a vertex matches when it maps to a locked position.
+  const all = new Float32Array(locked.length + positions.length);
+  all.set(locked);
+  all.set(positions, locked.length);
+  const remap = positionRemap(all);
+  const lockedCount = locked.length / 3;
+  for (let v = 0; v < count; v++) {
+    if ((remap[lockedCount + v] as number) < lockedCount) lock[v] = 1;
+  }
+  return lock;
 }

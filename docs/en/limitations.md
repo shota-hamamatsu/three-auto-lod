@@ -13,17 +13,20 @@
 - `importLod` / `importHlod` need the same model as when the data was saved (matched by traversal order, vertex
   and triangle counts; a mismatch throws).
 - The format of saved data may change with library updates (old data throws; build again).
-- HLOD data keeps the proxies' vertex attributes as Float32, so it is large (about 1/5 with gzip).
+- HLOD data keeps the proxies' positions and UVs as Float32, so it is large (66 MB for the generated city). It
+  compresses well (gzip, for example).
 
 ## HLOD
 
-- Proxies of neighboring nodes are simplified independently, so splitting a **continuous surface** such as
-  terrain can leave gaps at the borders (not a problem for collections of separate objects such as a city).
+- Gaps at node borders are prevented by locking border vertices at **exactly the same position** as a vertex of a
+  mesh in another node. Surfaces that touch slightly apart can still show gaps.
 - Translucent, double-sided, emissive and compressed-texture materials cannot be baked, and keep one draw call
-  per material even inside a proxy.
-- Baked proxies lose per-material differences in roughness / metalness, and texture detail.
-- Merging runs on the main thread (split per node). A huge leaf can still make a long task.
-- Selection walks every node each frame (proportional to the node count).
+  per material even inside a proxy. Textures with a transform or a second UV set, and non-sRGB textures, are not put
+  in the atlas and keep their draw call in the atlas proxy too.
+- Baked proxies lose per-material differences in roughness / metalness (including the detail of their maps), texture
+  detail, and the detail of normal maps and the like.
+- While the camera moves, selection walks every node (proportional to the node count). It is not redone while the
+  view is still.
 
 ## Cross-fade
 

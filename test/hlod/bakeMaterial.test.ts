@@ -19,6 +19,7 @@ import {
   analyzeTexture,
   averageTextureColor,
   bakedColorOf,
+  bakedSurfaceOf,
   canBakeMaterial,
   textureDetailError,
   textureDetailSize,
@@ -97,6 +98,35 @@ describe('bakedColorOf', () => {
     expect(canBakeMaterial(new MeshStandardMaterial({ alphaMap: new Texture() }))).toBe(false);
     expect(canBakeMaterial(new MeshStandardMaterial({ emissiveMap: new Texture() }))).toBe(false);
     expect(canBakeMaterial(new MeshStandardMaterial({ map: new Texture() }))).toBe(false);
+  });
+});
+
+describe('bakedSurfaceOf', () => {
+  it('multiplies the factors with the averages of the roughness / metalness maps', () => {
+    // glTF style: factors 1, values in the map (G = roughness, B = metalness).
+    const map = new DataTexture(new Uint8Array([0, 255, 0, 255, 0, 127, 0, 255]), 2, 1);
+    map.colorSpace = NoColorSpace;
+    const material = new MeshStandardMaterial({
+      roughness: 1,
+      metalness: 1,
+      roughnessMap: map,
+      metalnessMap: map,
+    });
+    const surface = bakedSurfaceOf(material);
+    expect(surface.roughness).toBeCloseTo((1 + 127 / 255) / 2, 5);
+    expect(surface.metalness).toBe(0);
+    expect(bakedSurfaceOf(new MeshStandardMaterial({ roughness: 0.3, metalness: 0.5 }))).toEqual({
+      roughness: 0.3,
+      metalness: 0.5,
+    });
+    // Unreadable maps: rough dielectric.
+    const unreadable = new MeshStandardMaterial({
+      roughness: 0.5,
+      metalness: 1,
+      roughnessMap: new Texture(),
+      metalnessMap: new Texture(),
+    });
+    expect(bakedSurfaceOf(unreadable)).toEqual({ roughness: 0.5, metalness: 0 });
   });
 });
 

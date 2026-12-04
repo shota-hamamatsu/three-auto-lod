@@ -38,7 +38,11 @@ Terms used in this documentation and in the code.
 | Proxy                                 | One mesh made by merging and simplifying everything under a node                                                                                |
 | Textured proxy (`proxy`)              | A proxy that keeps textured and unbakeable materials in their own groups. Its error is the geometric error only                                 |
 | Baked proxy (`bakedProxy`)            | A proxy that also bakes textures as their average color, drawing everything bakeable in one draw call. Its error is `bakedError`                |
+| Atlas proxy (`atlasProxy`)            | A proxy that draws everything bakeable, including the textures in the atlas, in one draw call. Its error is `atlasError`                        |
 | Bake                                  | Writing a material's color (the average color for textures) into vertex colors so that one shared `hlod-baked` material can draw it             |
+| Texture atlas                         | One texture holding several shrunk textures side by side; the area of each is a tile (`textureAtlas`)                                           |
+| Border locking (`lockNodeBorders`)    | Keeping border vertices where meshes of different nodes meet fixed when simplifying proxies, so that neighboring proxies join without gaps      |
+| Quantization (`quantizeProxies`)      | Storing proxy normals and vertex colors as 8-bit integers (less memory and smaller saved data)                                                  |
 | Error budget (`proxyErrorRatio`)      | How far a proxy may be simplified, relative to the radius of the node's bounding sphere                                                         |
 | Texture detail error (`textureError`) | An estimate, in world units, of the texture detail lost by baking                                                                               |
 | Contrast                              | How much a texture differs from its average color (RMS of the per-texel maximum RGB difference, linear). Compared with `textureDetailTolerance` |

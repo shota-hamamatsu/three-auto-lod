@@ -1,8 +1,14 @@
-import { BufferAttribute, BufferGeometry, Matrix3 } from 'three';
-import type { Color, InterleavedBufferAttribute, Material, Matrix4 } from 'three';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-
-type AnyAttribute = BufferAttribute | InterleavedBufferAttribute;
+import { BufferAttribute, BufferGeometry } from 'three';
+import type { Color, Material, Matrix4 } from 'three';
+import { toBufferAttribute } from '../io/attributes.js';
+import {
+  ATLAS_TILE,
+  mergeArrays,
+  type MergeInput,
+  type MergeRange,
+} from '../simplify/mergeCore.js';
+import type { RawGeometry } from '../simplify/prepareCore.js';
+import { toRawGeometry } from '../simplify/simplifyGeometry.js';
 
 /** Assigns a stable index to each distinct material (shared by all proxies of an HLOD). */
 export class MaterialTable {
@@ -46,6 +52,11 @@ export interface VertexColorBake {
    * map), or `null` when the material cannot be baked and keeps its own group.
    */
   colorOf(material: Material): Color | null;
+  /**
+   * The atlas tile of a material's map (see `tileCode`), or null when the material is not
+   * in the atlas. Materials with a tile rank between untextured and other textured ones.
+   */
+  tileOf?(material: Material): [number, number, number, number] | null;
 }
 
 export interface MergeOptions {
@@ -58,34 +69,101 @@ export interface MergeOptions {
    * with different group layouts (e.g. textures intact, or everything bakeable in one call).
    */
   keepMaterialGroups?: boolean;
+  /** With `bake.tileOf`: write the per-vertex `atlasTile` attribute. */
+  atlas?: boolean;
 }
 
 /**
- * Rank used to order merged groups: 0 = bakeable without a map, 1 = bakeable with a map
- * (baked as its average color), 2 = not bakeable (or no `bake`).
+ * Rank used to order merged groups: 0 = bakeable without a map, 1 = bakeable with a map in
+ * the atlas, 2 = other bakeable with a map (baked as its average color), 3 = not bakeable
+ * (or no `bake`).
  */
 export function materialRank(
   material: Material | undefined,
   bake: VertexColorBake | undefined,
 ): number {
-  if (!material || !bake || bake.colorOf(material) === null) return 2;
-  return (material as Material & { map?: unknown }).map ? 1 : 0;
+  if (!material || !bake || bake.colorOf(material) === null) return 3;
+  if (!(material as Material & { map?: unknown }).map) return 0;
+  return bake.tileOf?.(material) ? 1 : 2;
 }
 
-/** Attributes carried over into merged geometries (when every input has them). */
-const MERGED_ATTRIBUTES = ['normal', 'uv', 'color'] as const;
+/** Attributes a merge reads. */
+const MERGE_ATTRIBUTES = ['position', 'normal', 'uv', 'color', ATLAS_TILE];
 
-const welded = new WeakMap<BufferGeometry, BufferGeometry>();
+/** Plain-data form of a merge, as run by `mergeArrays` (in a worker or in place). */
+export interface MergeJob {
+  geometries: RawGeometry[];
+  inputs: MergeInput[];
+  /** Buffers that may be transferred to a worker (copies made for the job). */
+  transfer: ArrayBuffer[];
+  /** Triangles of the merged result. */
+  triangles: number;
+}
 
 /**
- * Merges several meshes into one indexed geometry in a common space.
+ * Converts merge items into plain data: geometries (each listed once), ranges per material
+ * with their table index, rank and baked color. Runs on the main thread; the vertex work
+ * happens in `mergeArrays`.
+ */
+export function createMergeJob(
+  items: readonly MergeItem[],
+  table: MaterialTable,
+  options: MergeOptions & { forTransfer?: boolean } = {},
+): MergeJob {
+  const bake = options.bake;
+  const geometryIndex = new Map<BufferGeometry, number>();
+  const geometries: RawGeometry[] = [];
+  const transfer: ArrayBuffer[] = [];
+  let triangles = 0;
+  const inputs = items.map((item): MergeInput => {
+    let g = geometryIndex.get(item.geometry);
+    if (g === undefined) {
+      const raw = toRawGeometry(item.geometry, {
+        forTransfer: options.forTransfer ?? false,
+        only: MERGE_ATTRIBUTES,
+      });
+      g = geometries.length;
+      geometries.push(raw.raw);
+      transfer.push(...raw.transfer);
+      geometryIndex.set(item.geometry, g);
+    }
+    const ranges = trianglesByMaterial(item.geometry, item.material).map(
+      ({ start, count, material }): MergeRange => {
+        const color = bake?.colorOf(material) ?? null;
+        const baked = bake !== undefined && !options.keepMaterialGroups && color !== null;
+        const materialIndex = table.indexOf(baked && bake ? bake.material : material);
+        triangles += count / 3;
+        return {
+          start,
+          count,
+          materialIndex,
+          rank: materialRank(table.list[materialIndex], bake),
+          color: color ? [color.r, color.g, color.b] : null,
+          vertexColors: material.vertexColors,
+          tile: bake?.tileOf?.(material) ?? null,
+        };
+      },
+    );
+    return {
+      geometry: g,
+      matrix: item.matrix ? [...item.matrix.elements] : null,
+      ranges,
+      colorsBaked: item.colorsBaked === true,
+    };
+  });
+  return { geometries, inputs, transfer, triangles };
+}
+
+/**
+ * Merges several meshes into one indexed geometry in a common space (on the calling thread;
+ * `buildHlod` runs the same code in a worker).
  *
  * - Positions are transformed by each item's matrix, normals by its normal matrix.
  *   Triangle winding is flipped for mirroring transforms.
  * - `normal`, `uv` and `color` are kept only when every item has them.
  * - Triangles are sorted by material: the result has one group per material, whose
  *   `materialIndex` refers to `table` (so all merged geometries share one material array).
- * - Non-indexed inputs are welded first (cached per geometry) so they can be simplified.
+ * - Non-indexed inputs are welded first (bit-identical vertices).
  * - With `options.bake`, triangles of bakeable materials go into the single group of
  *   `bake.material` and their color (times the vertex color when the material uses
  *   `vertexColors`) is written to the `color` attribute, which is then always present.
@@ -98,110 +176,18 @@ export function mergeMeshes(
   table: MaterialTable,
   options: MergeOptions = {},
 ): BufferGeometry {
-  const bake = options.bake;
-  const inputs = items.map((item) => ({ ...item, geometry: indexed(item.geometry) }));
-  const names = MERGED_ATTRIBUTES.filter(
-    (name) =>
-      (bake !== undefined && name === 'color') ||
-      inputs.every((i) => i.geometry.getAttribute(name) !== undefined),
-  );
-  const itemSizes = Object.fromEntries(
-    names.map((name) => [name, name === 'uv' ? 2 : 3]),
-  ) as Record<(typeof MERGED_ATTRIBUTES)[number], number>;
-
-  // Vertex data, item after item.
-  const vertexCounts = inputs.map((i) => i.geometry.getAttribute('position').count);
-  const totalVertices = vertexCounts.reduce((a, b) => a + b, 0);
-  const position = new Float32Array(totalVertices * 3);
-  const extra = Object.fromEntries(
-    names.map((name) => [name, new Float32Array(totalVertices * (itemSizes[name] ?? 3))]),
-  ) as Record<string, Float32Array>;
-
-  // Triangles per global material: [itemIndex, start, count] segments.
-  const buckets = new Map<number, [number, number, number][]>();
-  const normalMatrix = new Matrix3();
-  let base = 0;
-  inputs.forEach((input, itemIndex) => {
-    const { geometry, matrix } = input;
-    const count = vertexCounts[itemIndex] as number;
-    writePositions(geometry.getAttribute('position'), matrix, position, base);
-    if (extra.normal) {
-      if (matrix) normalMatrix.getNormalMatrix(matrix);
-      writeNormals(
-        geometry.getAttribute('normal'),
-        matrix ? normalMatrix : null,
-        extra.normal,
-        base,
-      );
-    }
-    if (extra.uv) copyComponents(geometry.getAttribute('uv'), 2, extra.uv, base);
-    const ranges = trianglesByMaterial(geometry, input.material);
-    if (extra.color && bake) {
-      writeBakedColors(geometry, ranges, bake, extra.color, base, input.colorsBaked === true);
-    } else if (extra.color) {
-      copyComponents(geometry.getAttribute('color'), 3, extra.color, base);
-    }
-
-    for (const { start, count: n, material } of ranges) {
-      const baked =
-        bake !== undefined && !options.keepMaterialGroups && bake.colorOf(material) !== null;
-      const global = table.indexOf(baked && bake ? bake.material : material);
-      let list = buckets.get(global);
-      if (!list) buckets.set(global, (list = []));
-      list.push([itemIndex, start, n]);
-    }
-    base += count;
+  const job = createMergeJob(items, table, options);
+  const raw = mergeArrays(job.geometries, job.inputs, {
+    bake: options.bake !== undefined,
+    atlas: options.atlas ?? false,
   });
-
-  // Indices, material after material.
-  const itemBase = new Uint32Array(inputs.length);
-  for (let i = 1; i < inputs.length; i++) {
-    itemBase[i] = (itemBase[i - 1] as number) + (vertexCounts[i - 1] as number);
-  }
-  let indexCount = 0;
-  for (const list of buckets.values()) for (const [, , n] of list) indexCount += n;
-  const index = new Uint32Array(indexCount);
   const merged = new BufferGeometry();
-  let offset = 0;
-  // Group order (each rank contiguous, then by table index):
-  // 0 = bakeable without map, 1 = bakeable with map (averaged texture), 2 = not bakeable.
-  const rank = (materialIndex: number): number => materialRank(table.list[materialIndex], bake);
-  const ordered = [...buckets].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0] - b[0]);
-  for (const [materialIndex, list] of ordered) {
-    const groupStart = offset;
-    for (const [itemIndex, start, n] of list) {
-      const source = inputs[itemIndex] as (typeof inputs)[number];
-      const sourceIndex = source.geometry.getIndex() as BufferAttribute;
-      const flip = source.matrix !== null && source.matrix.determinant() < 0;
-      const vertexBase = itemBase[itemIndex] as number;
-      for (let i = start; i < start + n; i += 3) {
-        const a = sourceIndex.getX(i) + vertexBase;
-        const b = sourceIndex.getX(i + 1) + vertexBase;
-        const c = sourceIndex.getX(i + 2) + vertexBase;
-        index[offset++] = a;
-        index[offset++] = flip ? c : b;
-        index[offset++] = flip ? b : c;
-      }
-    }
-    merged.addGroup(groupStart, offset - groupStart, materialIndex);
+  for (const [name, a] of Object.entries(raw.attributes)) {
+    merged.setAttribute(name, toBufferAttribute(a));
   }
-
-  merged.setAttribute('position', new BufferAttribute(position, 3));
-  for (const name of names) {
-    merged.setAttribute(name, new BufferAttribute(extra[name] as Float32Array, itemSizes[name]));
-  }
-  merged.setIndex(new BufferAttribute(index, 1));
+  merged.setIndex(new BufferAttribute(raw.index as Uint32Array, 1));
+  for (const g of raw.groups) merged.addGroup(g.start, g.count, g.materialIndex);
   return merged;
-}
-
-function indexed(geometry: BufferGeometry): BufferGeometry {
-  if (geometry.getIndex()) return geometry;
-  let result = welded.get(geometry);
-  if (!result) {
-    result = mergeVertices(geometry);
-    welded.set(geometry, result);
-  }
-  return result;
 }
 
 /** Triangle ranges of `geometry` with the material each is drawn with (like `Mesh`). */
@@ -209,9 +195,10 @@ function trianglesByMaterial(
   geometry: BufferGeometry,
   material: Material | Material[],
 ): { start: number; count: number; material: Material }[] {
-  const index = geometry.getIndex() as BufferAttribute;
+  const index = geometry.getIndex();
+  const total = index ? index.count : geometry.getAttribute('position').count;
   const drawStart = Math.max(0, geometry.drawRange.start);
-  const drawEnd = Math.min(index.count, drawStart + geometry.drawRange.count);
+  const drawEnd = Math.min(total, drawStart + geometry.drawRange.count);
   const clip = (start: number, count: number): [number, number] => {
     const s = Math.max(start, drawStart);
     const e = Math.min(start + count, drawEnd);
@@ -230,114 +217,4 @@ function trianglesByMaterial(
   }
   const [start, count] = clip(drawStart, drawEnd - drawStart);
   return count > 0 ? [{ start, count, material }] : [];
-}
-
-/**
- * Writes per-vertex colors for one item: baked material color (bakeable materials only) times the
- * vertex color (when the material uses `vertexColors`), white otherwise.
- */
-function writeBakedColors(
-  geometry: BufferGeometry,
-  ranges: readonly { start: number; count: number; material: Material }[],
-  bake: VertexColorBake,
-  out: Float32Array,
-  base: number,
-  passThrough: boolean,
-): void {
-  const index = geometry.getIndex() as BufferAttribute;
-  const source = geometry.getAttribute('color') as AnyAttribute | undefined;
-  const count = geometry.getAttribute('position').count;
-  const written = new Uint8Array(count);
-  const write = (v: number, material: Material | null, color: Color | null): void => {
-    const useVertexColor =
-      source !== undefined &&
-      (material === null || material.vertexColors || (passThrough && color !== null));
-    let r = useVertexColor ? source.getX(v) : 1;
-    let g = useVertexColor ? source.getY(v) : 1;
-    let b = useVertexColor ? source.getZ(v) : 1;
-    if (color && !passThrough) {
-      r *= color.r;
-      g *= color.g;
-      b *= color.b;
-    }
-    const o = (base + v) * 3;
-    out[o] = r;
-    out[o + 1] = g;
-    out[o + 2] = b;
-    written[v] = 1;
-  };
-  for (const { start, count: n, material } of ranges) {
-    const color = bake.colorOf(material);
-    for (let i = start; i < start + n; i++) {
-      const v = index.getX(i);
-      if (!written[v]) write(v, material, color);
-    }
-  }
-  for (let v = 0; v < count; v++) if (!written[v]) write(v, null, null);
-}
-
-function writePositions(
-  attribute: AnyAttribute,
-  matrix: Matrix4 | null,
-  out: Float32Array,
-  base: number,
-): void {
-  const e = matrix?.elements;
-  for (let i = 0; i < attribute.count; i++) {
-    const x = attribute.getX(i);
-    const y = attribute.getY(i);
-    const z = attribute.getZ(i);
-    const o = (base + i) * 3;
-    if (e) {
-      const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
-      out[o] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
-      out[o + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
-      out[o + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
-    } else {
-      out[o] = x;
-      out[o + 1] = y;
-      out[o + 2] = z;
-    }
-  }
-}
-
-function writeNormals(
-  attribute: AnyAttribute,
-  normalMatrix: Matrix3 | null,
-  out: Float32Array,
-  base: number,
-): void {
-  const e = normalMatrix?.elements;
-  for (let i = 0; i < attribute.count; i++) {
-    let x = attribute.getX(i);
-    let y = attribute.getY(i);
-    let z = attribute.getZ(i);
-    if (e) {
-      const nx = e[0] * x + e[3] * y + e[6] * z;
-      const ny = e[1] * x + e[4] * y + e[7] * z;
-      const nz = e[2] * x + e[5] * y + e[8] * z;
-      const length = Math.hypot(nx, ny, nz) || 1;
-      x = nx / length;
-      y = ny / length;
-      z = nz / length;
-    }
-    const o = (base + i) * 3;
-    out[o] = x;
-    out[o + 1] = y;
-    out[o + 2] = z;
-  }
-}
-
-function copyComponents(
-  attribute: AnyAttribute,
-  components: number,
-  out: Float32Array,
-  base: number,
-): void {
-  for (let i = 0; i < attribute.count; i++) {
-    const o = (base + i) * components;
-    out[o] = attribute.getX(i);
-    if (components > 1) out[o + 1] = attribute.itemSize > 1 ? attribute.getY(i) : 0;
-    if (components > 2) out[o + 2] = attribute.itemSize > 2 ? attribute.getZ(i) : 1;
-  }
 }

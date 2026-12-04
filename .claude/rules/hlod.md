@@ -17,9 +17,19 @@ paths:
 ## buildHlod.ts（構築）
 
 - 分割: メッシュ中心のバウンディングボックスの最長軸で中央値分割する 2 分木。葉は最大 `maxMeshesPerLeaf` 個。
-- proxy: 各ノードで子の表現（葉 = 元メッシュ、内部 = 子の proxy）を `mergeMeshes` で結合し、Worker で簡略化。
+- proxy: 各ノードで子の表現（葉 = 元メッシュ、内部 = 子の proxy）を Worker で結合して簡略化する
+  （`pool.mergeAndSimplify`）。メインスレッドは `createMergeJob` で入力（生ジオメトリは 1 回だけ列挙し、
+  行列・マテリアル番号・rank・焼き込み色・アトラスのタイルを range ごとに）を作るだけ。`mergeTimeMs` はこの準備時間。
   下の階層から順に、同じ深さのノードは並列に作る。結果は `compact` で **proxy 専用の小さな頂点バッファ** にする
   （結合入力の頂点を参照し続けるとメモリが深さ倍になるため）。
+  - 子の proxy を再結合するとき、`MERGE_ATTRIBUTES` にない属性は落ちる。`atlasTile` を入れ忘れて
+    ルートだけタイルがなくなったことがある（テストあり）。
+- **量子化**（`quantizeProxies`）: Worker で compact 後に法線 Int8x4 / 色 Uint8x4（normalized）。位置・UV は Float32。
+  街の保存データ 99 → 66 MB。
+- **境界の固定**（`lockNodeBorders`, `nodeBorderLocks`）: Worker（`borders`）で各メッシュの開いた境界の位置を求め、
+  メインスレッドで結合と同じ `transformPoint` で変換する（ビット単位で一致させるため）。葉は深さ優先の番号で、
+  各ノードの葉は連続範囲。位置に接する葉の一部だけを含むノードでその位置をロック（`lockPositions` で Worker へ）。
+  Sponza 48 頂点。
 - **誤差予算**: proxy は「ノード半径 × `proxyErrorRatio`（既定 0.01）」の誤差まで簡略化する（三角形比率ではない）。
   `maxError` を与えないと meshoptimizer の `Prune` が軽い目標でもオブジェクトを丸ごと消して誤差が跳ね上がる
   （実測: 比率 0.5 で誤差 2.26 → 予算方式で 0.11）。
@@ -28,9 +38,13 @@ paths:
   Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
 - proxy の `castShadow` / `receiveShadow` は、その下の元メッシュのどれかが持っていれば true（`applyShadowFlags`）。
 
-- テクスチャの平均色・細部の解析は 1024² で約 6 ms/枚。`createBake` でまとめて行うと Sponza（25 枚）で
-  165 ms の Long Task になったので、先に `analyzeTextures` で 8 ms ごとに yield しながら解析しておく
-  （結果はテクスチャごとにキャッシュされるので、後の `createBake` / `leafTextureError` は再計算しない）。
+- テクスチャの解析を `createBake` でまとめて行うと Sponza（25 枚）で 165 ms の Long Task になったので、
+  先に `analyzeTextures` で 8 ms ごとに yield しながら解析しておく（結果はテクスチャごとにキャッシュされるので、
+  後の `createBake` / `leafTextureError` は再計算しない）。roughness / metalness マップもここで解析する。
+- 画像の読み込み（`readLinearTexture`）: canvas の縮小は sRGB のまま平均するので、コントラストの強い
+  テクスチャが暗くなる。sRGB は最大 512 px で読んで画素ごとに linear にしてから box で縮小する。
+  linear のテクスチャは canvas の平均で正しいので 256 px で直接読む。sRGB 1 枚約 15 ms（1024 px で読むと
+  Sponza の構築が 1.85 秒になったので 512 に下げた）。
 
 ## 保存データ（hlodData.ts）
 
@@ -40,36 +54,61 @@ paths:
   （roughness / metalness）として保存する。
 - `importHlod` は `collectItems` で入力を同じ順に集め、メッシュ数と各メッシュの三角形数で照合する。
   球はビルドと同じく箱から求める。影のフラグは `applyShadowFlags` でやり直す。
-- 焼き込みマテリアル数の統計は `bakeCounts`（WeakMap）に持ち、保存データにも入れる。
+- 焼き込みマテリアル数・アトラス・境界の固定数の統計は `buildCounts`（WeakMap）に持ち、保存データにも入れる。
+- アトラスは `{ tileSize, tiles }`（タイルの texel 列）として保存し、読み込みでテクスチャとマテリアルを作り直す。
+  マテリアルは `{ atlas: { roughness, metalness } }`。ノードは `atlasGroups` / `atlasTextureError` / `atlasError`。
 - `collectItems` / 分割 / `applyBakeLayouts` の順序を変えると保存データとの対応が変わるので `FORMAT_VERSION` を上げる。
 
-## mergeMeshes.ts（結合, メインスレッド）
+## mergeMeshes.ts / mergeCore.ts（結合）
 
-- 行列で座標と法線を変換（鏡映変換では巻き順を反転）、`normal` / `uv` / `color` は全入力が持つときだけ残す。
+- `mergeMeshes` は three 側の薄い層（`createMergeJob` → `mergeArrays`）。本体は three 非依存の `mergeCore.mergeArrays`
+  （Worker でも同期でも同じコード）。行列で座標と法線を変換（鏡映変換では巻き順を反転）、`normal` / `uv` / `color` は全入力が持つときだけ残す。
   三角形をマテリアル順に並べ、`MaterialTable`（HLOD 全体で共有するマテリアル配列）の番号で group を作る。
 - **頂点カラーへの焼き込み**（`proxyVertexColors`、既定 true）: `bakedColorOf`（`bakeMaterial.ts`）が
   色を返すマテリアル（不透明・FrontSide の MeshStandard/Physical で、発光・alphaMap・alphaTest・
   クリッピングなし）は、その色を `color` 属性に書き込み、共有の `hlod-baked` マテリアル（`vertexColors: true`）
   1 つの group にまとめる。
 - **テクスチャ付き**（`bakeTextures`、既定 true）: `map` の平均色 × `color` で焼く。平均色は `analyzeTexture` が
-  画像を最大 256 texel に縮小して計算する（sRGB は画素ごとに linear に変換してから平均、テクスチャごとにキャッシュ）。
+  linear で最大 256 texel に縮小して計算する（読み込みは上記、テクスチャごとにキャッシュ）。
   DataTexture（RGBA の 8bit / float）は直接計算。圧縮テクスチャ・未ロード画像・CORS で読めない画像は焼けない。
-  normal / roughness / metalness / ao / bump / light map は無視する。
+  normal / ao / bump / light map は無視する。
 - 元マテリアルが `vertexColors` なら頂点色との積。焼いたマテリアル自体も焼ける（白 × 頂点色）ので、
   親ノードで子 proxy を結合しても色が保たれる。
-- `hlod-baked` の roughness / metalness は焼いたマテリアルの三角形数加重平均（1 つの値）。
+- `hlod-baked` の roughness / metalness は焼いたマテリアルの三角形数加重平均（1 つの値, `bakedSurfaceOf`）。
+  **`roughnessMap` / `metalnessMap` の平均（G / B チャネル）も掛ける**。glTF は係数 1 + マップで値を持つので、
+  係数だけだと metalness ≈ 1 になり、Sponza の proxy が上から真っ黒に見えた（明るさ比 0.23 → 0.98）。
+  読めないマップは roughness 1 / metalness 0 とみなす。
 - 複数マテリアルで共有される頂点は最初のマテリアルの色になる（頂点の複製はしない）。
-- HLOD では `keepMaterialGroups` で結合し、group を「焼ける・テクスチャなし → 焼ける・テクスチャあり → 焼けない」
-  の順（`materialRank`）に並べる。頂点色は常に書き込むので、同じバッファを 2 通りの group 配置で描ける。
+- HLOD では `keepMaterialGroups` で結合し、group を `materialRank` 順（0 焼ける・テクスチャなし → 1 アトラスに入る
+  テクスチャ → 2 その他のテクスチャ → 3 焼けない）に並べる。頂点色は常に書き込むので、同じバッファを
+  3 通りの group 配置で描ける（`applyBakeLayouts`: テクスチャ版 = rank 0 を 1 group、アトラス版 = rank 0〜1、
+  焼き込み版 = rank 0〜2）。
 
-## proxy の 2 つの描き方（同じ頂点・index バッファを共有）
+## proxy の 3 つの描き方（同じ頂点・index バッファを共有）
 
 - `proxy`（テクスチャ版）: テクスチャなしの焼けるマテリアルを 1 group、テクスチャ付き・焼けないマテリアルは
   自分の group。誤差は `error`（幾何誤差のみ）。
 - `bakedProxy`（焼き込み版）: テクスチャ付きも平均色で焼き、焼けるもの全部で 1 group。
   誤差は `bakedError = max(error, textureError)`。テクスチャ付きの焼けるマテリアルがないノードでは作らない（null）。
+- `atlasProxy`（アトラス版）: rank 0〜1 を 1 group（`hlod-atlas` マテリアル）。誤差は
+  `atlasError = max(error, atlasTextureError)`。アトラスに入るテクスチャがないノードでは null。
 - 最初の実装（proxy 1 種類で誤差に細部を足す）は、焼き込み版が使えない距離で元メッシュまで降りてしまい、
   斜め上で 1,426 calls（テクスチャを焼かない場合の 3 倍）になった。テクスチャ版を中間段に置いて解決した。
+
+## テクスチャアトラス（textureAtlas.ts）
+
+- `buildAtlas`: 焼けるテクスチャ付きマテリアルの `map` のうち `isAtlasable`（sRGB・channel 0・変換なし・読める）
+  なものを、`atlasTileSize`（2 のべき、4096² に収まるまで半分）の正方形タイルに `readTile` で縮小
+  （linear 平均、flipY なら行を反転して v = 0 を先頭に）。8 ms ごとに yield。`bake.tileOf` を設定する。
+- 頂点属性 `atlasTile`（Uint8x4, 非正規化）= [列, 行, wrapS + 3·wrapT, テクスチャ有無]。wrap は 0 repeat /
+  1 clamp / 2 mirror。共有頂点は最初の range のタイル（`colorsBaked` の入力 = 子 proxy はそのまま引き継ぐ）。
+- `createAtlasMaterial`: vertexColors の MeshStandardMaterial に `onBeforeCompile` で注入。`flat varying` でタイル、
+  UV は wrap 前の値の微分で `textureGrad`（wrap の継ぎ目で mip が跳ねない）。足跡はタイル以下に制限し、
+  座標はその mip の半 texel だけタイル内側に clamp（隣のタイルの滲み防止）。頂点色は「色 × 平均色」なので、
+  サンプルをタイルの最後の mip（平均）で割る。テクスチャは sRGB の DataTexture（mipmap あり）。
+- 誤差 `leafAtlasError` = min(細部サイズ, 1 / tileSize) × UV スケール。タイル以下の大きさの map は 0。
+- Sponza: 22 枚が 256² タイル。draw call は焼き込み版と同じ（深さ別 4 / 8 / 11 / 17、テクスチャ版 25 / 44 / 52 / 62）。
+  遠景 56 → 13 calls、画素差 0.01% 以下。
 
 ## テクスチャ細部の誤差（bakeMaterial.ts, `textureDetailTolerance` 既定 0.02）
 
@@ -83,14 +122,16 @@ paths:
 
 ## Hlod.ts（実行時）
 
-- ルートから辿り、ノード球の最近点で `bakedError` が許容値以下なら焼き込み版、`error` が以下ならテクスチャ版、
-  どちらも駄目なら子へ（葉なら元メッシュ）。視錐台外のノードは丸ごとスキップ。ワールドスケールも考慮。
-- 選択は毎フレーム全ノードを辿る単純な実装（ノード数に比例）。
+- ルートから辿り、ノード球の最近点で `bakedError` → `atlasError` → `error` の順に許容値以下のものを選び
+  （`fits(error)`）、どれも駄目なら子へ（葉なら元メッシュ）。視錐台外のノードは丸ごとスキップ。ワールドスケールも考慮。
+- **選択の省略**（`sameView`）: カメラの matrixWorld・射影、HLOD の matrixWorld、ビューポートの高さ、pixelError、
+  enabled、frustumCulling（Float64Array(52)）が前回と同じで、フェード中のものもなければ選択せず
+  `fader.idle(time)` だけ呼ぶ。カメラが動いている間は全ノードを辿る（ノード数に比例）。
 
 ## 既知の制限（利用者向けは docs/limitations.md）
 
-- 隣接ノードの proxy は独立に簡略化するため、連続した面を分割すると境界に隙間が出うる。
-- テクスチャアトラス化は未実装（焼けないマテリアルは draw call が残る）。
+- 境界の固定は位置の完全一致なので、わずかにずれて接する面の隙間は防げない。
+- 焼けないマテリアル、アトラスに入らないテクスチャ（変換・uv1・非 sRGB・読めない）は draw call が残る。
 - テクスチャ細部の誤差は近似（UV スケールは面積比の平均で、縦横で伸び方が違う面では過小評価しうる。
   contrast は linear の RMS で sRGB の暗部は考慮しない）。tol 0.02 でも上空で 3.5% の画素差が残る。
-- 結合はメインスレッド（ノード単位に分割して yield 済み）。巨大な葉があると長いタスクになりうる。
+- アトラスのタイルは保存データに入るので、Sponza の保存データは 4.9 → 11.3 MB になる。

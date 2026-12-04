@@ -43,11 +43,13 @@ A demo of HLOD ([HLOD](/en/guide/hlod)).
 
 - On start it generates a city (buildings, roofs, trees) and builds an HLOD. It can also load a `.glb`, or `?url=<URL>`.
 - GUI: HLOD on/off, pixel error, cross-fade duration, precompile, coloring by depth (originals are white),
-  wireframe, shadows, vertex-color baking, baking the average texture color, texture detail error and the
+  wireframe, shadows, vertex-color baking, baking the average texture color, the texture atlas, texture detail error and the
   contrast tolerance, a city with window textures, city size, meshes per leaf, proxy error budget, rebuild,
   saving and reusing build results (IndexedDB), clearing the saved data.
-- HUD: build time (or the size of the saved data it was loaded from) / merge time and Long Tasks, proxy triangles and draw calls per depth, what is actually drawn,
-  and the selection (original meshes, proxies per depth, culled nodes, fading meshes).
+- HUD: build time (or the size of the saved data it was loaded from) / main-thread merge preparation time and locked
+  border vertices / Long Tasks, the number of textures in the atlas and the tile size, proxy triangles and draw calls
+  per depth (baked / atlas / textured), what is actually drawn, and the selection (original meshes, proxies per depth
+  and how many of them are baked or atlas proxies, culled nodes, fading meshes).
 
 ::: details Things to try
 

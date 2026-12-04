@@ -4,6 +4,7 @@ import type {
   RawGeometry,
   WeldedAttribute,
 } from '../simplify/prepareCore.js';
+import type { MergeInput } from '../simplify/mergeCore.js';
 import type { CoreSimplifyOptions, RawLevel, SimplifyInput } from '../simplify/simplifyCore.js';
 
 /** Simplify already prepared arrays. */
@@ -45,13 +46,46 @@ export interface SimplifyFromPortRequest {
   options: CoreSimplifyOptions;
 }
 
+/**
+ * Merge meshes (`mergeArrays`), then prepare, simplify and compact the result once
+ * (HLOD proxies). The result is a {@link PreparedLevels} with `levelAttributes`.
+ */
+export interface MergeAndSimplifyRequest {
+  id: number;
+  kind: 'mergeAndSimplify';
+  geometries: RawGeometry[];
+  inputs: MergeInput[];
+  /** Write baked vertex colors (see `MergeArraysOptions.bake`). */
+  bake: boolean;
+  /** Write the atlas tile attribute (see `MergeArraysOptions.atlas`). */
+  atlas: boolean;
+  ratio: number;
+  options: CoreSimplifyOptions & PrepareOptions;
+  /**
+   * Store normals as normalized Int8 and colors as normalized Uint8 (4 components each,
+   * for alignment) instead of Float32.
+   */
+  quantize: boolean;
+}
+
+/** Find the open-border positions of a geometry (`borderPositions`); result: Float32Array. */
+export interface BorderPositionsRequest {
+  id: number;
+  kind: 'borders';
+  geometry: RawGeometry;
+}
+
 /** Message sent worker-to-worker through a `shareWith` port. */
 export type SharedInputMessage =
   { ok: true; input: SimplifyInput; vertexCount: number } | { ok: false; error: string };
 
 /** Message sent from the main thread to a simplification worker. */
 export type SimplifyRequest =
-  SimplifyArraysRequest | PrepareAndSimplifyRequest | SimplifyFromPortRequest;
+  | SimplifyArraysRequest
+  | PrepareAndSimplifyRequest
+  | SimplifyFromPortRequest
+  | MergeAndSimplifyRequest
+  | BorderPositionsRequest;
 
 /** Result of a {@link PrepareAndSimplifyRequest}. */
 export interface PreparedLevels {
@@ -72,5 +106,5 @@ export interface PreparedLevels {
 
 /** Message sent back from a simplification worker. */
 export type SimplifyResponse =
-  | { id: number; ok: true; result: RawLevel[] | PreparedLevels }
+  | { id: number; ok: true; result: RawLevel[] | PreparedLevels | Float32Array }
   | { id: number; ok: false; error: string };

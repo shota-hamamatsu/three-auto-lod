@@ -5,6 +5,7 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
+  PlaneGeometry,
   SphereGeometry,
   Vector3,
 } from 'three';
@@ -201,4 +202,112 @@ describe('Hlod.update', () => {
     hlod.update(camera, 800);
     expect(hlod.selection.proxiesPerDepth.length).toBe(before);
   });
+});
+
+describe('buildHlod borders and proxy storage', () => {
+  /** 4 x 4 terrain tiles (10 x 10, 16 x 16 quads) whose heights match along shared edges. */
+  function createTerrain(): Group {
+    const root = new Group();
+    const material = new MeshStandardMaterial();
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        const geometry = new PlaneGeometry(10, 10, 16, 16);
+        const position = geometry.getAttribute('position');
+        for (let v = 0; v < position.count; v++) {
+          const x = position.getX(v) + i * 10;
+          const y = position.getY(v) + j * 10;
+          position.setZ(v, Math.sin(x * 0.7) * Math.cos(y * 0.5) * 0.4);
+        }
+        geometry.computeVertexNormals();
+        const mesh = new Mesh(geometry, material);
+        mesh.position.set(i * 10, j * 10, 0);
+        root.add(mesh);
+      }
+    }
+    return root;
+  }
+
+  async function buildTerrain(lockNodeBorders: boolean): Promise<HlodBuildResult> {
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    try {
+      return await buildHlod(createTerrain(), {
+        pool,
+        maxMeshesPerLeaf: 1,
+        proxyErrorRatio: 0.05,
+        lockNodeBorders,
+      });
+    } finally {
+      pool.dispose();
+    }
+  }
+
+  const key = (x: number, y: number, z: number): string =>
+    `${Math.fround(x)},${Math.fround(y)},${Math.fround(z)}`;
+
+  /** Positions of a leaf's tile on edges shared with other tiles (HLOD space). */
+  function sharedEdgePositions(leaf: HlodNode): string[] {
+    const mesh = leaf.originals[0] as Mesh;
+    const position = mesh.geometry.getAttribute('position');
+    const out: string[] = [];
+    const p = new Vector3();
+    for (let v = 0; v < position.count; v++) {
+      p.fromBufferAttribute(position, v).applyMatrix4(mesh.matrix);
+      // Tiles span [-5, 35]; inner tile edges are at 5, 15 and 25.
+      const inner = (c: number): boolean => c > -5 && c < 35 && (c + 5) % 10 === 0;
+      if (inner(p.x) || inner(p.y)) out.push(key(p.x, p.y, p.z));
+    }
+    return out;
+  }
+
+  function proxyPositions(node: HlodNode): Set<string> {
+    const position = (node.proxy as Mesh).geometry.getAttribute('position');
+    const set = new Set<string>();
+    for (let v = 0; v < position.count; v++) {
+      set.add(key(position.getX(v), position.getY(v), position.getZ(v)));
+    }
+    return set;
+  }
+
+  it('keeps the vertices where tiles of different nodes meet', async () => {
+    const { hlod, stats } = await buildTerrain(true);
+    expect(stats.lockedBorderVertices).toBeGreaterThan(0);
+    const leaves = hlod.nodes.filter((n) => n.children.length === 0);
+    expect(leaves).toHaveLength(16);
+    for (const leaf of leaves) {
+      const kept = proxyPositions(leaf);
+      const shared = sharedEdgePositions(leaf);
+      expect(shared.length).toBeGreaterThan(0);
+      expect(shared.filter((k) => !kept.has(k))).toEqual([]);
+      // The proxy is still simplified.
+      expect(countTriangles(leaf)).toBeLessThan(16 * 16 * 2);
+    }
+  });
+
+  it('may move those vertices without border locks', async () => {
+    const { hlod, stats } = await buildTerrain(false);
+    expect(stats.lockedBorderVertices).toBe(0);
+    const missing = hlod.nodes
+      .filter((n) => n.children.length === 0)
+      .some((leaf) => {
+        const kept = proxyPositions(leaf);
+        return sharedEdgePositions(leaf).some((k) => !kept.has(k));
+      });
+    expect(missing).toBe(true);
+  });
+
+  it('stores proxy normals and colors as 8-bit integers', async () => {
+    const { hlod } = await buildTerrain(true);
+    const geometry = (hlod.root.proxy as Mesh).geometry;
+    const normal = geometry.getAttribute('normal');
+    const color = geometry.getAttribute('color');
+    expect(normal.array).toBeInstanceOf(Int8Array);
+    expect(normal.normalized).toBe(true);
+    expect(color.array).toBeInstanceOf(Uint8Array);
+    expect(geometry.getAttribute('position').array).toBeInstanceOf(Float32Array);
+    expect(Math.hypot(normal.getX(0), normal.getY(0), normal.getZ(0))).toBeCloseTo(1, 1);
+  });
+
+  function countTriangles(node: HlodNode): number {
+    return ((node.proxy as Mesh).geometry.getIndex()?.count ?? 0) / 3;
+  }
 });

@@ -133,7 +133,7 @@ describe('exportHlod / importHlod', () => {
     expect(stats).toEqual(expectedStats);
   });
 
-  it('uses the materials of the model and recreates the baked one', async () => {
+  it('uses the materials of the model and recreates the baked and atlas ones', async () => {
     const root = createCity();
     const built = await build(root);
     const { hlod } = importHlod(root, exportHlod(built.hlod));
@@ -147,11 +147,16 @@ describe('exportHlod / importHlod', () => {
         expect(material).toBe(expected);
       } else {
         expect(material).not.toBe(expected);
-        expect(material.name).toBe('hlod-baked');
+        expect(material.name).toBe(expected.name);
+        expect(['hlod-baked', 'hlod-atlas']).toContain(material.name);
         expect((material as MeshStandardMaterial).roughness).toBe(expected.roughness);
         expect(material.vertexColors).toBe(true);
       }
     });
+    expect(hlod.materials.map((m) => m.name)).toContain('hlod-atlas');
+    const withAtlas = (h: Hlod): number => h.nodes.filter((n) => n.atlasProxy).length;
+    expect(withAtlas(hlod)).toBe(withAtlas(built.hlod));
+    expect(withAtlas(hlod)).toBeGreaterThan(0);
   });
 
   it('selects the same meshes and exports the same bytes again', async () => {
