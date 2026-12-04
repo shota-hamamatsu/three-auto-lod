@@ -37,6 +37,7 @@ pool.dispose();
 - By default it replaces meshes in a **clone** of the input (the input is not modified). `inPlace: true` modifies the input directly.
 - Meshes that share a geometry are simplified only once.
 - Simplified geometries **share the original vertex attributes and only have a new index**, so the extra memory is just the index.
+- Raycasting an `AutoLod` tests level 0 (the original shape) whatever level is shown, and reports each hit once with `object` set to the level 0 mesh (the original mesh, or its clone). The simplified levels are never hit.
 
 ## Options (`BuildLodOptions`)
 

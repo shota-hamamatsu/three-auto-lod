@@ -122,6 +122,8 @@ paths:
 
 ## Hlod.ts（実行時）
 
+- レイキャストは元メッシュだけ: コンストラクタで proxy（3 種）の `raycast` を no-op にする（以前は非表示の proxy・
+  元メッシュが全部当たり、16 個の球で 1 本のレイが 19 ヒットだった）。元メッシュは非表示でも Raycaster は当てる。
 - ルートから辿り、ノード球の最近点で `bakedError` → `atlasError` → `error` の順に許容値以下のものを選び
   （`fits(error)`）、どれも駄目なら子へ（葉なら元メッシュ）。視錐台外のノードは丸ごとスキップ。ワールドスケールも考慮。
 - **選択の省略**（`sameView`）: カメラの matrixWorld・射影、HLOD の matrixWorld、ビューポートの高さ、pixelError、

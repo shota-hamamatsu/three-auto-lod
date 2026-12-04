@@ -51,6 +51,11 @@ paths:
     時刻は `fadeClock.now()`（テストでは差し替える）。
   - `THREE.LOD` は表示中レベルを `visible` で判定するが、フェード中は複数レベルが見えるため、
     選択中レベルを自前で持つ（`getCurrentLevel()` も上書き）。最初の `update` で選択外のレベルを隠す。
+  - レイキャスト: Raycaster は `visible` を見ずに子へ再帰するので、`THREE.LOD.raycast` のままだと全レベル + 距離で
+    選んだレベル（2 回目）にヒットしていた。`addLevel` を上書きしてレベルの `raycast` を no-op にし（元の関数は
+    WeakMap に保存、`removeLevel` で戻す）、`AutoLod.raycast` がレベル 0 だけを元の関数で当てる（`object` はレベル 0）。
+    `raycast` で `false` を返して再帰を止める方式は、レベル以外の子（元メッシュの子）まで当たらなくなるので使わない。
+    `THREE.LOD.copy` は `this.addLevel` を呼ぶので clone でも効く（Object3D.copy は own の raycast を写さない）。
 - `buildLod.ts`: 階層をたどり、対象の `Mesh` を `AutoLod` に置き換える（既定では clone に対して）。
   同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / morph / 小さいメッシュはスキップし、
   `stats.skipped` に理由ごとの件数を記録する。`InstancedMesh` → `InstancedLod`、`BatchedMesh` → `BatchedLod`

@@ -71,6 +71,8 @@ hlod.selection; // result of the last selection
 hlod.nodes; // all nodes (HlodNode)
 ```
 
+Raycasting an `Hlod` tests the original meshes whatever is shown, and reports each hit once with `object` set to an original mesh (a clone of the input mesh, sharing its geometry and material). Proxies are never hit.
+
 ## Statistics (`HlodBuildStats`)
 
 `meshes`, `nodes`, `leaves`, `depth`, `originalTriangles`, per-depth `trianglesPerDepth` /

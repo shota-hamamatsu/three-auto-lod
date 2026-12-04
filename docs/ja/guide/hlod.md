@@ -69,6 +69,8 @@ hlod.selection; // 直近の選択の結果
 hlod.nodes; // 全ノード（HlodNode）
 ```
 
+`Hlod` のレイキャストは、表示中のものにかかわらず元メッシュに対して行い、ヒットは 1 回だけ、`object` は元メッシュ（入力メッシュの clone。ジオメトリとマテリアルは共有）になります。proxy にはヒットしません。
+
 ## 統計（`HlodBuildStats`）
 
 `meshes`, `nodes`, `leaves`, `depth`, `originalTriangles`, 深さ別の `trianglesPerDepth` /
