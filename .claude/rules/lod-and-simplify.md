@@ -49,6 +49,8 @@ paths:
   - `update(camera, time?)` を上書きし、レベル選択は `THREE.LOD` と同じ（距離 / zoom、表示中レベルにだけ
     hysteresis）にしたうえで、切り替えをクロスフェードする（`cross-fade.md`）。レンダラが `autoUpdate` で呼ぶので
     時刻は `fadeClock.now()`（テストでは差し替える）。
+    WebGPU のシャドウパスからの呼び出し（影用のカメラ）は `inShadowPass` で無視する（`InstancedLod` / `BatchedLod` も同じ。
+    詳細は `cross-fade.md` の WebGPU）。
   - `THREE.LOD` は表示中レベルを `visible` で判定するが、フェード中は複数レベルが見えるため、
     選択中レベルを自前で持つ（`getCurrentLevel()` も上書き）。最初の `update` で選択外のレベルを隠す。
   - レイキャスト: Raycaster は `visible` を見ずに子へ再帰するので、`THREE.LOD.raycast` のままだと全レベル + 距離で

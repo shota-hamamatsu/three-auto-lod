@@ -6,6 +6,7 @@ import {
   MeshStandardMaterial,
   PerspectiveCamera,
   Raycaster,
+  Scene,
   SphereGeometry,
   Vector3,
   type Object3D,
@@ -19,6 +20,7 @@ import { fadeMaterialCache, INSTANCED_FADE_ATTRIBUTE } from '../../src/render/cr
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
+import { shadowPassMaterial } from '../helpers/shadowPassMaterial.js';
 
 beforeAll(async () => {
   await initSimplifier();
@@ -96,6 +98,19 @@ describe('InstancedLod', () => {
     expect(levels[4]).toBeGreaterThan(0);
     // Every instance is drawn once.
     expect(levelCounts(lod).reduce((a, b) => a + b, 0)).toBe(5);
+  });
+
+  it('ignores updates from the shadow pass of WebGPURenderer', () => {
+    const { root, lod } = build();
+    const scene = new Scene().add(root);
+    lod.update(createCamera(0), 0);
+    const levels = [0, 1, 2, 3, 4].map((i) => lod.getLevelAt(i));
+    scene.overrideMaterial = shadowPassMaterial();
+    lod.update(createCamera(-500), 0.1);
+    expect([0, 1, 2, 3, 4].map((i) => lod.getLevelAt(i))).toEqual(levels);
+    scene.overrideMaterial = null;
+    lod.update(createCamera(-500), 0.2);
+    expect(lod.getLevelAt(0)).toBe(2);
   });
 
   it('copies matrices and colors of the instances of each level', () => {

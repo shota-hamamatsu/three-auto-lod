@@ -12,6 +12,11 @@
   proxy positions and UVs are quantized to a grid far finer than the proxy error. Saved data of
   the generated 100x100 city: 511 → 108 MB (gzipped 101 → 44 MB); 40x40 city: 75 → 15.5 MB;
   Sponza: 11.3 → 4.3 MB; mesh LoD sample: 8.7 → 3.0 MB. Mesh LoD data stays lossless.
+- Fixes for three r170 (the oldest supported release), now tested in CI together with the latest
+  three: `AutoLod.dispose()` and `Hlod.dispose()` threw (`Object3D.dispose` does not exist in
+  r170), `buildLod` lost the instance colors of a `BatchedMesh` (r170's `BatchedMesh.copy`
+  drops them when cloning), and HLOD atlas proxies on `WebGPURenderer` failed to compile
+  (`setInterpolation` does not exist in r170).
 - Raycasting `AutoLod` and `Hlod` reports each hit once against the original shape. `AutoLod`
   used to hit every level (and the level chosen by distance twice), and `Hlod` hit hidden
   proxies and originals at every depth. Hits now have `object` set to the level 0 mesh /
@@ -26,6 +31,11 @@
 - `enableWebGPU()` (`three-auto-lod/webgpu`): enables the cross-fades and the HLOD texture atlas
   on `WebGPURenderer`. Atlas proxies used to show only the textures' average colors on WebGPU;
   they now sample the atlas through a TSL `colorNode`. HLOD is now tested on WebGPU.
+- WebGPU: `AutoLod`, `InstancedLod` and `BatchedLod` ignore the `update(camera)` calls that
+  `WebGPURenderer` makes in the shadow pass with the light's camera (levels were chosen for the
+  light, and fades started from it).
+- WebGPU: fading with shadows on no longer throws in `NodeUniformsGroup` (the shadow pass read the
+  fade from the renderer's shadow material; it now reads it from the mesh's fade clone).
 - `NodeFadeApplier` receives the source material as a third argument.
 - HLOD: transmissive (glass) `MeshPhysicalMaterial`s are no longer baked as opaque colors.
 - HLOD: `MeshPhongMaterial` / `MeshLambertMaterial` (made by the OBJ and FBX loaders) are baked

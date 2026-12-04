@@ -31,8 +31,9 @@ cluster LoD) are not required for 1.0.
   - Done so far: ABeautifulGame and FlightHelmet (found glass baked as opaque, and Phong /
     Lambert materials of OBJ / FBX never baked), a 100x100 generated city (found main-thread
     stalls while building), 100,000 instances.
-  - Done since: per-instance culling for `InstancedLod`, an asynchronous `importHlod` (no Long
-    Task), smaller saved data with meshopt compression (100x100 city: 511 → 108 MB).
+  - Done: per-instance culling for `InstancedLod` (`frustumCulling`), an asynchronous
+    `importHlod` (no Long Task), smaller saved data with meshopt compression (100x100 city:
+    511 → 108 MB).
   - Still open: decompressing saved HLOD data in a worker (the 100x100 city takes 1.1 s on the
     main thread in short tasks).
 - Check HLOD on `WebGPURenderer` (done: atlas proxies needed a TSL shader, `enableWebGPU()`).

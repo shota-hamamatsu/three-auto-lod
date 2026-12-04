@@ -20,3 +20,26 @@ jobs:
       - run: npm run build:examples
       - run: npm run docs:build
       - run: npm pack --dry-run
+
+  # The supported range of three (peerDependency >=0.170.0): the oldest and the latest release.
+  # Types stay at the pinned @types/three; this runs the tests and the build against each runtime.
+  # Not a required check, so that a new three release does not block merging (see release.md).
+  three:
+    name: three ${{ matrix.three }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        three: ['0.170.0', 'latest']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save three@${{ matrix.three }}
+      # `npm ls` reports the devDependency range as unmet, so print the version directly.
+      - run: node -p "JSON.parse(require('fs').readFileSync('node_modules/three/package.json')).version"
+      - run: npm test
+      - run: npm run build

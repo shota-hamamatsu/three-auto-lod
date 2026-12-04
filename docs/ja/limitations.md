@@ -29,6 +29,8 @@
 
 ## HLOD
 
+- `WebGPURenderer`（r171 以降）では、HLOD の入力の内側にある `ClippingGroup` は効きません（元メッシュと proxy は
+  `Hlod` の直下に置かれます）。`Hlod` 全体を `ClippingGroup` に入れてください。
 - ノード境界の隙間は、別のノードのメッシュと **位置が完全に一致する** 境界の頂点を固定して防ぎます。
   わずかにずれて接する面では隙間が出ることがあります。
 - 半透明・透過（ガラス, transmission）・両面・発光・ライティングなし（`MeshBasicMaterial` など）・圧縮テクスチャの

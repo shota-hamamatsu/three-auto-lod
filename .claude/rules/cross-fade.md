@@ -58,6 +58,20 @@ paths:
   変換する（`for...in` で全プロパティをコピーするので、クローンに付けた `maskNode` も引き継がれる）。
 - シャドウパス（`Renderer._getShadowNodes`）は `maskShadowNode || maskNode` を使うので、影もフェードする。
   `customDepthMaterial` は WebGPU では使われない（付けても無害）。
+  - シャドウパスは共有の影用マテリアル（`scene.overrideMaterial`）にマスクを写して描くので、`materialReference` は
+    影用マテリアルを参照し `lodFade` が undefined になって `NodeUniformsGroup.updateVector2` で落ちた
+    （影あり・`autoUpdate` のままフェードすると再現）。`fadeReference` は `updateReference` を差し替え、
+    `state.material` に `lodFade` がなければ `state.object.material`（フェード用クローン。配列なら `lodFade` を
+    持つもの。同じメッシュのクローンは同じ値）から読む（`fadeSourceOf`）。
+  - 確認方法: 手動で `render` を呼ぶだけではシャドウマップが更新されない（`nodeFrame.frameId` は
+    アニメーションループでしか進まない）。各フレームの前に `renderer._nodes.nodeFrame.update()` を呼ぶ。
+    片方のレベルを見えない大きさにして影の中の地面の明るさを測ると、フェードに対して線形（78→129）。
+- WebGPU のシャドウパスはシーンを影用のカメラでもう一度 project し、`isLOD` のオブジェクトの `update(camera)` を
+  呼ぶ（WebGL は呼ばない）。`AutoLod` / `InstancedLod` / `BatchedLod` は `inShadowPass`（`src/lod/shadowPass.ts`、
+  ルートの `overrideMaterial` の `isShadowPassMaterial`（r174+）/ `isShadowNodeMaterial`（r170〜173））で無視する。
+- クリップ: r171 以降の WebGPU は `ClippingGroup` だけを使い、`material.clippingPlanes` は無視する
+  （r170 はマテリアルの面を使う）。クリップの文脈はシーングラフで決まるので、マテリアルの差し替え（フェード）の
+  影響を受けない。
 - **同じキャッシュキーのマテリアルはノードのビルド結果を共有する**。不透明度をクローンごとの定数にすると全クローンが
   最初にビルドされたクローンの値になる（フェード中の画素の 93% が「どちらでもない」になった）。そのため不透明度は
   クローンのプロパティ `lodFade`（Vector2）を `materialReference` で読む。instanced は `attribute('lodFade')`。

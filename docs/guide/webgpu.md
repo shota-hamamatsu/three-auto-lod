@@ -6,6 +6,7 @@ does not depend on the renderer.
 | Feature                        | On WebGPU                                                          |
 | ------------------------------ | ------------------------------------------------------------------ |
 | `AutoLod` switching            | Works as is (the renderer calls `update(camera)`)                  |
+| Clipping planes                | Use a `ClippingGroup` (see below)                                  |
 | `InstancedLod` / `BatchedLod`  | Work as is                                                         |
 | Cross-fade (including shadows) | Works after `enableWebGPU()`; otherwise use `fadeDuration = 0`     |
 | `precompileFade`               | Compiles the fade materials; shadow-pass materials are not handled |
@@ -44,7 +45,9 @@ after the call, so call it before `buildHlod` / `importHlod`. Without it, atlas 
 textures' average colors only (like the baked proxies). `enableWebGPUFade()` enables only the cross-fades.
 
 - The fade clones get the same dither as on WebGL (interleaved gradient noise) as a TSL
-  `maskNode`. The WebGPU shadow pass uses `maskNode` too, so shadows fade along.
+  `maskNode`. The WebGPU shadow pass uses `maskNode` too, so shadows fade along. The shadow pass
+  draws with the renderer's own shadow material, so the mask reads the opacity from the mesh's
+  material (the fade clone) there.
 - It works with built-in materials (converted to node materials by the renderer) and with node
   materials. If the original material has a `maskNode`, a pixel is drawn only if both pass. The
   original materials are not modified.
@@ -55,6 +58,23 @@ textures' average colors only (like the baked proxies). `enableWebGPUFade()` ena
 - It needs a three.js version whose node materials have `maskNode` (tested with r187).
 
 `precompileFade(renderer, scene, camera)` also accepts a `WebGPURenderer` (it uses `compileAsync`).
+
+## Shadow pass and LoD selection
+
+`WebGPURenderer` projects the scene again with each light's shadow camera and, like in the main pass,
+calls `update(camera)` of LoD objects there. `AutoLod`, `InstancedLod` and `BatchedLod` ignore these calls
+(they detect the shadow pass by its `scene.overrideMaterial`), so the levels are chosen for the view and the
+shadows use the same levels as the meshes. `THREE.LOD` itself does not do this.
+
+## Clipping planes
+
+From r171, `WebGPURenderer` clips only through `ClippingGroup` (`three/webgpu`) in the scene graph;
+`material.clippingPlanes` and `renderer.clippingPlanes` are ignored (r170 still uses them, like WebGL).
+
+- Put the LoD objects (or the input before `buildLod`, which replaces meshes in place) into a
+  `ClippingGroup`. Fading levels are clipped like the others, and moving the planes applies at once.
+- `Hlod` places its originals and proxies directly under itself, so a `ClippingGroup` **inside** the HLOD
+  input has no effect. Put the whole `Hlod` into a `ClippingGroup` instead.
 
 ## What was tested
 
@@ -69,3 +89,9 @@ In the HLOD viewer (`?renderer=webgpu`, generated 40x40 city):
   its TSL shader, the atlas proxy on WebGPU was the same as the baked one (7.86%).
 - Changing `pixelError` from 2 to 16 (264 meshes fading, 173 of them atlas proxies): 50 / 50 / 0%
   halfway through, as on WebGL. With shadows on, no errors.
+
+With an `AutoLod` (two levels) in a `ClippingGroup` and shadows on: halfway through a fade, the kept side
+showed both levels dithered (142 / 138 pixels) and the clipped side nothing; flipping the plane during the
+fade moved the cut at once. With the second level made invisible, the brightness of the ground in the
+shadow went 78 → 91 → 105 → 118 → 129 at 0 / 25 / 50 / 75 / 100% of the fade (linear). Before the fixes
+for the shadow pass, a fade with shadows on and `autoUpdate` threw in `NodeUniformsGroup`.

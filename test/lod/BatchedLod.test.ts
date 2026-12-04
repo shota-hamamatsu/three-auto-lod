@@ -6,6 +6,7 @@ import {
   Matrix4,
   MeshStandardMaterial,
   PerspectiveCamera,
+  Scene,
   SphereGeometry,
   TorusKnotGeometry,
   type Object3D,
@@ -24,6 +25,7 @@ import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
+import { shadowPassMaterial } from '../helpers/shadowPassMaterial.js';
 
 beforeAll(async () => {
   await initSimplifier();
@@ -103,7 +105,10 @@ describe('BatchedLod', () => {
     expect(lod.parent).toBe(root);
     const mesh = lod.mesh;
     expect(mesh.instanceCount).toBe(6);
-    expect(() => mesh.getGeometryIdAt(2)).toThrow();
+    // Instance 2 was deleted (`getGeometryIdAt` throws for it only in newer three).
+    expect(
+      (mesh as unknown as { _instanceInfo: { active: boolean }[] })._instanceInfo[2]!.active,
+    ).toBe(false);
     expect(mesh.getGeometryIdAt(5)).toBe(1);
     expect(mesh.getVisibleAt(3)).toBe(false);
     const matrix = new Matrix4();
@@ -124,6 +129,15 @@ describe('BatchedLod', () => {
     expect(lod.mesh.getGeometryIdAt(4)).toBe(lod.geometries[0]!.ids[2]);
     lod.update(createCamera(-200));
     expect([0, 1, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([2, 2, 2, 2]);
+  });
+
+  it('ignores updates from the shadow pass of WebGPURenderer', () => {
+    const { root, lod } = build();
+    const scene = new Scene().add(root);
+    lod.update(createCamera(0));
+    scene.overrideMaterial = shadowPassMaterial();
+    lod.update(createCamera(-200));
+    expect([0, 1, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([0, 0, 1, 2]);
   });
 
   it('handles instances added later with an original geometry id', () => {
