@@ -19,13 +19,17 @@ cluster LoD) are not required for 1.0.
   analysis of HLOD, and metallic-looking (black) baked proxies.
 - **Fewer HLOD limitations** (planned for 0.2, done in 0.1.0): texture atlases, locked node
   borders, selection skipped while the view is unchanged, merging in workers, quantized proxies.
+- **Wider coverage** (planned for 0.2, done in 0.1.0): LoD for `InstancedMesh` / `BatchedMesh`
+  (a level per instance), and `WebGPURenderer` support including the cross-fade (TSL, via
+  `three-auto-lod/webgpu`).
 - Push to GitHub, enable Pages and CI, then `npm publish`, and start collecting feedback.
 
-### 0.2: Wider coverage
+### 0.2: Real models
 
-- LoD for `InstancedMesh` / `BatchedMesh` (selecting a level per instance).
-- Running on `WebGPURenderer`: at least LoD switching and a mode without fading. Decide on fading after
-  checking how much work a TSL version is.
+- Test on more real models: materials that cannot be baked or put in the atlas, very large scenes,
+  many instances. Fix what they find and add the results to the measurements.
+- Check HLOD on `WebGPURenderer` (mesh LoD is checked; HLOD is not yet).
+- Act on feedback from the first release.
 
 ### 0.9: Preparing to freeze the API
 
@@ -47,6 +51,5 @@ cluster LoD) are not required for 1.0.
 
 ## Priorities
 
-After 0.1.0, the most impactful item is testing on more real models (materials that cannot be
-baked or put in the atlas, very large scenes). The timing of WebGPU support depends on how far
-three.js itself moves to WebGPU, so it stays flexible.
+After 0.1.0, the most impactful item is testing on more real models (0.2). How far to go with
+WebGPU (HLOD, stage C) depends on how far three.js itself moves to WebGPU, so it stays flexible.
