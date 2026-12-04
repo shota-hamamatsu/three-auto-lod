@@ -75,6 +75,10 @@ const DEPTH_COLORS = [
 ];
 
 const hud = document.getElementById('hud') as HTMLDivElement;
+const hudBody = document.getElementById('hud-body') as HTMLDivElement;
+const hudToggle = document.getElementById('hud-toggle') as HTMLButtonElement;
+// The statistics are tall: start collapsed when the view is small (e.g. embedded in the docs).
+let hudCollapsed = innerHeight < 700 || innerWidth < 900;
 const fileInput = document.getElementById('file') as HTMLInputElement;
 
 const renderer = new WebGLRenderer({ antialias: true });
@@ -338,6 +342,17 @@ function applyShadows(): void {
 // HUD
 // ---------------------------------------------------------------------------
 
+function applyHudCollapsed(): void {
+  hud.classList.toggle('collapsed', hudCollapsed);
+  hudToggle.textContent = hudCollapsed ? '▸ show stats' : '▾ hide stats';
+}
+applyHudCollapsed();
+hudToggle.addEventListener('click', () => {
+  hudCollapsed = !hudCollapsed;
+  applyHudCollapsed();
+  updateHud();
+});
+
 function updateHud(): void {
   const lines: string[] = [];
   lines.push(`scene: ${sourceName}`);
@@ -371,7 +386,11 @@ function updateHud(): void {
       } (baked ${sel.bakedProxies}, atlas ${sel.atlasProxies}), culled nodes ${sel.culledNodes}, fading ${sel.fading}`,
     );
   }
-  hud.textContent = lines.join('\n');
+  // Collapsed: only the status and what is drawn now.
+  const shown = hudCollapsed
+    ? lines.filter((line) => (status && line === status) || line.startsWith('rendered:'))
+    : lines;
+  hudBody.textContent = shown.join('\n');
 }
 
 // ---------------------------------------------------------------------------

@@ -16,7 +16,11 @@
         position: fixed;
         left: 8px;
         bottom: 8px;
-        padding: 8px 10px;
+        max-width: calc(100vw - 16px);
+        max-height: calc(100vh - 16px);
+        box-sizing: border-box;
+        overflow: auto;
+        padding: 6px 10px 8px;
         font:
           12px/1.4 ui-monospace,
           Consolas,
@@ -24,8 +28,22 @@
         color: #e8e8e8;
         background: rgb(0 0 0 / 0.65);
         border-radius: 4px;
+      }
+      #hud-body {
         white-space: pre;
-        pointer-events: none;
+      }
+      #hud-toggle {
+        display: block;
+        margin: 0 0 4px;
+        padding: 0;
+        font: inherit;
+        color: #9cc8ff;
+        background: none;
+        border: none;
+        cursor: pointer;
+      }
+      #hud.collapsed #hud-toggle {
+        margin-bottom: 0;
       }
       #file {
         display: none;
@@ -33,7 +51,10 @@
     </style>
   </head>
   <body>
-    <div id="hud"></div>
+    <div id="hud">
+      <button id="hud-toggle" type="button"></button>
+      <div id="hud-body"></div>
+    </div>
     <input id="file" type="file" accept=".glb,.gltf" />
     <script type="module" src="./main.ts"></script>
   </body>

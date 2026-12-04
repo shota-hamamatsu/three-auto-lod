@@ -52,7 +52,8 @@ A demo of HLOD ([HLOD](/guide/hlod)).
 - HUD: build time (or the size of the saved data it was loaded from) / main-thread merge preparation time and locked
   border vertices / Long Tasks, the number of textures in the atlas and the tile size, proxy triangles and draw calls
   per depth (baked / atlas / textured), what is actually drawn, and the selection (original meshes, proxies per depth
-  and how many of them are baked or atlas proxies, culled nodes, fading meshes).
+  and how many of them are baked or atlas proxies, culled nodes, fading meshes). The HUD folds to a one-line summary
+  of what is drawn with "show stats" / "hide stats"; it starts folded when the view is small, as in the embedded view above.
 
 ::: details Things to try
 

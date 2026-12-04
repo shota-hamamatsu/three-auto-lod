@@ -48,6 +48,8 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
 - HUD: 構築時間 / メインスレッドでの結合の準備時間と境界で固定した頂点数 / Long Task、アトラスの枚数とタイルの大きさ、
   事前コンパイル数と時間、深さ別の proxy 三角形数と draw call（焼き込み / アトラス / テクスチャ版）、実際の描画量、
   選択状況（元メッシュ数、深さ別 proxy 数と焼き込み版・アトラス版の数、カリングされたノード数、フェード中のメッシュ数）。
+  HUD は全部出すとドキュメントの埋め込み（iframe）で描画部分が見えなくなるので、ボタンで畳める
+  （畳むと status と rendered の行だけ）。`innerHeight < 700 || innerWidth < 900` なら畳んだ状態で始まる。
 - コンソールから `window.hlodDebug`（scene / camera / `getHlod()` / `lib` など）。
 - glTF ビューアと同じく、ビルド結果の保存と再利用（`importHlod`）、前のビルドの中断、`?url=` に対応。
   HUD の build 行に保存データから読んだかどうか（とその大きさ）が出る。
