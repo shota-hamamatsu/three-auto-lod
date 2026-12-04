@@ -9,6 +9,7 @@ import {
 } from 'three';
 import type { Camera } from 'three';
 import { distanceFactor, type ScreenSpaceErrorParams } from './AutoLod.js';
+import { inShadowPass } from './shadowPass.js';
 
 /** The internals of `BatchedMesh` read here (present in three r170 – r187). */
 interface BatchedInternals {
@@ -95,6 +96,8 @@ export class BatchedLod extends Object3D {
 
   /** Selects the level of every instance for `camera`. */
   update(camera: Camera & { zoom?: number }): void {
+    // WebGPURenderer calls this again with the shadow camera; keep the selection for the view.
+    if (inShadowPass(this)) return;
     const mesh = this.mesh;
     mesh.updateMatrixWorld();
     _inverse.copy(mesh.matrixWorld).invert();

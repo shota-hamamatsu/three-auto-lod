@@ -1,6 +1,7 @@
 import { LOD, MathUtils, Vector3 } from 'three';
 import type { Camera, Intersection, Object3D, Raycaster } from 'three';
 import { FadeController, fadeClock } from '../render/FadeController.js';
+import { inShadowPass } from './shadowPass.js';
 
 /** Parameters for converting screen-space error into LoD switch distances. */
 export interface ScreenSpaceErrorParams {
@@ -74,6 +75,8 @@ export class AutoLod extends LOD {
    * @param time Current time in seconds; defaults to `fadeClock.now()`.
    */
   override update(camera: Camera & { zoom?: number }, time: number = fadeClock.now()): void {
+    // WebGPURenderer calls this again with the shadow camera; keep the selection for the view.
+    if (inShadowPass(this)) return;
     const levels = this.levels;
     if (levels.length <= 1) {
       super.update(camera);

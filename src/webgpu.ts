@@ -74,8 +74,43 @@ export function fadeMaskNode(spec: FadeSpec): Node {
   return keep(
     spec === 'instanced'
       ? (attribute(INSTANCED_FADE_ATTRIBUTE, 'vec2') as unknown as ReturnType<typeof vec2>)
-      : (materialReference(FADE_PROPERTY, 'vec2') as unknown as ReturnType<typeof vec2>),
+      : fadeReference(),
   );
+}
+
+/** Stands in when no fade can be found: fully shown (opacity 1, fading in). */
+const NO_FADE = { [FADE_PROPERTY]: new Vector2(1, 1) };
+
+type FadeHolder = Record<string, unknown> | null | undefined;
+const hasFade = (material: FadeHolder): boolean => material?.[FADE_PROPERTY] !== undefined;
+
+/**
+ * The material whose {@link FADE_PROPERTY} a fade mask reads while drawing `state.object`.
+ * Normally the material being drawn (the fade clone). In the shadow pass, `WebGPURenderer`
+ * draws with its shared shadow material (`scene.overrideMaterial`) and only copies the mask
+ * into it, so the fade is read from the mesh's own material, which is still the clone (all
+ * clones of a mesh with a material array show the same fade).
+ * @internal
+ */
+export function fadeSourceOf(state: { material?: unknown; object?: unknown }): FadeHolder {
+  const material = state.material as FadeHolder;
+  if (hasFade(material)) return material;
+  const own = (state.object as { material?: unknown } | undefined)?.material;
+  const candidates = (Array.isArray(own) ? own : [own]) as FadeHolder[];
+  return candidates.find(hasFade) ?? NO_FADE;
+}
+
+/** `materialReference(FADE_PROPERTY)` that also works in the shadow pass (see {@link fadeSourceOf}). */
+function fadeReference(): ReturnType<typeof vec2> {
+  const node = materialReference(FADE_PROPERTY, 'vec2') as unknown as {
+    reference: unknown;
+    updateReference(state: unknown): unknown;
+  };
+  node.updateReference = function (state) {
+    this.reference = fadeSourceOf(state as Parameters<typeof fadeSourceOf>[0]);
+    return this.reference;
+  };
+  return node as unknown as ReturnType<typeof vec2>;
 }
 
 /**

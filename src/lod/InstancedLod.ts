@@ -12,6 +12,7 @@ import type { Camera, Intersection, Material, Raycaster } from 'three';
 import { fadeMaterialCache, INSTANCED_FADE_ATTRIBUTE } from '../render/crossFade.js';
 import { fadeClock } from '../render/FadeController.js';
 import { distanceFactor, type ScreenSpaceErrorParams } from './AutoLod.js';
+import { inShadowPass } from './shadowPass.js';
 
 /** One level of an {@link InstancedLod}. */
 export interface InstancedLodLevel {
@@ -226,6 +227,8 @@ export class InstancedLod extends Object3D {
    * @param time Current time in seconds; defaults to `fadeClock.now()`.
    */
   update(camera: Camera & { zoom?: number }, time: number = fadeClock.now()): void {
+    // WebGPURenderer calls this again with the shadow camera; keep the selection for the view.
+    if (inShadowPass(this)) return;
     const levels = this.levels;
     if (levels.length === 0) return;
     this.refreshInstances();

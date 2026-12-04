@@ -21,6 +21,11 @@
 - `enableWebGPU()` (`three-auto-lod/webgpu`): enables the cross-fades and the HLOD texture atlas
   on `WebGPURenderer`. Atlas proxies used to show only the textures' average colors on WebGPU;
   they now sample the atlas through a TSL `colorNode`. HLOD is now tested on WebGPU.
+- WebGPU: `AutoLod`, `InstancedLod` and `BatchedLod` ignore the `update(camera)` calls that
+  `WebGPURenderer` makes in the shadow pass with the light's camera (levels were chosen for the
+  light, and fades started from it).
+- WebGPU: fading with shadows on no longer throws in `NodeUniformsGroup` (the shadow pass read the
+  fade from the renderer's shadow material; it now reads it from the mesh's fade clone).
 - `NodeFadeApplier` receives the source material as a third argument.
 - HLOD: transmissive (glass) `MeshPhysicalMaterial`s are no longer baked as opaque colors.
 - HLOD: `MeshPhongMaterial` / `MeshLambertMaterial` (made by the OBJ and FBX loaders) are baked
