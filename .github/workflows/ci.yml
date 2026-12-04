@@ -39,6 +39,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm install --no-save three@${{ matrix.three }}
-      - run: npm ls three
+      # `npm ls` reports the devDependency range as unmet, so print the version directly.
+      - run: node -p "JSON.parse(require('fs').readFileSync('node_modules/three/package.json')).version"
       - run: npm test
       - run: npm run build
