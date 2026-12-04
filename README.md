@@ -1,6 +1,8 @@
 # three-auto-lod
 
 [![npm](https://img.shields.io/npm/v/three-auto-lod)](https://www.npmjs.com/package/three-auto-lod)
+[![CI](https://github.com/shota-hamamatsu/three-auto-lod/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shota-hamamatsu/three-auto-lod/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/npm/l/three-auto-lod)](LICENSE)
 
 Automatic Level of Detail for [three.js](https://threejs.org/): give it any loaded `Object3D`
 (glTF, OBJ, FBX, STL, ...) and it generates simplified levels with
