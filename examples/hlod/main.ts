@@ -14,6 +14,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import type { Material, Object3D } from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -27,6 +28,7 @@ import {
   importHlod,
   precompileFade,
   SimplifyWorkerPool,
+  type FadeShaderCompiler,
   type Hlod,
   type HlodBuildStats,
 } from '../../src/index.js';
@@ -81,7 +83,17 @@ const hudToggle = document.getElementById('hud-toggle') as HTMLButtonElement;
 let hudCollapsed = innerHeight < 700 || innerWidth < 900;
 const fileInput = document.getElementById('file') as HTMLInputElement;
 
-const renderer = new WebGLRenderer({ antialias: true });
+// `?renderer=webgpu` renders with WebGPURenderer (cross-fades and atlases through `enableWebGPU`).
+const useWebGPU = new URLSearchParams(location.search).get('renderer') === 'webgpu';
+const webgpu = useWebGPU ? await import('three/webgpu') : null;
+const renderer: WebGLRenderer | WebGPURenderer = webgpu
+  ? new webgpu.WebGPURenderer({ antialias: true })
+  : new WebGLRenderer({ antialias: true });
+if (webgpu) {
+  await (renderer as WebGPURenderer).init();
+  const { enableWebGPU } = await import('../../src/webgpu.js');
+  enableWebGPU();
+}
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = ACESFilmicToneMapping;
@@ -288,7 +300,11 @@ async function precompileFadeShaders(): Promise<void> {
   const start = performance.now();
   // Materials may have changed (debug colors, wireframe): drop clones made from old state.
   lib.fadeMaterialCache.dispose();
-  const { variants, materials, shadowMaterials } = await precompileFade(renderer, scene, camera);
+  const { variants, materials, shadowMaterials } = await precompileFade(
+    renderer as FadeShaderCompiler,
+    scene,
+    camera,
+  );
   if (generation !== fadeCompileGeneration) return;
   fadeCompile.variants = variants;
   fadeCompile.materials = materials;
@@ -375,9 +391,9 @@ function updateHud(): void {
       '',
     );
     const sel = hlod.selection;
-    const info = renderer.info.render;
+    const info = renderer.info.render as { triangles: number; calls?: number; drawCalls?: number };
     lines.push(
-      `rendered: ${fmt(info.triangles)} tris, ${info.calls} calls`,
+      `rendered: ${fmt(info.triangles)} tris, ${info.calls ?? info.drawCalls ?? 0} calls  (${webgpu ? 'WebGPU' : 'WebGL'})`,
       `selected: ${sel.originals} originals, proxies ${
         sel.proxiesPerDepth
           .map((c, d) => (c ? `d${d}=${c}` : ''))
@@ -411,6 +427,15 @@ gui.add(params, 'colorByDepth').name('color by depth').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'shadows').onChange(applyShadows);
 gui.add(params, 'autoRotate').name('auto rotate');
+gui
+  .add({ renderer: webgpu ? 'WebGPU' : 'WebGL' }, 'renderer', ['WebGL', 'WebGPU'])
+  .name('renderer (reload)')
+  .onChange((value: string) => {
+    const url = new URL(location.href);
+    if (value === 'WebGPU') url.searchParams.set('renderer', 'webgpu');
+    else url.searchParams.delete('renderer');
+    location.href = url.href;
+  });
 const build = gui.addFolder('Build');
 build.add({ rebuild: requestRebuild }, 'rebuild').name('Rebuild');
 build.add(params, 'cacheData').name('save / reuse HLOD data');
@@ -487,6 +512,7 @@ Object.assign(window, {
     lib,
     pool,
     rebuild,
+    loadCity,
     getHlod: () => hlod,
     getStats: () => buildStats,
     getBlocking: () => ({ ...blocking }),
@@ -494,7 +520,7 @@ Object.assign(window, {
 });
 
 let lastHud = 0;
-renderer.setAnimationLoop((time) => {
+void renderer.setAnimationLoop((time) => {
   controls.autoRotate = params.autoRotate;
   controls.update();
   if (hlod) {

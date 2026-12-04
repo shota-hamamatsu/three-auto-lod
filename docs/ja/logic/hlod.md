@@ -49,7 +49,8 @@ proxy は「ノードの境界球の半径 × `proxyErrorRatio`（既定 0.01）
 ## 頂点カラーへの焼き込み
 
 proxy でもマテリアルごとに group（draw call）が分かれると、draw call が減りません。そこで単純なマテリアル
-（不透明・FrontSide の MeshStandard / Physical で、発光・alphaMap・alphaTest・クリッピングなし）は、
+（不透明・FrontSide の MeshStandard / Physical（transmission なし）または MeshPhong / Lambert で、
+発光・alphaMap・alphaTest・クリッピングなし）は、
 **その色を頂点カラーに書き込み**、共有の `hlod-baked` マテリアル（`vertexColors: true`）1 つにまとめます。
 焼けるマテリアルだけのシーンなら、**proxy 1 つ = draw call 1 回** になります。
 

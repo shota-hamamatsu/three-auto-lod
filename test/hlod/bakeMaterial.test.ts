@@ -5,6 +5,10 @@ import {
   Group,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  MeshPhongMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   NoColorSpace,
   PerspectiveCamera,
@@ -99,6 +103,20 @@ describe('bakedColorOf', () => {
     expect(canBakeMaterial(new MeshStandardMaterial({ emissiveMap: new Texture() }))).toBe(false);
     expect(canBakeMaterial(new MeshStandardMaterial({ map: new Texture() }))).toBe(false);
   });
+
+  it('rejects transmissive (glass) materials', () => {
+    expect(canBakeMaterial(new MeshPhysicalMaterial({ clearcoat: 1 }))).toBe(true);
+    expect(canBakeMaterial(new MeshPhysicalMaterial({ transmission: 1 }))).toBe(false);
+  });
+
+  it('bakes the Phong / Lambert materials of the OBJ and FBX loaders, not unlit ones', () => {
+    const phong = new MeshPhongMaterial({ color: 0x336699 });
+    expect(bakedColorOf(phong)?.getHex()).toBe(0x336699);
+    expect(canBakeMaterial(new MeshLambertMaterial())).toBe(true);
+    expect(canBakeMaterial(new MeshPhongMaterial({ emissive: 0x111111 }))).toBe(false);
+    expect(canBakeMaterial(new MeshPhongMaterial({ transparent: true }))).toBe(false);
+    expect(canBakeMaterial(new MeshBasicMaterial())).toBe(false);
+  });
 });
 
 describe('bakedSurfaceOf', () => {
@@ -127,6 +145,14 @@ describe('bakedSurfaceOf', () => {
       metalnessMap: new Texture(),
     });
     expect(bakedSurfaceOf(unreadable)).toEqual({ roughness: 0.5, metalness: 0 });
+  });
+
+  it('turns Phong shininess into roughness and treats Lambert as fully rough', () => {
+    expect(bakedSurfaceOf(new MeshLambertMaterial())).toEqual({ roughness: 1, metalness: 0 });
+    expect(bakedSurfaceOf(new MeshPhongMaterial({ shininess: 0 })).roughness).toBe(1);
+    const shiny = bakedSurfaceOf(new MeshPhongMaterial({ shininess: 198 }));
+    expect(shiny.roughness).toBeCloseTo(0.1, 5);
+    expect(shiny.metalness).toBe(0);
   });
 });
 

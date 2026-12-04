@@ -84,7 +84,9 @@ number of vertices locked at node borders `lockedBorderVertices`, the main-threa
 ## Bakeable materials
 
 Materials that can be baked into vertex colors are **opaque, FrontSide `MeshStandardMaterial` /
-`MeshPhysicalMaterial` without emissive, alphaMap, alphaTest or clipping**. With a texture (`map`), they are baked
+`MeshPhysicalMaterial` (without transmission) / `MeshPhongMaterial` / `MeshLambertMaterial` without emissive,
+alphaMap, alphaTest or clipping**. Phong and Lambert (made by the OBJ and FBX loaders) are drawn with the standard
+proxy material: dielectric, with a roughness from the Phong shininess (Lambert: 1). With a texture (`map`), they are baked
 as the average color × `color` (compressed textures, images not yet loaded and images unreadable due to CORS cannot be baked).
 Roughness / metalness are multiplied by the average of their maps (`roughnessMap` / `metalnessMap`) and averaged
 into one value. Materials that cannot be baked keep their own group (draw call) inside the proxy.

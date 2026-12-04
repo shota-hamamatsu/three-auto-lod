@@ -51,7 +51,8 @@ tied to the borders. Positions must match exactly, so the borders of independent
 ## Baking into vertex colors
 
 If a proxy still has a group (draw call) per material, draw calls do not go down. So simple materials (opaque,
-FrontSide MeshStandard / Physical without emissive, alphaMap, alphaTest or clipping) have **their color written
+FrontSide MeshStandard / Physical without transmission, or MeshPhong / Lambert, without emissive, alphaMap,
+alphaTest or clipping) have **their color written
 into vertex colors** and are combined into one shared `hlod-baked` material (`vertexColors: true`).
 In a scene with only bakeable materials, **one proxy = one draw call**.
 

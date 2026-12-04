@@ -5,6 +5,8 @@ import type {
   InterleavedBufferAttribute,
   Material,
   Matrix4,
+  MeshPhongMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Texture,
 } from 'three';
@@ -139,16 +141,20 @@ export function uvWorldScale(
 /**
  * The color a material can be represented by in a vertex-colored `MeshStandardMaterial`:
  * `material.color`, multiplied by the average color of `material.map` (when
- * `textures` is true). `null` when the material cannot be baked: not a standard/physical
- * material, transparent, double/back-sided, alpha-tested, clipped, emissive, with an
- * alpha map, or with a map whose average color is unavailable (or `textures` is false).
+ * `textures` is true). `null` when the material cannot be baked: not a lit material
+ * (standard / physical, or Phong / Lambert as made by the OBJ and FBX loaders), transmissive
+ * (glass), transparent, double/back-sided, alpha-tested, clipped, emissive, with an alpha map,
+ * or with a map whose average color is unavailable (or `textures` is false).
  *
  * Other maps (normal, ao, bump, light) are ignored: their detail is lost in the proxy.
  * Roughness and metalness maps are averaged (see {@link bakedSurfaceOf}).
  */
 export function bakedColorOf(material: Material, textures = true): Color | null {
   const m = material as Partial<MeshStandardMaterial>;
-  if (m.isMeshStandardMaterial !== true || !m.color) return null;
+  if (!isLitMaterial(material) || !m.color) return null;
+  const physical = material as Partial<MeshPhysicalMaterial>;
+  // Glass would turn opaque.
+  if ((physical.transmission ?? 0) > 0) return null;
   if (material.transparent || material.side !== FrontSide || material.alphaTest > 0) return null;
   if (material.clippingPlanes && material.clippingPlanes.length > 0) return null;
   if (m.alphaMap || m.emissiveMap) return null;
@@ -168,6 +174,15 @@ export function bakedColorOf(material: Material, textures = true): Color | null 
  * metalness (most surfaces are dielectric).
  */
 export function bakedSurfaceOf(material: Material): { roughness: number; metalness: number } {
+  const phong = material as Partial<MeshPhongMaterial>;
+  // Phong / Lambert: dielectric, roughness from the shininess (the Blinn-Phong exponent that
+  // matches a GGX roughness r is about 2 / r^2 - 2).
+  if (phong.isMeshPhongMaterial === true) {
+    return { roughness: Math.sqrt(2 / (Math.max(0, phong.shininess ?? 30) + 2)), metalness: 0 };
+  }
+  if ((material as { isMeshLambertMaterial?: boolean }).isMeshLambertMaterial === true) {
+    return { roughness: 1, metalness: 0 };
+  }
   const m = material as Partial<MeshStandardMaterial>;
   let roughness = m.roughness ?? 1;
   let metalness = m.metalness ?? 0;
@@ -180,6 +195,20 @@ export function bakedSurfaceOf(material: Material): { roughness: number; metalne
     metalness *= average ? average.b : 0;
   }
   return { roughness, metalness };
+}
+
+/** Lit materials whose color the baked (standard) proxy material can stand in for. */
+function isLitMaterial(material: Material): boolean {
+  const m = material as {
+    isMeshStandardMaterial?: boolean;
+    isMeshPhongMaterial?: boolean;
+    isMeshLambertMaterial?: boolean;
+  };
+  return (
+    m.isMeshStandardMaterial === true ||
+    m.isMeshPhongMaterial === true ||
+    m.isMeshLambertMaterial === true
+  );
 }
 
 /** Whether {@link bakedColorOf} can represent the material (with texture averaging). */

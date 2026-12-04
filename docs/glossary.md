@@ -51,19 +51,19 @@ Terms used in this documentation and in the code.
 
 ## Cross-fade
 
-| Term                        | Meaning                                                                                                                               |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Cross-fade                  | Blending the before and after of a switch over `fadeDuration` seconds                                                                 |
-| Popping                     | The visible jump of a shape at the moment an LoD switches. Cross-fading hides it                                                      |
-| Screen door / dither        | Expressing transparency by drawing or skipping each pixel based on screen-space noise and a threshold. Drawing stays opaque           |
-| Complementary               | Something fading in and something fading out at the same progress draw exactly one of the two at every pixel                          |
-| Interleaved gradient noise  | The screen-space noise function used for the dither                                                                                   |
-| Fade clone                  | A copy of a material with the dither injected. One per original material and opacity step, shared by all meshes (`fadeMaterialCache`) |
-| Per-instance LoD            | Each instance of an `InstancedMesh` / `BatchedMesh` uses its own level by distance (`InstancedLod` / `BatchedLod`)                    |
-| `lodFade`                   | The attribute that passes per-instance opacity and direction in `InstancedLod` fades                                                  |
-| `maskNode`                  | The condition for discarding fragments in WebGPU (TSL) node materials. WebGPU fades dither with it (`enableWebGPUFade`)               |
-| Quantization / `FADE_STEPS` | Rounding opacity to 16 steps. Each step has its own clone                                                                             |
-| Precompile                  | Compiling the shaders of the fade clones before the first fade (`precompileFade`)                                                     |
-| Variant                     | The unit of precompiling: a pair of (original material, vertex layout)                                                                |
-| Shadow pass                 | Rendering depth into a shadow map. While fading, it uses depth / distance materials with the dither                                   |
-| VSM                         | Variance Shadow Map (`VSMShadowMap`). Blurs depth to compute shadow intensity. While fading, shadows change intensity continuously    |
+| Term                        | Meaning                                                                                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Cross-fade                  | Blending the before and after of a switch over `fadeDuration` seconds                                                                    |
+| Popping                     | The visible jump of a shape at the moment an LoD switches. Cross-fading hides it                                                         |
+| Screen door / dither        | Expressing transparency by drawing or skipping each pixel based on screen-space noise and a threshold. Drawing stays opaque              |
+| Complementary               | Something fading in and something fading out at the same progress draw exactly one of the two at every pixel                             |
+| Interleaved gradient noise  | The screen-space noise function used for the dither                                                                                      |
+| Fade clone                  | A copy of a material with the dither injected. One per original material and opacity step, shared by all meshes (`fadeMaterialCache`)    |
+| Per-instance LoD            | Each instance of an `InstancedMesh` / `BatchedMesh` uses its own level by distance (`InstancedLod` / `BatchedLod`)                       |
+| `lodFade`                   | The attribute that passes per-instance opacity and direction in `InstancedLod` fades                                                     |
+| `maskNode`                  | The condition for discarding fragments in WebGPU (TSL) node materials. WebGPU fades dither with it (`enableWebGPU` / `enableWebGPUFade`) |
+| Quantization / `FADE_STEPS` | Rounding opacity to 16 steps. Each step has its own clone                                                                                |
+| Precompile                  | Compiling the shaders of the fade clones before the first fade (`precompileFade`)                                                        |
+| Variant                     | The unit of precompiling: a pair of (original material, vertex layout)                                                                   |
+| Shadow pass                 | Rendering depth into a shadow map. While fading, it uses depth / distance materials with the dither                                      |
+| VSM                         | Variance Shadow Map (`VSMShadowMap`). Blurs depth to compute shadow intensity. While fading, shadows change intensity continuously       |

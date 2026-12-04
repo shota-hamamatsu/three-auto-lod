@@ -3,14 +3,30 @@
 import { Vector2 } from 'three';
 import type { Material } from 'three';
 import {
+  abs,
   attribute,
+  clamp,
+  dFdx,
+  dFdy,
   dot,
   float,
+  floor,
   fract,
+  length,
+  log2,
+  materialColor,
   materialReference,
+  max,
+  min,
+  mod,
   screenCoordinate,
   select,
+  texture,
+  uv,
+  varying,
   vec2,
+  vec3,
+  vec4,
 } from 'three/tsl';
 import type { Node } from 'three/webgpu';
 import {
@@ -19,8 +35,10 @@ import {
   type FadeMaterialCache,
   type FadeSpec,
 } from './render/crossFade.js';
+import { ATLAS_TILE } from './simplify/mergeCore.js';
+import { atlasInputsOf, setAtlasNodeApplier, type AtlasShaderInputs } from './hlod/textureAtlas.js';
 
-type MaskedMaterial = Material & { maskNode?: Node | null };
+type MaskedMaterial = Material & { maskNode?: Node | null; colorNode?: Node | null };
 
 /** The mask a clone had before the fade was added (its source's `maskNode`). */
 const baseMasks = new WeakMap<Material, Node | null>();
@@ -73,7 +91,10 @@ export function fadeMaskNode(spec: FadeSpec): Node {
  * Needs a three.js version whose node materials have `maskNode` (tested with r187).
  */
 export function enableWebGPUFade(cache: FadeMaterialCache = fadeMaterialCache): void {
-  cache.setNodeFade((clone, spec) => {
+  cache.setNodeFade((clone, spec, source) => {
+    // Fade clones of HLOD atlas materials need the atlas shader too (`clone()` drops it).
+    const atlas = atlasEnabled ? atlasInputsOf(source) : undefined;
+    if (atlas) applyAtlasNode(clone, atlas);
     const material = clone as MaskedMaterial;
     if (!baseMasks.has(clone)) baseMasks.set(clone, material.maskNode ?? null);
     const base = baseMasks.get(clone) ?? null;
@@ -87,4 +108,76 @@ export function enableWebGPUFade(cache: FadeMaterialCache = fadeMaterialCache): 
     material.maskNode = base ? (base as unknown as { and(n: Node): Node }).and(mask) : mask;
     material.needsUpdate = true;
   });
+}
+
+let atlasEnabled = false;
+
+type Vec2Node = ReturnType<typeof vec2>;
+type FloatNode = ReturnType<typeof float>;
+
+/** Wraps a texture coordinate like `RepeatWrapping` (0), `ClampToEdgeWrapping` (1), `MirroredRepeatWrapping` (2). */
+function wrapCoordinate(x: FloatNode, mode: FloatNode): FloatNode {
+  return select(
+    mode.lessThan(0.5),
+    fract(x),
+    select(mode.lessThan(1.5), clamp(x, 0, 1), float(1).sub(abs(mod(x, 2).sub(1)))),
+  ) as unknown as FloatNode;
+}
+
+/**
+ * The atlas shader of an HLOD atlas proxy in TSL: the same sampling as the WebGL version
+ * (`textureAtlas.ts`). The vertex color holds the material color times the texture's average,
+ * so the tile sample is divided by the tile's average (its last mip level).
+ */
+function atlasColorNode(inputs: AtlasShaderInputs): Node {
+  const tile = varying(vec4(attribute(ATLAS_TILE, 'uvec4'))).setInterpolation('flat');
+  const tileSize = float(inputs.tileSize);
+  const atlasSize = vec2(inputs.size.x, inputs.size.y);
+  const coordinate = uv() as unknown as Vec2Node;
+  const wrapT = floor(tile.z.add(0.5).div(3));
+  const wrapS = tile.z.sub(wrapT.mul(3));
+  const local = vec2(
+    wrapCoordinate(coordinate.x as unknown as FloatNode, wrapS as unknown as FloatNode),
+    wrapCoordinate(coordinate.y as unknown as FloatNode, wrapT as unknown as FloatNode),
+  );
+  const dx = dFdx(coordinate).mul(tileSize);
+  const dy = dFdy(coordinate).mul(tileSize);
+  const footprint = max(length(dx), length(dy));
+  // Limit the footprint to the tile (at most its 1-texel mip).
+  const shrink = min(float(1), tileSize.div(max(footprint, 1e-8)));
+  const inset = max(min(footprint, tileSize), 1).mul(0.5);
+  const origin = tile.xy.mul(tileSize);
+  const texel = origin.add(clamp(local.mul(tileSize), vec2(inset), vec2(tileSize.sub(inset))));
+  const sample = texture(inputs.texture, texel.div(atlasSize)).grad(
+    dx.mul(shrink).div(atlasSize),
+    dy.mul(shrink).div(atlasSize),
+  );
+  const average = texture(inputs.texture, origin.add(tileSize.mul(0.5)).div(atlasSize)).level(
+    log2(tileSize),
+  );
+  const factor = select(
+    tile.w.greaterThan(0.5),
+    sample.rgb.div(max(average.rgb, vec3(0.004))),
+    vec3(1),
+  );
+  return materialColor.mul(factor);
+}
+
+function applyAtlasNode(material: Material, inputs: AtlasShaderInputs): void {
+  (material as MaskedMaterial).colorNode = atlasColorNode(inputs);
+  material.needsUpdate = true;
+}
+
+/**
+ * Makes everything that needs shader changes work on `WebGPURenderer`: cross-fades (as
+ * {@link enableWebGPUFade}) and the texture atlas of HLOD atlas proxies (`textureAtlas`), which
+ * otherwise draw with the textures' average colors only.
+ *
+ * Call it once, before building or importing an HLOD and before rendering. The WebGL shaders are
+ * unaffected, so the same objects still work with both renderers.
+ */
+export function enableWebGPU(cache: FadeMaterialCache = fadeMaterialCache): void {
+  atlasEnabled = true;
+  setAtlasNodeApplier(applyAtlasNode);
+  enableWebGPUFade(cache);
 }
