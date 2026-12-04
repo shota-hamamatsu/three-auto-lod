@@ -1,35 +1,35 @@
-# はじめに
+# Getting started
 
-three-auto-lod は、three.js で読み込んだ任意の 3D オブジェクト（glTF / OBJ / FBX / STL など）に
-LoD（Level of Detail）を自動生成して表示するライブラリです。
+three-auto-lod automatically generates and displays LoD (Level of Detail) for any 3D object loaded with
+three.js (glTF / OBJ / FBX / STL and so on).
 
-- 入力は形式ではなく **three.js の `Object3D` / `BufferGeometry`**。ローダーは three.js 標準のものを使います。
-- 簡略化には [meshoptimizer](https://github.com/zeux/meshoptimizer) を使い、ブラウザでは Web Worker で実行します。
-- 描画は `WebGLRenderer` と `WebGPURenderer` に対応します（WebGPU の注意は [WebGPU](./webgpu)）。
+- The input is **a three.js `Object3D` / `BufferGeometry`**, not a file format. Use the standard three.js loaders.
+- Simplification uses [meshoptimizer](https://github.com/zeux/meshoptimizer) and runs in Web Workers in the browser.
+- Renders with `WebGLRenderer` and `WebGPURenderer` (see [WebGPU](./webgpu) for notes).
 
 ::: warning 0.x
-API はマイナーバージョンで変わることがあります。
+The API may change in minor versions.
 :::
 
-## インストール
+## Install
 
 ```sh
 npm install three-auto-lod three
 ```
 
-`three`（r170 以降）は peerDependency です。パッケージは ESM のみです。
+`three` (r170 or later) is a peer dependency. The package is ESM only.
 
-## どちらを使うか
+## Which one to use
 
-| シーン                                                               | 使うもの                                      |
-| -------------------------------------------------------------------- | --------------------------------------------- |
-| 少数の重いメッシュ（スキャンデータ、CAD の部品、キャラ以外のモデル） | [メッシュ LoD](./mesh-lod)（`buildLodAsync`） |
-| 小さなメッシュが大量（街並み、プラント、家具の多い室内）             | [HLOD](./hlod)（`buildHlod`）                 |
+| Scene                                                                   | Use                                      |
+| ----------------------------------------------------------------------- | ---------------------------------------- |
+| A few heavy meshes (scan data, CAD parts, models other than characters) | [Mesh LoD](./mesh-lod) (`buildLodAsync`) |
+| Many small meshes (cities, plants, interiors with lots of furniture)    | [HLOD](./hlod) (`buildHlod`)             |
 
-メッシュ LoD は三角形数を減らしますが draw call は減りません。HLOD は遠くの領域をまとめて 1 つの
-メッシュにするので、draw call も減ります。
+Mesh LoD reduces triangles but not draw calls. HLOD merges distant regions into single meshes, so it
+reduces draw calls too.
 
-## 最小の例
+## Minimal example
 
 ```ts
 import * as THREE from 'three';
@@ -44,18 +44,18 @@ const gltf = await new GLTFLoader().loadAsync('model.glb');
 const { root, stats } = await buildLodAsync(gltf.scene);
 scene.add(root);
 
-// 画面上の誤差 2px 以下になる距離でレベルを切り替える
+// Switch levels at the distance where the screen-space error is 2 px or less
 updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 
-// （任意）フェード用シェーダを事前にコンパイル
+// (Optional) compile the fade shaders up front
 await precompileFade(renderer, scene, camera);
 
 renderer.setAnimationLoop(() => renderer.render(scene, camera));
 ```
 
-## 次に読むもの
+## What to read next
 
-- [メッシュ LoD](./mesh-lod) / [HLOD](./hlod) の詳しい使い方とオプション
-- [クロスフェード](./cross-fade): 切り替えの見た目、影、事前コンパイル
-- [バンドラと Worker](./bundlers): Vite / webpack 以外の環境
-- [ロジック解説](/logic/overview): 内部で何をしているか
+- [Mesh LoD](./mesh-lod) / [HLOD](./hlod): usage and options in detail
+- [Cross-fade](./cross-fade): how switches look, shadows, precompiling
+- [Bundlers and workers](./bundlers): environments other than Vite / webpack
+- [How it works](/en/logic/overview): what happens inside

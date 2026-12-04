@@ -6,36 +6,36 @@ aside: false
 prev: false
 next: false
 lastUpdated: false
-title: ホーム
+title: Home
 
 hero:
   name: three-auto-lod
-  text: three.js の LoD を自動で
-  tagline: 読み込んだ任意の Object3D から、簡略化レベルと HLOD を Web Worker で生成し、画面上の誤差で切り替えてディザでクロスフェードします。
+  text: Automatic LoD for three.js
+  tagline: Generates simplified levels and HLOD from any loaded Object3D in Web Workers, switches them by screen-space error and cross-fades them with dithering.
   actions:
     - theme: brand
-      text: はじめに
-      link: /guide/getting-started
+      text: Getting started
+      link: /en/guide/getting-started
     - theme: alt
-      text: ロジック解説
-      link: /logic/overview
+      text: How it works
+      link: /en/logic/overview
     - theme: alt
       text: Examples
-      link: /examples
+      link: /en/examples
 
 features:
-  - title: メッシュ単位の LoD
-    details: buildLodAsync でメッシュを AutoLod（THREE.LOD のサブクラス）に置き換えます。切り替え距離は「画面上で何 px ずれるか」から計算します。
-    link: /guide/mesh-lod
+  - title: Per-mesh LoD
+    details: buildLodAsync replaces meshes with AutoLod (a THREE.LOD subclass). Switch distances are computed from how many pixels the simplification would be off on screen.
+    link: /en/guide/mesh-lod
   - title: HLOD
-    details: 小さなメッシュが大量にある街並みなどでは、遠くの領域を結合・簡略化した proxy 1 つで描き、draw call も減らします。単純なマテリアルは頂点カラーに焼き込みます。
-    link: /guide/hlod
-  - title: ディザによるクロスフェード
-    details: レベルの切り替えをスクリーンドア（ディザ）で相補的に混ぜます。不透明のままでソート不要、影も一緒にフェードします。シェーダは事前コンパイルできます。
-    link: /guide/cross-fade
-  - title: メインスレッドを止めない
-    details: meshoptimizer による簡略化と属性の準備は Worker プールで行います。大きなジオメトリはレベルごとに複数の Worker に分けます。
-    link: /logic/simplification
+    details: For scenes with many small meshes, such as cities, distant regions are drawn as a single merged and simplified proxy, which also cuts draw calls. Simple materials are baked into vertex colors.
+    link: /en/guide/hlod
+  - title: Dithered cross-fade
+    details: Level switches are blended with complementary screen-door dithering. Materials stay opaque with no sorting, shadows fade along, and the shaders can be precompiled.
+    link: /en/guide/cross-fade
+  - title: Keeps the main thread free
+    details: Simplification with meshoptimizer and attribute preparation run in a worker pool. Large geometries split their levels across several workers.
+    link: /en/logic/simplification
 ---
 
 <script setup>
@@ -47,7 +47,7 @@ import { VPHomeFeatures, VPHomeHero } from 'vitepress/theme';
   <VPHomeFeatures />
 </div>
 
-## インストール
+## Install
 
 ```sh
 npm install three-auto-lod three
@@ -61,4 +61,4 @@ scene.add(root);
 updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 ```
 
-詳しくは [はじめに](/guide/getting-started) を、仕組みは [ロジック解説](/logic/overview) を参照してください。
+See [Getting started](/en/guide/getting-started) for details and [How it works](/en/logic/overview) for the internals.

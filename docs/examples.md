@@ -8,61 +8,61 @@ import { withBase } from 'vitepress';
 
 # Examples
 
-ブラウザで動くデモです。どちらも外部アセットは不要で、起動時にサンプルを生成します。
-右上の GUI でパラメータを変えられ、左下に統計が表示されます。
+Demos that run in the browser. Neither needs external assets: they generate a sample scene on start.
+Change parameters with the GUI at the top right; statistics are shown at the bottom left.
 
 ::: tip
-デモは WebGL と Web Worker を使います。埋め込み表示が小さい場合は「全画面で開く」から開いてください。
+The demos use WebGL and Web Workers. If the embedded view is too small, use "Open full screen".
 :::
 
-## glTF LoD ビューア
+## glTF LoD viewer
 
-<p><a :href="withBase('/examples/gltf/')" target="_blank" rel="noopener">全画面で開く ↗</a></p>
+<p><a :href="withBase('/examples/gltf/')" target="_blank" rel="noopener">Open full screen ↗</a></p>
 
 <iframe class="example-frame" :src="withBase('/examples/gltf/')" title="glTF LoD viewer" loading="lazy"></iframe>
 
-メッシュ単位の LoD（[メッシュ LoD](/guide/mesh-lod)）のデモです。
+A demo of per-mesh LoD ([Mesh LoD](/en/guide/mesh-lod)).
 
-- 起動時に高ポリゴンのサンプルシーンを生成し、GLTFExporter → GLTFLoader を通して読み込みます。
-- `.glb` をファイル選択またはドラッグ＆ドロップで差し替えられます（Draco / meshopt 圧縮にも対応）。
-  `?url=<URL>` でも読み込めます（`.gltf` は外部ファイルを URL からの相対パスで読みます）。
-- GUI: LoD の on/off、pixel error、クロスフェード時間、フェード用マテリアルの事前コンパイル、レベル別の色分け、
-  ワイヤーフレーム、影、Worker 使用の切り替え、簡略化率、グリッド複製数、グリッドの描き方
-  （コピー / `InstancedMesh` / `BatchedMesh`。後の 2 つはインスタンスごとの LoD になる）、
-  レンダラ（WebGL / WebGPU。`?renderer=webgpu` で再読み込み, [WebGPU](/guide/webgpu)）、再ビルド、
-  ビルド結果の保存と再利用（IndexedDB, [保存と中断](/guide/saving)）、保存データの削除。
-  再ビルド中に設定を変えると、前のビルドは中断されます。
-- 左下: ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task）、事前コンパイルの結果、
-  レベル別の三角形数、実際に描かれた三角形数 / draw call、使用中のレベルの分布（インスタンス単位）と
-  フェード中の数。
+- On start it generates a high-poly sample scene and loads it through GLTFExporter → GLTFLoader.
+- Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression supported).
+  `?url=<URL>` also works (a `.gltf` loads its external files relative to the URL).
+- GUI: LoD on/off, pixel error, cross-fade duration, precompiling the fade materials, coloring by level,
+  wireframe, shadows, using workers, simplification ratios, grid copies, how the grid is drawn
+  (copies / `InstancedMesh` / `BatchedMesh`; the latter two get per-instance LoD), the renderer
+  (WebGL / WebGPU; reloads with `?renderer=webgpu`, [WebGPU](/en/guide/webgpu)), rebuild,
+  saving and reusing build results (IndexedDB, [Saving and cancelling](/en/guide/saving)), clearing the saved data.
+  Changing a setting during a rebuild cancels the previous build.
+- Bottom left: build time and where it ran, main-thread blocking during the build (Long Tasks), the
+  precompile result, triangles per level, triangles / draw calls actually drawn, the distribution of levels in use
+  (per instance) and how many are fading.
 
-## HLOD ビューア（生成した街）
+## HLOD viewer (generated city)
 
-<p><a :href="withBase('/examples/hlod/')" target="_blank" rel="noopener">全画面で開く ↗</a></p>
+<p><a :href="withBase('/examples/hlod/')" target="_blank" rel="noopener">Open full screen ↗</a></p>
 
 <iframe class="example-frame" :src="withBase('/examples/hlod/')" title="HLOD viewer" loading="lazy"></iframe>
 
-HLOD（[HLOD](/guide/hlod)）のデモです。
+A demo of HLOD ([HLOD](/en/guide/hlod)).
 
-- 起動時に街（建物・屋根・木）を生成して HLOD を構築します。`.glb` の読み込みや `?url=<URL>` もできます。
-- GUI: HLOD の on/off、pixel error、クロスフェード時間、事前コンパイル、深さ別の色分け（元メッシュは白）、
-  ワイヤーフレーム、影、頂点カラー焼き込み、テクスチャの平均色焼き込み、テクスチャアトラス、テクスチャ細部の誤差と許容 contrast、
-  窓テクスチャ付きの街、街のサイズ、葉あたりのメッシュ数、proxy の誤差予算、再ビルド、
-  ビルド結果の保存と再利用（IndexedDB）、保存データの削除。
-- HUD: 構築時間（保存データから読んだときはその大きさ）/ メインスレッドでの結合の準備時間と境界で固定した頂点数 / Long Task、
-  アトラスに入れたテクスチャ数とタイルの大きさ、深さ別の proxy 三角形数と draw call（焼き込み版 / アトラス版 / テクスチャ版）、
-  実際の描画量、選択状況（元メッシュ数、深さ別 proxy 数とそのうち焼き込み版・アトラス版の数、カリングされたノード数、
-  フェード中のメッシュ数）。
+- On start it generates a city (buildings, roofs, trees) and builds an HLOD. It can also load a `.glb`, or `?url=<URL>`.
+- GUI: HLOD on/off, pixel error, cross-fade duration, precompile, coloring by depth (originals are white),
+  wireframe, shadows, vertex-color baking, baking the average texture color, the texture atlas, texture detail error and the
+  contrast tolerance, a city with window textures, city size, meshes per leaf, proxy error budget, rebuild,
+  saving and reusing build results (IndexedDB), clearing the saved data.
+- HUD: build time (or the size of the saved data it was loaded from) / main-thread merge preparation time and locked
+  border vertices / Long Tasks, the number of textures in the atlas and the tile size, proxy triangles and draw calls
+  per depth (baked / atlas / textured), what is actually drawn, and the selection (original meshes, proxies per depth
+  and how many of them are baked or atlas proxies, culled nodes, fading meshes).
 
-::: details 見どころ
+::: details Things to try
 
-- **深さ別の色分け** を on にしてカメラを動かすと、遠くほど浅い（大きな）proxy が選ばれる様子が見えます。
-- **pixel error** を 2 → 16 に変えると、多数の proxy が一斉にクロスフェードします。
-- **影** を on にすると、影もディザでフェードします。
+- Turn on **coloring by depth** and move the camera: the farther away, the shallower (larger) the selected proxies.
+- Change **pixel error** from 2 to 16 and many proxies cross-fade at once.
+- Turn on **shadows** and the shadows fade with dithering too.
 
 :::
 
-## ローカルで動かす
+## Run locally
 
 ```sh
 git clone <repository>

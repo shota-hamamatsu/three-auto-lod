@@ -1,97 +1,99 @@
-# クロスフェード
+# Cross-fade
 
-`AutoLod`・`InstancedLod`・`Hlod` は、レベル（proxy）の切り替えを `fadeDuration` 秒（既定 0.25 秒）かけてクロスフェードします。
-アルファブレンドではなく **ディザ（スクリーンドア）** で混ぜるので、マテリアルは不透明・深度書き込みのままで、
-ソートも不要です。
+`AutoLod`, `InstancedLod` and `Hlod` cross-fade level (proxy) switches over `fadeDuration` seconds (default 0.25 s).
+They blend with **dithering (screen door)** instead of alpha blending, so materials stay opaque with depth
+writes and need no sorting.
 
 ```ts
 lod.fadeDuration = 0.4; // AutoLod
-hlod.fadeDuration = 0; // 0 で即時に切り替え
+hlod.fadeDuration = 0; // 0 switches instantly
 ```
 
-![HLOD のフェード途中の画面（深さで色分け）](/images/cross-fade-mid.jpg)
+![HLOD in the middle of a fade (colored by depth)](/images/cross-fade-mid.jpg)
 
-_pixelError を 2 → 16 に変えた直後のフェード途中。新旧の proxy が画素単位で混ざっている_
+_Right after changing pixelError from 2 to 16, mid-fade. The old and new proxies are mixed pixel by pixel_
 
-## ユーザーのマテリアルは変更しない
+## Your materials are not modified
 
-フェード中のメッシュだけ、マテリアルを「ディザを注入したクローン」に一時的に差し替え、終わったら元に戻します。
-クローンは元マテリアルごとに作り、全メッシュで共有します（`fadeMaterialCache`）。
+Only while a mesh is fading, its material is temporarily swapped for a clone with the dither injected, and
+restored when the fade ends. Clones are made per original material and shared by all meshes (`fadeMaterialCache`).
 
-::: warning マテリアルを変更したら
-クローンは最初にフェードしたときの元マテリアルから作られます。その後に元マテリアルの色・wireframe などを
-変えた場合は、クローンを作り直させるために次を呼んでください。
+::: warning After changing a material
+Clones are created from the original material as it was at its first fade. If you later change its color,
+wireframe and so on, call the following so that the clones are recreated.
 
 ```ts
 import { fadeMaterialCache } from 'three-auto-lod';
 fadeMaterialCache.dispose();
 ```
 
-元マテリアルを `material.dispose()` した場合は、そのクローンは自動で破棄されます。
+If you `material.dispose()` the original material, its clones are disposed automatically.
 :::
 
-## シェーダの事前コンパイル
+## Precompiling shaders
 
-フェード用のクローンは元マテリアルとは別のシェーダプログラムになるため、何もしないと **最初のフェードの
-フレームでコンパイル** が起き、大きな切り替えでは数十 ms 止まることがあります。
-`precompileFade` を呼ぶと、フェードしうる全マテリアルのクローンを事前にコンパイルします。
+A fade clone is a different shader program from its original material, so by default it is **compiled on the
+frame of the first fade**, which can stall a large switch for tens of milliseconds.
+`precompileFade` compiles the clones of every material that can fade, in advance.
 
 ```ts
 import { precompileFade } from 'three-auto-lod';
 
-// ライト・霧・影の設定が終わった後に（これらでシェーダが変わるため）
+// After lights, fog and shadows are set up (they change the shaders)
 const result = await precompileFade(renderer, scene, camera);
 // { variants, materials, shadowMaterials }
 ```
 
-- 既定では `scene` 内の `AutoLod` / `Hlod`（`fadeObjects()` を持つオブジェクト）を探します。
-  第 4 引数で対象を指定することもできます。
-- `renderer.compileAsync`（`KHR_parallel_shader_compile`）を使うので、メインスレッドはほとんど止まりません。
-- ライトや影の設定、マテリアルを変えた後は、もう一度呼んでください。
+- By default it looks for `AutoLod` / `Hlod` (objects with `fadeObjects()`) in `scene`.
+  You can also pass the targets as the fourth argument.
+- It uses `renderer.compileAsync` (`KHR_parallel_shader_compile`), so the main thread barely stalls.
+- Call it again after changing lights, shadows or materials.
 
 ## InstancedMesh
 
-`InstancedLod` はインスタンスごとにフェードします。切り替え中のインスタンスは新旧 2 つのレベルの
-`InstancedMesh` に入り、インスタンスごとの属性（`lodFade`）でディザの割合と向きを決めます。
-不透明度は量子化せず、元マテリアルごとにクローンは 1 つです（`fadeMaterialCache.instanced(material)`）。
-フェード中のインスタンスがあるレベルだけ、そのクローンに差し替えます。`precompileFade` はこれもコンパイルします。
+`InstancedLod` fades per instance. A switching instance is in the `InstancedMesh` of both the old
+and the new level, and a per-instance attribute (`lodFade`) sets its dither amount and direction.
+Opacity is not quantized, so each original material has a single clone
+(`fadeMaterialCache.instanced(material)`), shown only by levels that have fading instances.
+`precompileFade` compiles it too.
 
-`BatchedLod`（`BatchedMesh`）はフェードせず、即時に切り替わります。
+`BatchedLod` (`BatchedMesh`) does not fade; it switches instantly.
 
 ## WebGPU
 
-`WebGPURenderer` では `onBeforeCompile` が使われないので、`three-auto-lod/webgpu` の `enableWebGPUFade()` を
-1 回呼ぶと、ディザを TSL の `maskNode` として付けます（影も同じ maskNode でフェードします）。
-呼ばない場合は `fadeDuration = 0` にしてください。詳しくは [WebGPU](./webgpu)。
+`WebGPURenderer` does not use `onBeforeCompile`. Call `enableWebGPUFade()` from
+`three-auto-lod/webgpu` once, and the dither is added as a TSL `maskNode` (which also fades
+shadows). Without it, set `fadeDuration = 0`. See [WebGPU](./webgpu).
 
-## 影
+## Shadows
 
-影（シャドウマップ）もメッシュと一緒にフェードします。フェード中のメッシュには
-`customDepthMaterial` / `customDistanceMaterial` としてディザ入りのマテリアルを付け、終わったら元に戻します。
+Shadows (shadow maps) fade together with the meshes. A fading mesh gets dithered materials as
+`customDepthMaterial` / `customDistanceMaterial`, which are restored when the fade ends.
 
-| シャドウマップ    | 挙動                                             |
-| ----------------- | ------------------------------------------------ |
-| `BasicShadowMap`  | 影も画素単位で新旧が入れ替わる                   |
-| `PCFShadowMap` 等 | 同上（フィルタでぼける分だけ境界がなじむ）       |
-| `VSMShadowMap`    | ぼかしで平均されるため、影の濃さが連続的に変わる |
+| Shadow map          | Behavior                                                           |
+| ------------------- | ------------------------------------------------------------------ |
+| `BasicShadowMap`    | The old and new shadows also swap pixel by pixel                   |
+| `PCFShadowMap` etc. | Same (the filter blurs the boundary a little)                      |
+| `VSMShadowMap`      | Averaged by the blur, so the shadow intensity changes continuously |
 
-`renderer.shadowMap.enabled` で影を落とすライトがあれば、`precompileFade` は影用のマテリアルもコンパイルします。
+If `renderer.shadowMap.enabled` and a light casts shadows, `precompileFade` also compiles the shadow materials.
 
-::: tip VSM の注意
-VSM では、影を落とすメッシュの背後（光から見て）にシャドウマップ上で何も描かれていないと、フェード中の影が
-ほぼ消えます。影を受ける地面などが `receiveShadow` で描かれる普通のシーンでは起きません。
+::: tip VSM caveat
+With VSM, if nothing is drawn in the shadow map behind a shadow caster (as seen from the light), its shadow
+mostly disappears while fading. This does not happen in ordinary scenes where the ground receiving the shadow
+is drawn with `receiveShadow`.
 :::
 
-## 時刻
+## Time
 
-`AutoLod` はレンダラから `update(camera)` が呼ばれるので、時刻は `fadeClock.now()`
-（`performance.now() / 1000`）を使います。テストなどで時刻を制御したいときは差し替えます。
+`AutoLod` has `update(camera)` called by the renderer, so it reads the time from `fadeClock.now()`
+(`performance.now() / 1000`). Replace it to control time, for example in tests.
 
 ```ts
 import { fadeClock } from 'three-auto-lod';
 fadeClock.now = () => myTime;
 ```
 
-`Hlod.update(camera, height, time)` は時刻を引数でも受け取れます。
+`Hlod.update(camera, height, time)` also takes the time as an argument.
 
-仕組みは [クロスフェードと影](/logic/cross-fade) を参照してください。
+See [Cross-fade and shadows](/en/logic/cross-fade) for how it works.

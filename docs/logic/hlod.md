@@ -1,135 +1,138 @@
-# HLOD の構築と選択
+# Building and selecting HLOD
 
-## 空間分割
+## Spatial partitioning
 
-メッシュ中心のバウンディングボックスの **最長軸で中央値分割** する 2 分木を作ります。葉は最大
-`maxMeshesPerLeaf`（既定 16）個のメッシュを持ちます。
+Builds a binary tree by **median splits along the longest axis** of the bounding box of the mesh centers. A leaf
+holds at most `maxMeshesPerLeaf` (default 16) meshes.
 
-元メッシュは clone（ジオメトリ・マテリアル共有）を HLOD ルートからの相対行列で配置するので、入力は変更しません。
+The originals are clones (sharing geometries and materials) placed with matrices relative to the HLOD root, so the input is not modified.
 
-## proxy の生成
+## Building proxies
 
-各ノードで、子の表現（葉なら元メッシュ、内部ノードなら子の proxy）を結合し、Worker で簡略化します。
-下の階層から順に、同じ深さのノードは並列に作ります。
+At each node, the representations of the children (the originals for a leaf, the children's proxies for an
+inner node) are merged and simplified in a worker. Levels are built from the bottom up, and nodes at the same
+depth are built in parallel.
 
-1. **結合**（Worker）: 行列で座標と法線を変換し（鏡映変換では巻き順を反転）、
-   `normal` / `uv` / `color` は全入力が持つときだけ残します。メインスレッドは入力の一覧
-   （ジオメトリの配列と、行列・マテリアルの番号・焼き込む色）を作って送るだけです。
-   生成した街では、メインスレッドでの結合が 400〜440 ms から 18 ms（準備のみ）になり、Long Task は 0 件です。
-2. **簡略化**（同じ Worker）: 誤差予算まで簡略化します（次節）。ノードの境界の頂点は固定します（後述）。
-3. **compact と量子化**: 結果を proxy 専用の小さな頂点バッファにします。結合入力の頂点を参照し続けると、
-   メモリが木の深さ倍になるためです。`quantizeProxies`（既定 on）では法線を 8 bit の符号付き整数、
-   頂点カラーを 8 bit の整数にします（それぞれ 4 成分 = 4 byte。Float32 の 12 byte から減る）。
-   位置と UV は Float32 のままです（境界の頂点の位置をノード間で完全に一致させるため）。
+1. **Merge** (worker): transforms positions and normals with the matrices (flipping the winding for mirroring
+   transforms), and keeps `normal` / `uv` / `color` only when every input has them. The main thread only builds
+   and sends the list of inputs (the geometry arrays, plus matrices, material indices and baked colors).
+   In the generated city, merging on the main thread went from 400–440 ms to 18 ms (preparation only), with no Long Task.
+2. **Simplify** (same worker): simplifies down to the error budget (next section). Vertices on node borders are
+   kept fixed (see below).
+3. **Compact and quantize**: moves the result into a small vertex buffer of the proxy's own. Keeping references to
+   the merged input vertices would multiply memory by the depth of the tree. With `quantizeProxies` (on by default),
+   normals become 8-bit signed integers and vertex colors 8-bit integers (4 components = 4 bytes each, instead of 12
+   bytes as Float32). Positions and UVs stay Float32, so that border positions match exactly between nodes.
 
-### 誤差予算
+### Error budget
 
-proxy は「ノードの境界球の半径 × `proxyErrorRatio`（既定 0.01）」の誤差まで簡略化します（三角形の比率ではなく誤差で決める）。
-3D Tiles の geometric error と同じ考え方です。
+A proxy is simplified until its error reaches "radius of the node's bounding sphere × `proxyErrorRatio` (default 0.01)"
+(decided by error, not by a triangle ratio). This is the same idea as geometric error in 3D Tiles.
 
-`maxError` を与えずに比率だけで簡略化すると、meshoptimizer の `Prune` が軽い目標でもオブジェクトを丸ごと消して
-誤差が跳ね上がることがありました（実測: 比率 0.5 で誤差 2.26 → 予算方式で 0.11）。
+Simplifying by ratio alone without `maxError` sometimes let meshoptimizer's `Prune` remove whole objects even at
+mild targets, making the error jump (measured: error 2.26 at ratio 0.5 → 0.11 with the budget).
 
-ノードの誤差は「子の誤差の最大 + 自分の簡略化の誤差」なので、根に向かって単調に増えます。
+A node's error is "maximum error of its children + error of its own simplification", so it increases monotonically toward the root.
 
-### ノード境界の固定
+### Locking node borders
 
-隣接するノードの proxy は別々に簡略化されるので、地形のタイルのような **連続した面** を分割すると、
-境界の頂点がそれぞれ別の方向に動いて隙間ができます。`lockNodeBorders`（既定 on）では次のようにして防ぎます。
+Proxies of neighboring nodes are simplified separately, so splitting a **continuous surface** such as terrain tiles
+lets the border vertices move in different directions and leaves gaps. `lockNodeBorders` (on by default) prevents this:
 
-1. 各メッシュの **開いた境界**（1 つの三角形にしか使われない辺）の頂点の位置を Worker で求める
-   （位置が同じ頂点は 1 つとみなす）。
-2. 葉を深さ優先の順に番号付けすると、各ノードの下の葉は連続した範囲になる。ある位置に接する葉が
-   ノードの範囲に一部だけ含まれるなら、その位置はそのノードの境界にあるので、そのノードの proxy では固定する。
-3. 簡略化では、固定した位置にある頂点を動かさない（meshoptimizer の頂点ロック）。
+1. A worker finds the positions of the vertices on the **open border** of each mesh (edges used by one triangle
+   only; vertices at the same position count as one).
+2. Leaves are numbered depth-first, so the leaves below each node form a contiguous range. When only some of the
+   leaves touching a position are in a node's range, the position is on that node's border and is locked in its proxy.
+3. The simplifier does not move vertices at locked positions (meshoptimizer's vertex lock).
 
-全部の葉を含むノード（例えばルート）では固定しないので、遠くの粗い proxy まで境界に縛られることはありません。
-位置の一致は完全一致で判定するので、もともと離れている独立したオブジェクトの境界は固定されません。
+Nodes that contain all of those leaves (the root, for example) do not lock them, so coarse distant proxies are not
+tied to the borders. Positions must match exactly, so the borders of independent objects that are apart are not locked.
 
-## 頂点カラーへの焼き込み
+## Baking into vertex colors
 
-proxy でもマテリアルごとに group（draw call）が分かれると、draw call が減りません。そこで単純なマテリアル
-（不透明・FrontSide の MeshStandard / Physical で、発光・alphaMap・alphaTest・クリッピングなし）は、
-**その色を頂点カラーに書き込み**、共有の `hlod-baked` マテリアル（`vertexColors: true`）1 つにまとめます。
-焼けるマテリアルだけのシーンなら、**proxy 1 つ = draw call 1 回** になります。
+If a proxy still has a group (draw call) per material, draw calls do not go down. So simple materials (opaque,
+FrontSide MeshStandard / Physical without emissive, alphaMap, alphaTest or clipping) have **their color written
+into vertex colors** and are combined into one shared `hlod-baked` material (`vertexColors: true`).
+In a scene with only bakeable materials, **one proxy = one draw call**.
 
-- テクスチャ付きマテリアルは `map` の平均色 × `color` で焼きます。平均色は、sRGB の画像を最大 512 texel で読み、
-  画素ごとに linear に変換してから最大 256 texel まで平均して求めます（ブラウザの縮小は sRGB のまま平均するので、
-  コントラストの強いテクスチャが暗くなるため）。
-- 元マテリアルが `vertexColors` なら頂点色との積にします。焼いたマテリアル自体も焼けるので、親ノードで
-  子 proxy を結合しても色が保たれます。
-- `hlod-baked` の roughness / metalness は、各マテリアルの値（`roughnessMap` / `metalnessMap` があれば
-  その平均を掛けたもの）を三角形数で重み付けした平均です（マテリアルごとの差は失われます）。
-  glTF のマテリアルは係数を 1 にしてマップで値を持つことが多く、マップを無視すると proxy が金属になって
-  真っ暗に見えます（Sponza で確認）。
+- Textured materials are baked as the average color of `map` × `color`. The average is computed after shrinking
+  sRGB images at up to 512 texels, converting to linear per pixel and averaging down to at most 256 texels (browser
+  downscaling averages sRGB values, which darkens contrasted textures).
+- If the original material uses `vertexColors`, the result is multiplied by the vertex color. The baked material
+  itself is bakeable, so colors are kept when a parent node merges the children's proxies.
+- The roughness / metalness of `hlod-baked` is the average, weighted by triangle count, of each material's value
+  (multiplied by the average of its `roughnessMap` / `metalnessMap`, if any); per-material differences are lost.
+  glTF materials often keep the factors at 1 and put the values into the map; ignoring the maps makes proxies
+  metallic and nearly black (seen on Sponza).
 
-## 3 種類の proxy
+## Three kinds of proxies
 
-テクスチャを平均色にすると、近くでは窓の模様などが平板になります。そこで同じ頂点・index バッファを共有する
-3 通りの描き方を持ちます。
+Averaging a texture makes patterns such as windows flat up close. So each node has three ways of drawing that
+share the same vertex and index buffers.
 
-| proxy                      | group の構成                                                                                 | 誤差                                         |
-| -------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `bakedProxy`（焼き込み版） | テクスチャ付きも平均色で焼き、焼けるもの全部で 1 group                                       | `bakedError = max(error, textureError)`      |
-| `atlasProxy`（アトラス版） | アトラスに入ったテクスチャも含め、焼けるものを 1 group（アトラスに入らないテクスチャは各自） | `atlasError = max(error, atlasTextureError)` |
-| `proxy`（テクスチャ版）    | テクスチャなしの焼けるものを 1 group、テクスチャ付き・焼けないものは各自の group             | `error`（幾何誤差のみ）                      |
+| Proxy                | Groups                                                                                        | Error                                        |
+| -------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `bakedProxy` (baked) | Textured materials are baked as their average color too; everything bakeable in 1 group       | `bakedError = max(error, textureError)`      |
+| `atlasProxy` (atlas) | Bakeable materials, including textures in the atlas, in 1 group (other textures in their own) | `atlasError = max(error, atlasTextureError)` |
+| `proxy` (textured)   | Untextured bakeable materials in 1 group; textured and unbakeable ones in their own groups    | `error` (geometric error only)               |
 
-group はマテリアルの種類順（焼ける・テクスチャなし → アトラスに入るテクスチャ → その他のテクスチャ → 焼けない）
-に並べるので、同じバッファを 3 通りの group 配置で描けます。テクスチャ付きの焼けるマテリアルがないノードでは
-`bakedProxy` を、アトラスに入るテクスチャがないノードでは `atlasProxy` を作りません。
+Groups are ordered by kind of material (bakeable untextured → textures in the atlas → other textures →
+unbakeable), so the same buffer can be drawn with any of the three group layouts. Nodes with no textured bakeable
+material have no `bakedProxy`, and nodes with no texture in the atlas have no `atlasProxy`.
 
-### テクスチャアトラス
+### Texture atlas
 
-`textureAtlas`（既定 on）では、焼けるマテリアルの `map` を 1 枚のテクスチャ（アトラス）に並べます。
+With `textureAtlas` (on by default), the `map`s of the bakeable materials are packed into one texture (the atlas).
 
-- 各テクスチャを `atlasTileSize`（既定 256）texel 四方の正方形（タイル）に縮小し、2 のべきの格子に並べます。
-  縮小は linear 空間の平均です。アトラスが 4096² を超えるときはタイルを半分にします。
-- 頂点ごとに「どのタイルか・wrap の種類（repeat / clamp / mirror）・テクスチャの有無」を 4 byte の属性
-  （`atlasTile`）で持ち、シェーダで UV をタイル内の座標に変換して読みます。テクスチャの境目で mip が
-  隣のタイルに漏れないよう、読む範囲をタイルの内側に制限します。
-- 頂点カラーには「色 × テクスチャの平均色」が入っているので、シェーダはタイルの値をタイルの平均色
-  （最後の mip）で割ってから掛けます。こうすると焼き込み版と同じ頂点カラーのまま描けます。
-- アトラス版の誤差 `atlasTextureError` は、縮小で失われる細部の大きさです。タイルの 1 texel（UV で
-  1 / `atlasTileSize`）と、テクスチャの細部のサイズ（次節）の小さい方に UV スケールを掛けます。
-  元のテクスチャがタイル以下の大きさなら 0 です。
+- Each texture is shrunk to a square tile of `atlasTileSize` (default 256) texels, averaging in linear space, and the
+  tiles are laid out on a power-of-two grid. Tiles are halved when the atlas would exceed 4096².
+- Each vertex has a 4-byte attribute (`atlasTile`) with its tile, the wrap modes (repeat / clamp / mirror) and whether
+  it is textured; the shader maps the UV into the tile. Reads are kept inside the tile so that mip levels do not bleed
+  from neighboring tiles.
+- The vertex color holds "color × average texture color", so the shader divides the tile value by the tile's average
+  (its last mip) before multiplying. This way the atlas proxy uses the same vertex colors as the baked proxy.
+- The atlas error `atlasTextureError` is the size of the detail lost by shrinking: the smaller of one tile texel (1 /
+  `atlasTileSize` in UV) and the texture's detail size (next section), times the UV scale. It is 0 when the original
+  texture is no larger than a tile.
 
-### テクスチャ細部の誤差
+### Texture detail error
 
-焼き込み版でテクスチャの細部が失われることを、誤差として扱います（`textureDetailTolerance`, 既定 0.02）。
+The texture detail lost in the baked version is treated as error (`textureDetailTolerance`, default 0.02).
 
-1. 画像を linear で mip ピラミッドにし、各レベルの「平均色との差」（texel ごとの RGB 最大差の RMS = contrast）を求める。
-2. contrast が許容値以下になる最初の mip レベルの texel サイズ（UV 単位）を「細部のサイズ」とする。
-   元メッシュは「texel ≒ 1 画素」の mip で描かれるので、その texel が十分小さく映る距離からは、
-   平均色との差が許容値以下になる、という考え方です。
-3. ジオメトリと行列から「UV 1 あたりのワールド長」を求め（ワールド面積 / UV 面積の平方根）、
-   細部のサイズ × UV スケール / repeat をワールド単位の誤差にする。
+1. Build a linear mip pyramid of the image and compute, for each level, how much it differs from the average color
+   (RMS of the per-texel maximum RGB difference = contrast).
+2. The texel size (in UV units) of the first mip level whose contrast is within the tolerance is the "detail size".
+   The original is drawn with the mip where a texel is about one pixel, so from the distance at which that texel
+   appears small enough, the difference from the average color is within the tolerance.
+3. Compute the world length per UV unit from the geometry and matrix (square root of world area / UV area), and
+   turn detail size × UV scale / repeat into an error in world units.
 
-## 実行時の選択
+## Runtime selection
 
-`hlod.update` はルートから辿り、各ノードで次の順に選びます。
+`hlod.update` walks from the root and, at each node, picks in this order:
 
-1. 視錐台の外ならノードを丸ごとスキップ
-2. `bakedError` が許容値以下 → 焼き込み版（1 draw call）
-3. `atlasError` が許容値以下 → アトラス版（アトラスに入らないテクスチャ・焼けないマテリアルの分だけ draw call が増える）
-4. `error` が許容値以下 → テクスチャ版
-5. どれも駄目なら子へ（葉なら元メッシュ）
+1. Outside the frustum → skip the whole node
+2. `bakedError` within tolerance → the baked proxy (1 draw call)
+3. `atlasError` within tolerance → the atlas proxy (one more draw call per texture outside the atlas or unbakeable material)
+4. `error` within tolerance → the textured proxy
+5. Otherwise go down to the children (the originals for a leaf)
 
-![HLOD の木をルートから辿り、足りる最も粗い表現で止まる様子](/images/hlod-selection.svg)
+![Walking the HLOD tree from the root and stopping at the coarsest representation that is good enough](/images/hlod-selection.en.svg)
 
-_遠くのノードは親の proxy で止まり、近くだけ葉や元メッシュまで降りる_
+_Distant nodes stop at a parent's proxy; only near ones go down to leaves and originals_
 
-「許容値以下」は、ノードの境界球のカメラに最も近い点までの距離 d に対して
-`誤差 × ワールドスケール × k ≤ d` です（[画面上の誤差と切り替え距離](./screen-space-error)）。
-遠くは 1 draw call、中距離はアトラスやテクスチャを保った proxy、近くは元メッシュになります。
+"Within tolerance" means `error × world scale × k ≤ d` for the distance d to the point of the node's bounding sphere
+closest to the camera ([Screen-space error](./screen-space-error)).
+Far away is 1 draw call, middle distances are proxies that keep the atlas or the textures, and up close are the originals.
 
-選択は木を辿るのでノード数に比例しますが、カメラ（行列・射影）、HLOD の位置、ビューポートの高さ、
-`pixelError` / `enabled` / `frustumCulling` が前回と同じで、フェード中のメッシュもなければ選択をやり直しません。
-フェードの管理も、表示が切り替わるメッシュ（フェード中のもの、新たに選ばれたもの）だけを処理します。
-選択が変わったメッシュは [クロスフェード](./cross-fade) で切り替えます。
+Selection walks the tree, so it is proportional to the node count, but it is not redone when the camera (matrix and
+projection), the HLOD's transform, the viewport height and `pixelError` / `enabled` / `frustumCulling` are the same as
+last time and no mesh is fading. Fade bookkeeping also only visits meshes whose visibility can change (fading or newly
+selected ones). Meshes whose selection changes switch with a [cross-fade](./cross-fade).
 
-## 既知の制限
+## Known limitations
 
-- 境界の固定は位置の完全一致で判定するので、わずかにずれて接する面の隙間は防げません。
-- 半透明・両面・発光・圧縮テクスチャのマテリアルは焼き込めず、アトラスにも入りません。
-  テクスチャ変換・2 つ目の UV を使うテクスチャ、sRGB でないテクスチャもアトラスに入りません。
-- テクスチャ細部の誤差は近似です（UV スケールは面積比の平均、contrast は linear 空間の RMS）。
+- Border locking matches positions exactly, so it does not close gaps between surfaces that touch slightly apart.
+- Translucent, double-sided, emissive and compressed-texture materials cannot be baked and are not put in the atlas.
+  Textures with a transform or a second UV set, and non-sRGB textures, are not put in the atlas either.
+- The texture detail error is approximate (the UV scale is an average area ratio, contrast is an RMS in linear space).

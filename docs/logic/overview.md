@@ -1,43 +1,45 @@
-# 全体像
+# Overview
 
-## 設計方針
+## Design
 
-| 段階 | 方式                                                                      | 状態       |
-| ---- | ------------------------------------------------------------------------- | ---------- |
-| A    | メッシュ単位の離散 LoD（meshoptimizer で簡略化 → `THREE.LOD` 相当で切替） | 実装済み   |
-| B    | HLOD（空間分割 + 遠景はまとめて簡略化）                                   | 実装済み   |
-| C    | クラスタ LoD（Nanite 風, meshoptimizer `clusterlod`, WebGPU）             | 将来の候補 |
+| Stage | Approach                                                                      | Status           |
+| ----- | ----------------------------------------------------------------------------- | ---------------- |
+| A     | Discrete per-mesh LoD (simplify with meshoptimizer → switch like `THREE.LOD`) | Implemented      |
+| B     | HLOD (spatial partitioning + merged and simplified distant regions)           | Implemented      |
+| C     | Cluster LoD (Nanite-like, meshoptimizer `clusterlod`, WebGPU)                 | Future candidate |
 
-- 入力は形式ではなく three.js の `Object3D` / `BufferGeometry` に正規化して扱います。形式ごとのローダーは持ちません。
-- 簡略化は重いので、ブラウザでは Web Worker で行います。
-- 切り替えの判断は **画面上の誤差（px）** で行います。3D Tiles の geometric error と同じ考え方です。
+- The input is normalized to three.js `Object3D` / `BufferGeometry` rather than a file format. There are no per-format loaders.
+- Simplification is heavy, so in the browser it runs in Web Workers.
+- Switching is decided by **screen-space error (px)**, the same idea as geometric error in 3D Tiles.
 
-## 処理の流れ
+## Pipeline
 
-![メッシュ LoD と HLOD の処理の流れ](/images/pipeline.svg)
+![Pipeline of mesh LoD and HLOD](/images/pipeline.en.svg)
 
-_重い処理（準備・簡略化）は Worker、毎フレームの処理は選択とクロスフェードだけ_
+_The heavy work (preparing, simplifying) runs in workers; per frame there is only selection and cross-fading_
 
-- **メッシュ LoD**: 対象メッシュと重複ジオメトリを判定し、属性をプレーンな配列にして Worker へ送り、
-  準備（デコード・溶接・group 分割）と簡略化をレベルごとに行います。結果は「元の属性 + 新しい index」の
-  ジオメトリとして `AutoLod` に入り、`updateLodThresholds` が誤差から切り替え距離を決めます。
-- **HLOD**: メッシュを中央値分割の 2 分木に分け、下の階層から「子を結合 → Worker で誤差予算まで簡略化 →
-  compact」して proxy を作ります。毎フレーム `hlod.update` がルートから辿り、足りる最も粗い proxy を選びます。
+- **Mesh LoD**: finds the target meshes and duplicate geometries, turns the attributes into plain arrays and
+  sends them to workers, which prepare them (decode, weld, split groups) and simplify each level. The results
+  go into `AutoLod` as geometries of "original attributes + new index", and `updateLodThresholds` derives the
+  switch distances from the errors.
+- **HLOD**: splits the meshes into a binary tree by median splits, and builds proxies from the bottom up by
+  "merge the children → simplify to the error budget in a worker → compact". Every frame, `hlod.update` walks
+  from the root and picks the coarsest proxy that is good enough.
 
-## ソースの構成
+## Source layout
 
-| ディレクトリ    | 内容                                                                             |
-| --------------- | -------------------------------------------------------------------------------- |
-| `src/simplify/` | 簡略化。`simplifyCore` / `prepareCore` は three.js を import しない（Worker 用） |
-| `src/worker/`   | Worker プールとプロトコル                                                        |
-| `src/lod/`      | `AutoLod`, `buildLod`                                                            |
-| `src/hlod/`     | `buildHlod`, `Hlod`, 結合（`mergeMeshes`）, 焼き込み（`bakeMaterial`）           |
-| `src/render/`   | クロスフェード（`FadeController`, `FadeMaterials`, `precompileFade`）            |
+| Directory       | Contents                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------- |
+| `src/simplify/` | Simplification. `simplifyCore` / `prepareCore` do not import three.js (they run in workers) |
+| `src/worker/`   | Worker pool and protocol                                                                    |
+| `src/lod/`      | `AutoLod`, `buildLod`                                                                       |
+| `src/hlod/`     | `buildHlod`, `Hlod`, merging (`mergeMeshes`), baking (`bakeMaterial`)                       |
+| `src/render/`   | Cross-fade (`FadeController`, `FadeMaterials`, `precompileFade`)                            |
 
-各部分の詳細:
+Details of each part:
 
-- [簡略化と Worker](./simplification)
-- [画面上の誤差と切り替え距離](./screen-space-error)
-- [HLOD の構築と選択](./hlod)
-- [クロスフェードと影](./cross-fade)
-- [計測結果](./performance)
+- [Simplification and workers](./simplification)
+- [Screen-space error](./screen-space-error)
+- [Building and selecting HLOD](./hlod)
+- [Cross-fade and shadows](./cross-fade)
+- [Performance](./performance)

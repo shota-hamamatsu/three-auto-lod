@@ -16,6 +16,14 @@
     "instancing"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shota-hamamatsu/three-auto-lod.git"
+  },
+  "homepage": "https://shota-hamamatsu.github.io/three-auto-lod/",
+  "bugs": {
+    "url": "https://github.com/shota-hamamatsu/three-auto-lod/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

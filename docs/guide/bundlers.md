@@ -1,22 +1,22 @@
-# バンドラと Worker
+# Bundlers and workers
 
-簡略化は Web Worker で行います。Worker は次の形で作られます。
+Simplification runs in Web Workers. The worker is created like this:
 
 ```ts
 new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' });
 ```
 
-この形は **Vite** と **webpack 5** が解釈し、Worker を別ファイルとしてバンドルします。追加の設定は不要です
-（Vite 8 の dev / build、webpack 5 で確認済み）。
+**Vite** and **webpack 5** understand this form and bundle the worker as a separate file. No extra
+configuration is needed (checked with Vite 8 dev / build and webpack 5).
 
-## Worker プール
+## Worker pool
 
 ```ts
 import { SimplifyWorkerPool } from 'three-auto-lod';
 
 const pool = new SimplifyWorkerPool({
-  size: 4, // 既定: min(4, CPU コア数 - 1)
-  parallelLevelsMinTriangles: 100_000, // これ以上のジオメトリはレベルを複数 Worker で分担
+  size: 4, // default: min(4, CPU cores - 1)
+  parallelLevelsMinTriangles: 100_000, // geometries this large split their levels across workers
 });
 
 await buildLodAsync(a, { pool });
@@ -24,13 +24,13 @@ await buildHlod(b, { pool });
 pool.dispose();
 ```
 
-`pool` を渡さないと、ビルドごとに一時的なプールを作って終わったら破棄します。何度もビルドするなら
-プールを使い回すと Worker の起動コストを省けます。
+Without `pool`, each build creates a temporary pool and disposes it when done. If you build many times,
+reusing a pool saves the cost of starting workers.
 
-## 他のバンドラ・特殊な構成
+## Other bundlers and special setups
 
-`new URL(..., import.meta.url)` を解釈しないバンドラや、Worker を別の場所から配信したい場合は、
-`createWorker` で Worker の作り方を差し替えます。
+For bundlers that do not understand `new URL(..., import.meta.url)`, or to serve the worker from
+somewhere else, replace how the worker is created with `createWorker`.
 
 ```ts
 const pool = new SimplifyWorkerPool({
@@ -38,8 +38,8 @@ const pool = new SimplifyWorkerPool({
 });
 ```
 
-Worker のエントリはパッケージの `three-auto-lod/worker`（`dist/worker/simplify.worker.js`）です
-（three.js を import しないので、Worker のバンドルに three は入りません）。たとえば Vite の `?worker` を使う場合:
+The worker entry is the package's `three-auto-lod/worker` (`dist/worker/simplify.worker.js`)
+(it does not import three.js, so three is not included in the worker bundle). For example, with Vite's `?worker`:
 
 ```ts
 import SimplifyWorker from 'three-auto-lod/worker?worker';
@@ -49,5 +49,5 @@ const pool = new SimplifyWorkerPool({ createWorker: () => new SimplifyWorker() }
 
 ## Node
 
-Node には Web Worker がないので、同期版の `buildLod` を使います（`await initSimplifier()` が必要）。
-HLOD の構築には Worker（または Worker 互換のオブジェクトを返す `createWorker`）が必要です。
+Node has no Web Workers, so use the synchronous `buildLod` (requires `await initSimplifier()`).
+Building an HLOD needs workers (or a `createWorker` that returns a worker-compatible object).

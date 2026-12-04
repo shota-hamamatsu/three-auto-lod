@@ -1,56 +1,57 @@
-# 画面上の誤差と切り替え距離
+# Screen-space error
 
-LoD をいつ切り替えるかは「そのレベルで描いたとき、元の形から **画面上で何 px ずれるか**」で決めます。
+When to switch LoD is decided by **how many pixels on screen** a level would be off from the original shape.
 
-## 距離係数
+## Distance factor
 
-![幾何誤差 e が距離 d で画面上の px に投影される様子](/images/screen-space-error.svg)
+![How a geometric error e at distance d projects to pixels on screen](/images/screen-space-error.en.svg)
 
-_同じ誤差 e でも、遠いほど画面上では小さく見える_
+_The same error e looks smaller on screen the farther away it is_
 
-透視投影で、距離 d にある長さ e の線分は、画面上でおよそ次の長さになります
-（H はビューポートの高さ [px]、fov は縦の視野角）。
+With a perspective projection, a segment of length e at distance d appears roughly this long on screen
+(H is the viewport height in px, fov the vertical field of view).
 
 ```
 px = (e / d) × H / (2 · tan(fov / 2))
 ```
 
-これが `pixelError` 以下になるのは次の距離からです。
+This is `pixelError` or less from the following distance.
 
 ```
 d ≥ e × k,    k = H / (2 · tan(fov / 2) · pixelError)
 ```
 
-`distanceFactor({ fov, viewportHeight, pixelError })` がこの k を返します。
+`distanceFactor({ fov, viewportHeight, pixelError })` returns this k.
 
-## メッシュ LoD の切り替え距離
+## Switch distances of mesh LoD
 
-各レベルの誤差 `levelErrors[i]`（meshoptimizer が返すローカル単位の誤差）から、
-
-```
-levels[i].distance = levelErrors[i] × ワールドスケール × k
-```
-
-を `AutoLod.updateThresholds` / `updateLodThresholds` が設定します。ワールドスケールは
-`matrixWorld.getMaxScaleOnAxis()` です。レベル選択そのものは `THREE.LOD` と同じ（カメラとの距離 / zoom、
-表示中のレベルにだけヒステリシス）です。
-
-`fov`・ビューポートの高さ・`pixelError`・オブジェクトのスケールが変わったら、`updateLodThresholds` を
-呼び直す必要があります。
-
-## HLOD の場合
-
-HLOD では毎フレーム、ノードの境界球の **カメラに最も近い点** までの距離 d を使い、
+From the error of each level, `levelErrors[i]` (the error in local units returned by meshoptimizer),
 
 ```
-誤差 × ワールドスケール × k ≤ d
+levels[i].distance = levelErrors[i] × world scale × k
 ```
 
-を満たす proxy を使います（詳しくは [HLOD の構築と選択](./hlod)）。
+is set by `AutoLod.updateThresholds` / `updateLodThresholds`. The world scale is
+`matrixWorld.getMaxScaleOnAxis()`. Level selection itself is the same as `THREE.LOD` (distance to the camera / zoom,
+with hysteresis only on the displayed level).
 
-## 幾何誤差の限界
+When `fov`, the viewport height, `pixelError` or the object's scale changes, call `updateLodThresholds` again.
 
-meshoptimizer の誤差は幾何的な誤差（頂点の移動量）なので、シェーディングの劣化（面の角張り・法線の変化）は
-過小評価されがちです。見た目の基準として `pixelError` は 1〜2 px 程度から調整してください。
+## HLOD
 
-参考（RTX 4060, 生成サンプル 約 740 万三角形）: LoD なし 約 1.6 ms/frame → あり 約 0.55 ms/frame（22 万三角形）。
+HLOD uses, every frame, the distance d to the **point of the node's bounding sphere closest to the camera**, and
+uses a proxy that satisfies
+
+```
+error × world scale × k ≤ d
+```
+
+(see [Building and selecting HLOD](./hlod) for details).
+
+## Limits of geometric error
+
+meshoptimizer's error is geometric (how far vertices move), so shading degradation (faceting, normal changes)
+tends to be underestimated. As a visual criterion, start tuning `pixelError` at around 1–2 px.
+
+For reference (RTX 4060, generated sample of about 7.4 M triangles): without LoD about 1.6 ms/frame → with LoD about
+0.55 ms/frame (220 K triangles).

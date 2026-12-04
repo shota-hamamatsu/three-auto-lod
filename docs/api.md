@@ -1,77 +1,76 @@
-# API リファレンス
+# API reference
 
-`three-auto-lod` から import できるもの（公開 API）の一覧です。各関数・クラスの詳しい説明は
-型定義（TSDoc）にもあります。
+Everything you can import from `three-auto-lod` (the public API). Each function and class is also
+documented in its type definitions (TSDoc).
 
-## メッシュ LoD
+## Mesh LoD
 
-| 名前                                                    | 説明                                                                                            |
+| Name                                                    | Description                                                                                     |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `buildLodAsync(root, options?)`                         | Worker で簡略化し、メッシュを `AutoLod` に置き換える。`Promise<BuildLodResult>`                 |
-| `buildLod(root, options?)`                              | 同期版（`await initSimplifier()` の後に呼ぶ）                                                   |
-| `updateLodThresholds(root, camera, height, pixelError)` | `root` 以下の全 `AutoLod` / `InstancedLod` / `BatchedLod` の切り替え距離を設定                  |
+| `buildLodAsync(root, options?)`                         | Simplifies in workers and replaces meshes with `AutoLod`. `Promise<BuildLodResult>`             |
+| `buildLod(root, options?)`                              | Synchronous version (call after `await initSimplifier()`)                                       |
+| `updateLodThresholds(root, camera, height, pixelError)` | Sets the switch distances of every `AutoLod` / `InstancedLod` / `BatchedLod` under `root`       |
 | `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`                           |
-| `isAutoLod(object)`                                     | 型ガード                                                                                        |
-| `class InstancedLod extends Object3D`                   | `InstancedMesh` のインスタンスごとの LoD。`source`, `levels`, `getLevelAt(i)`, `setMatrixAt` 等 |
-| `isInstancedLod(object)`                                | 型ガード                                                                                        |
-| `class BatchedLod extends Object3D`                     | `BatchedMesh` のインスタンスごとの LoD。`mesh`, `geometries`, `getLevelAt(id)`                  |
-| `isBatchedLod(object)`                                  | 型ガード                                                                                        |
-| `distanceFactor({ fov, viewportHeight, pixelError })`   | 誤差（ワールド単位）→ 切り替え距離の係数                                                        |
-| `exportLod(result)`                                     | ビルド結果（生成したレベル）を `ArrayBuffer` に保存                                             |
-| `importLod(root, data, options?)`                       | 保存したデータから簡略化せずに LoD を作り直す。`BuildLodResult`                                 |
+| `isAutoLod(object)`                                     | Type guard                                                                                      |
+| `class InstancedLod extends Object3D`                   | Per-instance LoD of an `InstancedMesh`: `source`, `levels`, `getLevelAt(i)`, `setMatrixAt`, ... |
+| `isInstancedLod(object)`                                | Type guard                                                                                      |
+| `class BatchedLod extends Object3D`                     | Per-instance LoD of a `BatchedMesh`: `mesh`, `geometries`, `getLevelAt(id)`                     |
+| `isBatchedLod(object)`                                  | Type guard                                                                                      |
+| `distanceFactor({ fov, viewportHeight, pixelError })`   | Factor from error (world units) to switch distance                                              |
+| `exportLod(result)`                                     | Saves a build result (the generated levels) to an `ArrayBuffer`                                 |
+| `importLod(root, data, options?)`                       | Rebuilds the LoD from saved data without simplifying. `BuildLodResult`                          |
 
-型: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult`（`root`, `lods`, `instancedLods`, `batchedLods`, `stats`）,
-`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions`（`inPlace`, `hysteresis`）,
-`InstancedLodLevel`, `BatchedLodGeometry`
+Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lods`, `instancedLods`, `batchedLods`, `stats`),
+`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions` (`inPlace`, `hysteresis`), `InstancedLodLevel`, `BatchedLodGeometry`
 
 ## HLOD
 
-| 名前                          | 説明                                                                                                                                          |
+| Name                          | Description                                                                                                                                   |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buildHlod(root, options?)`   | HLOD を構築。`Promise<HlodBuildResult>`（`hlod`, `stats`）                                                                                    |
+| `buildHlod(root, options?)`   | Builds an HLOD. `Promise<HlodBuildResult>` (`hlod`, `stats`)                                                                                  |
 | `class Hlod extends Object3D` | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
-| `isHlod(object)`              | 型ガード                                                                                                                                      |
-| `exportHlod(hlod)`            | 階層・誤差・proxy を `ArrayBuffer` に保存                                                                                                     |
-| `importHlod(root, data)`      | 保存したデータから結合・簡略化せずに HLOD を作り直す。`HlodBuildResult`                                                                       |
+| `isHlod(object)`              | Type guard                                                                                                                                    |
+| `exportHlod(hlod)`            | Saves the hierarchy, errors and proxies to an `ArrayBuffer`                                                                                   |
+| `importHlod(root, data)`      | Rebuilds the HLOD from saved data without merging or simplifying. `HlodBuildResult`                                                           |
 
-型: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`
+Types: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`
 
-## 簡略化
+## Simplification
 
-| 名前                                           | 説明                                                                               |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `initSimplifier()`                             | meshoptimizer の初期化（同期 API を使う前に）                                      |
-| `simplifyGeometry(geometry, ratios, options?)` | 1 つのジオメトリを同期で簡略化し、`SimplifiedLevel[]` を返す                       |
-| `isSimplifiable(geometry)`                     | 簡略化できるジオメトリか                                                           |
-| `class SimplifyWorkerPool`                     | Worker プール（`size`, `createWorker`, `parallelLevelsMinTriangles`）。`dispose()` |
-| `createSimplifyWorker()`                       | 既定の Worker 生成関数                                                             |
+| Name                                           | Description                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `initSimplifier()`                             | Initializes meshoptimizer (before using the synchronous API)                    |
+| `simplifyGeometry(geometry, ratios, options?)` | Simplifies one geometry synchronously and returns `SimplifiedLevel[]`           |
+| `isSimplifiable(geometry)`                     | Whether the geometry can be simplified                                          |
+| `class SimplifyWorkerPool`                     | Worker pool (`size`, `createWorker`, `parallelLevelsMinTriangles`). `dispose()` |
+| `createSimplifyWorker()`                       | The default worker factory                                                      |
 
-型: `SimplifyOptions`, `CoreSimplifyOptions`, `PrepareOptions`, `SimplifiedLevel`,
+Types: `SimplifyOptions`, `CoreSimplifyOptions`, `PrepareOptions`, `SimplifiedLevel`,
 `SimplifyWorkerPoolOptions`, `WorkerLike`
 
-## クロスフェード
+## Cross-fade
 
-| 名前                                                | 説明                                                                                |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `precompileFade(renderer, scene, camera, sources?)` | フェード用マテリアル（影用を含む）を事前コンパイル。`Promise<PrecompileFadeResult>` |
-| `fadeMaterialCache`                                 | 共有のフェード用クローンのキャッシュ。マテリアルを変えたら `dispose()`              |
-| `class FadeMaterialCache`                           | キャッシュのクラス                                                                  |
-| `class FadeController`                              | オブジェクトごとの不透明度を管理（独自のオブジェクトをフェードさせる場合）          |
-| `fadeClock`                                         | `now()` が現在時刻（秒）を返す。差し替え可能                                        |
-| `isFadeSource(object)`                              | `fadeObjects()` を持つか                                                            |
+| Name                                                | Description                                                                             |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `precompileFade(renderer, scene, camera, sources?)` | Precompiles the fade materials (including shadow ones). `Promise<PrecompileFadeResult>` |
+| `fadeMaterialCache`                                 | The shared cache of fade clones. Call `dispose()` after changing a material             |
+| `class FadeMaterialCache`                           | The cache class                                                                         |
+| `class FadeController`                              | Tracks per-object opacity (for fading your own objects)                                 |
+| `fadeClock`                                         | `now()` returns the current time in seconds. Replaceable                                |
+| `isFadeSource(object)`                              | Whether the object has `fadeObjects()`                                                  |
 
-型: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`, `FadeMode`, `FadeSpec`, `NodeFadeApplier`
+Types: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`, `FadeMode`, `FadeSpec`, `NodeFadeApplier`
 
-## ユーティリティ
+## Utilities
 
-| 名前                               | 説明                           |
-| ---------------------------------- | ------------------------------ |
-| `countTriangles(root)`             | 階層内のメッシュの三角形数合計 |
-| `countGeometryTriangles(geometry)` | ジオメトリの三角形数           |
+| Name                               | Description                                  |
+| ---------------------------------- | -------------------------------------------- |
+| `countTriangles(root)`             | Total triangle count of the meshes in a tree |
+| `countGeometryTriangles(geometry)` | Triangle count of a geometry                 |
 
-## サブパス
+## Subpaths
 
-| パス                    | 内容                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合）                                                   |
-| `three-auto-lod/webgpu` | `enableWebGPUFade(cache?)`: `WebGPURenderer` でクロスフェードを有効にする（TSL）。`fadeMaskNode(spec)` |
+| Path                    | Contents                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `three-auto-lod/worker` | The worker entry (for a custom `createWorker`)                                                  |
+| `three-auto-lod/webgpu` | `enableWebGPUFade(cache?)`: enables cross-fades on `WebGPURenderer` (TSL). `fadeMaskNode(spec)` |

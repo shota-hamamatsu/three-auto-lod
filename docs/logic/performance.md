@@ -1,146 +1,152 @@
-# 計測結果
+# Performance
 
-いずれも RTX 4060 での参考値です。GPU のクロックなどで 1 フレームの時間は実行ごとに揺れるので、比較は
-**両方を同時に保持して交互に計測** しています。
+All numbers are reference values on an RTX 4060. Frame times vary between runs with GPU clocks and the like, so
+comparisons **keep both variants loaded and measure them alternately**.
 
-## メッシュ LoD
+## Mesh LoD
 
-| 項目                                                           | 結果                                                                            |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| 描画（生成サンプル 約 740 万三角形）                           | LoD なし 約 1.6 ms → あり 約 0.55 ms（22 万三角形）                             |
-| 生成（4 ジオメトリ, 計 83 万三角形）                           | メインスレッド 1.4〜1.8 秒（UI 停止）→ Worker x4 で 0.6〜0.8 秒、Long Task 0 件 |
-| 巨大メッシュの最長 Long Task（420 万三角形, インデックス付き） | 270 ms → 63 ms（準備も Worker に移動）                                          |
-| 同（100 万三角形, 非インデックス）                             | 345 ms → 66 ms                                                                  |
-| 420 万三角形 × 4 レベルのビルド時間                            | 1 Worker 16.4 秒 → レベル並列化 6.1〜6.4 秒                                     |
+| Item                                                        | Result                                                                |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| Rendering (generated sample, about 7.4 M triangles)         | Without LoD about 1.6 ms → with LoD about 0.55 ms (220 K triangles)   |
+| Building (4 geometries, 830 K triangles in total)           | Main thread 1.4–1.8 s (UI frozen) → 4 workers 0.6–0.8 s, 0 Long Tasks |
+| Longest Long Task on a huge mesh (4.2 M triangles, indexed) | 270 ms → 63 ms (preparing moved to the worker)                        |
+| Same (1 M triangles, non-indexed)                           | 345 ms → 66 ms                                                        |
+| Build time of 4.2 M triangles × 4 levels                    | 1 worker 16.4 s → level parallelism 6.1–6.4 s                         |
 
-## HLOD（生成した街 40x40: 5,649 メッシュ, 183 万三角形）
+## HLOD (generated 40x40 city: 5,649 meshes, 1.83 M triangles)
 
-構築: 1,023 proxy を約 0.97 秒（Worker x4）、Long Task 0 件。
+Build: 1,023 proxies in about 0.97 s (4 workers), no Long Task.
 
-結合を Worker に移したことで、メインスレッドでの結合は 400〜440 ms → 18 ms（入力の一覧を作る準備のみ）、
-構築中の最長 Long Task は 61〜80 ms → 0 件になりました（構築時間は 0.90 秒 → 0.97 秒）。
+Moving the merge to the workers took merging on the main thread from 400–440 ms to 18 ms (only preparing the list of
+inputs), and the longest Long Task during the build from 61–80 ms to none (build time 0.90 s → 0.97 s).
 
-カメラが止まっている間は `update` が選択をやり直さないので、`update` の時間はノード数によらずほぼ 0 です。
+While the camera is still, `update` does not redo the selection, so it takes almost no time whatever the node count.
 
-### 描画（update + render + GPU 同期の 1 フレーム）
+### Rendering (one frame of update + render + GPU sync)
 
-HLOD の有無（マテリアル別 group, 焼き込みなし）:
+With and without HLOD (a group per material, no baking):
 
-| 視点     | HLOD なし             | HLOD                 |
-| -------- | --------------------- | -------------------- |
-| 俯瞰     | 11.5 ms / 5,650 calls | 1.3 ms / 129 calls   |
-| 斜め上   | 13.2 ms               | 2.4 ms / 474 calls   |
-| 地上近く | 13.4 ms / 4,003 calls | 7.3 ms / 1,022 calls |
+| View        | Without HLOD          | HLOD                 |
+| ----------- | --------------------- | -------------------- |
+| Top-down    | 11.5 ms / 5,650 calls | 1.3 ms / 129 calls   |
+| Oblique     | 13.2 ms               | 2.4 ms / 474 calls   |
+| Near ground | 13.4 ms / 4,003 calls | 7.3 ms / 1,022 calls |
 
-見た目: HLOD なしとの画素差（RGB 差 > 30）は pixelError 2 で 0.13%、8 でも 0.22%。
+Visual: the pixel difference from no HLOD (RGB difference > 30) is 0.13% at pixelError 2 and 0.22% even at 8.
 
-### 頂点カラー焼き込み
+### Vertex color baking
 
-8 マテリアルを焼き込み。葉の proxy の draw call 合計 2,758 → 512（1 proxy 1 回）。
-同じ条件で交互に計測した 1 フレームの中央値（上の表とは別の計測）:
+8 materials baked. Total draw calls of leaf proxies 2,758 → 512 (one per proxy).
+Median frame time measured alternately under the same conditions (a separate measurement from the table above):
 
-| 視点     | 焼き込みなし          | 焼き込みあり        |
-| -------- | --------------------- | ------------------- |
-| 地上近く | 3.34 ms / 1,022 calls | 2.58 ms / 233 calls |
-| 斜め上   | 2.55 ms / 857         | 1.54 ms / 119       |
-| 俯瞰     | 1.35 ms / 129         | 1.27 ms / 17        |
+| View        | No baking             | Baking              |
+| ----------- | --------------------- | ------------------- |
+| Near ground | 3.34 ms / 1,022 calls | 2.58 ms / 233 calls |
+| Oblique     | 2.55 ms / 857         | 1.54 ms / 119       |
+| Top-down    | 1.35 ms / 129         | 1.27 ms / 17        |
 
-画素差は 0.3〜0.7%（roughness を平均化した分だけ増える）。構築時間・Long Task は変わらず（0.55 秒 / 0 件）。
+Pixel difference 0.3–0.7% (higher by the amount roughness is averaged). Build time and Long Tasks unchanged (0.55 s / 0).
 
-### テクスチャの平均色焼き込み
+### Baking the average texture color
 
-5 種の建物マテリアルのうち 3 種に窓模様のテクスチャを付けた街。葉の draw call 合計 1,291 → 512。
+A city where 3 of 5 building materials have a window texture. Total leaf draw calls 1,291 → 512.
 
-| 視点     | 焼かない            | 平均色で焼く        |
-| -------- | ------------------- | ------------------- |
-| 地上近く | 2.31 ms / 550 calls | 1.58 ms / 233 calls |
-| 斜め上   | 1.89 ms / 430       | 1.25 ms / 120       |
-| 上空     | 1.41 ms / 240       | 1.05 ms / 61        |
+| View        | Not baked           | Baked as average color |
+| ----------- | ------------------- | ---------------------- |
+| Near ground | 2.31 ms / 550 calls | 1.58 ms / 233 calls    |
+| Oblique     | 1.89 ms / 430       | 1.25 ms / 120          |
+| Above       | 1.41 ms / 240       | 1.05 ms / 61           |
 
-見た目: 8x8 / 16x16 画素のブロック平均では HLOD なしとの差 0%（平均色は正しい）が、画素単位では
-斜め上で 20.7%（窓の模様が平板な色になる分。焼かない場合は 1.0%）。これを抑えるのが次の「テクスチャ細部の誤差」です。
+Visual: averaged over 8x8 / 16x16 pixel blocks the difference from no HLOD is 0% (the average color is right), but
+per pixel it is 20.7% in the oblique view (the window pattern becomes a flat color; 1.0% when not baked). The
+"texture detail error" below keeps this down.
 
-### テクスチャ細部の誤差
+### Texture detail error
 
-窓テクスチャ付きの街で、HLOD なしとの画素差と draw call:
+Pixel difference from no HLOD and draw calls in the city with window textures:
 
-| 視点     | テクスチャを焼かない | 焼く・細部誤差なし | 焼く・tol 0.02 | 焼く・tol 0.01 |
-| -------- | -------------------- | ------------------ | -------------- | -------------- |
-| 地上近く | 563 calls / 0.44%    | 239 / 5.9%         | 476 / 0.42%    | 563 / 0.40%    |
-| 斜め上   | 427 / 0.95%          | 120 / 19.1%        | 309 / 2.17%    | 427 / 0.82%    |
-| 上空     | 244 / 0.47%          | 62 / 5.5%          | 94 / 3.48%     | 244 / 0.39%    |
-| 俯瞰     | 65 / 0.48%           | 17 / 0.50%         | 17 / 0.50%     | -              |
+| View        | Textures not baked | Baked, no detail error | Baked, tol 0.02 | Baked, tol 0.01 |
+| ----------- | ------------------ | ---------------------- | --------------- | --------------- |
+| Near ground | 563 calls / 0.44%  | 239 / 5.9%             | 476 / 0.42%     | 563 / 0.40%     |
+| Oblique     | 427 / 0.95%        | 120 / 19.1%            | 309 / 2.17%     | 427 / 0.82%     |
+| Above       | 244 / 0.47%        | 62 / 5.5%              | 94 / 3.48%      | 244 / 0.39%     |
+| Top-down    | 65 / 0.48%         | 17 / 0.50%             | 17 / 0.50%      | -               |
 
-細部誤差ありは常に「焼かない」以下の draw call で、許容値を下げるほど「焼かない」に近づきます。
-最初の実装（proxy 1 種類で誤差に細部を足す）は、焼き込み版が使えない距離で元メッシュまで降りてしまい
-斜め上で 1,426 calls になりました。テクスチャ版を中間段に置くことで解決しています。
+With the detail error, draw calls are always at or below "not baked", and approach "not baked" as the tolerance
+goes down. The first implementation (one kind of proxy, with detail added to the error) went all the way down to
+the originals at distances where the baked version could not be used, reaching 1,426 calls in the oblique view.
+Putting the textured proxy in between solved this.
 
-## クロスフェード
+## Cross-fade
 
-| 項目                                       | 結果                                                                                          |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| 相補性（変化した画素の、半分時点での一致） | 前 50% / 後 50% / どちらでもない 0%                                                           |
-| 影（BasicShadowMap, 影が変わる画素）       | 前 50% / 後 50% / 0%（ディザなしでは前 99% / 後 1%）                                          |
-| 影（glTF ビューア）                        | 前 54% / 後 46% / 0%（ディザなしでは 93.5% / 6.5%）                                           |
-| 影（VSMShadowMap）                         | 消える影の進み具合の中央値: フェード 25 / 50 / 75% で 0 / 0.34 / 0.65（ディザなしでは常に 0） |
+| Item                                                  | Result                                                                                                           |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Complementarity (changed pixels at the halfway point) | Before 50% / after 50% / neither 0%                                                                              |
+| Shadows (BasicShadowMap, pixels whose shadow changes) | Before 50% / after 50% / 0% (without dither: before 99% / after 1%)                                              |
+| Shadows (glTF viewer)                                 | Before 54% / after 46% / 0% (without dither: 93.5% / 6.5%)                                                       |
+| Shadows (VSMShadowMap)                                | Median progress of a disappearing shadow at 25 / 50 / 75% of the fade: 0 / 0.34 / 0.65 (always 0 without dither) |
 
-フェード中は新旧の両方を描くので、draw call が一時的に増えます（例: 地上近くで 476 → 513）。
+Both the old and the new are drawn while fading, so draw calls increase temporarily (for example 476 → 513 near the ground).
 
-### 最初のフェードのフレーム（423 メッシュが一斉にフェードを始める）
+### The first frame of a fade (423 meshes start fading at once)
 
-| 方式                                                   | 時間                                     |
-| ------------------------------------------------------ | ---------------------------------------- |
-| 事前コンパイルなし                                     | 36〜47 ms（プログラムが 3 → 6 に増える） |
-| (メッシュ, マテリアル) ごとのクローン + 事前コンパイル | 約 32 ms                                 |
-| 共有クローン + 事前コンパイル                          | 18〜21 ms（プログラムは増えない）        |
+| Approach                                 | Time                               |
+| ---------------------------------------- | ---------------------------------- |
+| No precompile                            | 36–47 ms (programs go from 3 to 6) |
+| Clones per (mesh, material) + precompile | About 32 ms                        |
+| Shared clones + precompile               | 18–21 ms (no new programs)         |
 
-以降のフレームは 6〜9 ms。共有クローンでは `update` は 0.3 ms です。
-残りは主に初めて描く proxy ジオメトリの GPU 転送で、フェードなし（`fadeDuration` 0）でも同じ切り替えの
-最初のフレームは 7〜13 ms（以降 2〜3 ms）です。
+Later frames take 6–9 ms. With shared clones, `update` takes 0.3 ms.
+What remains is mostly uploading proxy geometries drawn for the first time to the GPU: even without fading
+(`fadeDuration` 0), the first frame of the same switch takes 7–13 ms (2–3 ms afterwards).
 
-事前コンパイル自体は、街で 17 バリアント × 30 = 510 マテリアルを約 0.3 秒、glTF ビューアで 4 バリアント / 120 マテリアルを
-約 0.08 秒（`compileAsync` なので非同期）。影ありでは街で影用の 60 マテリアルが加わります。
+Precompiling itself takes about 0.3 s for 17 variants × 30 = 510 materials in the city, and about 0.08 s for
+4 variants / 120 materials in the glTF viewer (asynchronous, since it uses `compileAsync`). With shadows, the city
+adds 60 shadow materials.
 
-## 保存データからの読み込み
+## Loading saved data
 
-`exportLod` / `exportHlod` で保存したデータを `importLod` / `importHlod` で読み込んだ場合（[保存と中断](/guide/saving)）。
-index・誤差・選択結果はビルドと一致します。
+Data saved with `exportLod` / `exportHlod`, loaded with `importLod` / `importHlod` ([Saving and cancelling](/en/guide/saving)).
+Indices, errors and selections match the build.
 
-| 対象                                      | ビルド               | 保存データから | 保存データ（gzip 後） |
-| ----------------------------------------- | -------------------- | -------------- | --------------------- |
-| メッシュ LoD（生成サンプル, 83 万三角形） | 1.35 秒（Worker x4） | 1 ms           | 8.7 MB                |
-| HLOD（生成した街 40x40）                  | 0.97 秒（Worker x4） | 0.17 秒        | 66 MB                 |
-| HLOD（Sponza）                            | 1.2 秒               | 数 ms          | 11.3 MB               |
+| Target                                       | Build              | From saved data | Saved data (gzipped) |
+| -------------------------------------------- | ------------------ | --------------- | -------------------- |
+| Mesh LoD (generated sample, 830 K triangles) | 1.35 s (4 workers) | 1 ms            | 8.7 MB               |
+| HLOD (generated 40x40 city)                  | 0.97 s (4 workers) | 0.17 s          | 66 MB                |
+| HLOD (Sponza)                                | 1.2 s              | a few ms        | 11.3 MB              |
 
-HLOD の保存データは、proxy の法線・頂点カラーを 8 bit 整数にした（`quantizeProxies`）ことで、街で 99 MB → 66 MB、
-Sponza で 7.3 MB → 4.9 MB になりました。Sponza の 11.3 MB はアトラスのタイル（22 枚 × 256²）を含む大きさです。
+Storing proxy normals and vertex colors as 8-bit integers (`quantizeProxies`) took the HLOD data from 99 MB to 66 MB
+for the city and from 7.3 MB to 4.9 MB for Sponza. Sponza's 11.3 MB includes the atlas tiles (22 × 256²).
 
-## 実モデル（Sponza, glTF Sample Assets）
+## A real model (Sponza, glTF Sample Assets)
 
-103 メッシュ、26 万三角形、テクスチャ付きマテリアル 25 個（1024²、alpha test を含む）。
+103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).
 
-| 項目                      | 結果                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------------------ |
-| メッシュ LoD のビルド     | 57 ジオメトリを 149 ms（40 個は小さすぎてスキップ、6 個は削減不足）                        |
-| メッシュ LoD の画質       | LoD なしとの画素差（RGB 差 > 30）0.07%（pixelError 1）/ 0.51%（2）/ 0.59%（4）             |
-| HLOD のビルド             | 15 ノードを 1.2 秒（テクスチャの解析済みなら 0.7 秒）                                      |
-| HLOD のメインスレッド占有 | テクスチャの解析（平均色・細部・アトラスのタイル）を分割して、最長 Long Task 165 ms → 0 件 |
-| ノード境界の固定          | 48 頂点                                                                                    |
+| Item                      | Result                                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Mesh LoD build            | 57 geometries in 149 ms (40 skipped as too small, 6 not reduced enough)                              |
+| Mesh LoD quality          | Pixel difference from no LoD (RGB difference > 30): 0.07% (pixelError 1) / 0.51% (2) / 0.59% (4)     |
+| HLOD build                | 15 nodes in 1.2 s (0.7 s when the textures are already analysed)                                     |
+| HLOD main-thread blocking | Splitting the texture analysis (average color, detail, atlas tiles): longest Long Task 165 ms → none |
+| Locked node borders       | 48 vertices                                                                                          |
 
-テクスチャの解析は、ブラウザの縮小（sRGB のまま平均）をやめて linear で平均するようにしたため、
-1 枚あたり約 15 ms かかります（25 枚の `map` で約 0.4 秒。roughness / metalness マップは 256 texel で読むので約 4 ms）。
+Texture analysis no longer relies on browser downscaling (which averages sRGB values) and averages in linear space,
+which takes about 15 ms per texture (about 0.4 s for the 25 `map`s; roughness / metalness maps are read at 256 texels,
+about 4 ms each).
 
-テクスチャアトラス（22 枚, 256² タイル）の有無で、HLOD なしとの画素差と描画量（HLOD なしは 26.2 万三角形 / 104 calls）:
+With and without the texture atlas (22 textures, 256² tiles), pixel difference from no HLOD and what is drawn (no
+HLOD: 262 K triangles / 104 calls):
 
-| 視点   | アトラスなし            | アトラスあり            | 画素差（どちらも） |
-| ------ | ----------------------- | ----------------------- | ------------------ |
-| 遠く   | 2.9 万三角形 / 56 calls | 2.9 万三角形 / 13 calls | 0.01% 以下         |
-| 外から | 11.3 万 / 82            | 11.3 万 / 53            | 0.00%              |
-| 斜め上 | 18.9 万 / 90            | 18.9 万 / 74            | 0.00%              |
-| 真上   | 8.9 万 / 72             | 8.9 万 / 39             | 0.01%              |
+| View          | Without atlas             | With atlas                | Pixel difference (both) |
+| ------------- | ------------------------- | ------------------------- | ----------------------- |
+| Far           | 29 K triangles / 56 calls | 29 K triangles / 13 calls | 0.01% or less           |
+| From outside  | 113 K / 82                | 113 K / 53                | 0.00%                   |
+| Oblique above | 189 K / 90                | 189 K / 74                | 0.00%                   |
+| From above    | 89 K / 72                 | 89 K / 39                 | 0.01%                   |
 
-Sponza はテクスチャの細部が大きいので焼き込み版（平均色）はほとんど使われませんが、アトラス版は使われ、
-proxy の draw call は焼き込み版と同じ数（深さ別に 4 / 8 / 11 / 17。テクスチャ版は 25 / 44 / 52 / 62）になります。
+Sponza's textures have large detail, so the baked proxies (average colors) are rarely used, but the atlas proxies are,
+with as many draw calls as the baked ones (4 / 8 / 11 / 17 per depth, against 25 / 44 / 52 / 62 for the textured ones).
 
-ルートの proxy を真上から見たときの明るさ（元メッシュに対する比）は、roughness / metalness マップを焼き込みに
-反映する前は 0.23（金属として描かれて真っ暗）、反映後は焼き込み版 0.98、アトラス版 0.95 です。
+The brightness of the root proxy seen from above (relative to the originals) was 0.23 before roughness / metalness
+maps were taken into account (drawn as metal, nearly black), and is 0.98 for the baked proxy and 0.95 for the atlas
+proxy after.

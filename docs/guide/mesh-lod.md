@@ -1,20 +1,20 @@
-# メッシュ LoD
+# Mesh LoD
 
-階層内の対象メッシュを、元メッシュ（レベル 0）と簡略化メッシュ（レベル 1〜）を持つ `AutoLod` に置き換えます。
-`AutoLod` は `THREE.LOD` のサブクラスで、レンダラが毎フレーム `update` を呼ぶので、置き換えた後は
-普通に `renderer.render` するだけです。
+Replaces the target meshes in a tree with `AutoLod`, which holds the original mesh (level 0) and simplified
+meshes (levels 1 and up). `AutoLod` is a subclass of `THREE.LOD` and the renderer calls its `update` every
+frame, so after replacing you just call `renderer.render` as usual.
 
-![表示中のレベルで色分けした glTF ビューア](/images/lod-levels.jpg)
+![A glTF viewer colored by the displayed level](/images/lod-levels.jpg)
 
-_表示中のレベルで色分け（L0 緑 → L1 黄 → L2 橙 → L3 赤 → L4 紫）。近いものは細かく、遠いものは粗くなる
-（分かりやすくするため pixelError を小さくしている）_
+_Colored by displayed level (L0 green → L1 yellow → L2 orange → L3 red → L4 purple). Near objects are detailed,
+far ones coarse (pixelError is set low to make this visible)_
 
-## 流れ
+## Flow
 
 ```ts
 import { buildLodAsync, SimplifyWorkerPool, updateLodThresholds } from 'three-auto-lod';
 
-const pool = new SimplifyWorkerPool(); // 複数回ビルドするなら使い回す
+const pool = new SimplifyWorkerPool(); // reuse it if you build more than once
 
 const { root, lods, stats } = await buildLodAsync(gltf.scene, {
   pool,
@@ -25,122 +25,123 @@ scene.add(root);
 updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 
 window.addEventListener('resize', () => {
-  // ビューポートの高さ・fov が変わったら距離を計算し直す
+  // Recompute the distances when the viewport height or fov changes
   updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 });
 
-// 使い終わったら
+// When done
 pool.dispose();
 ```
 
-- 既定では入力の **clone** に対して置き換えます（入力は変更しません）。`inPlace: true` で入力をそのまま書き換えます。
-- 同じジオメトリを共有するメッシュは 1 回だけ簡略化します。
-- 簡略化後のジオメトリは **元の頂点属性を共有し、index だけが新しい** ので、追加のメモリは index 分だけです。
+- By default it replaces meshes in a **clone** of the input (the input is not modified). `inPlace: true` modifies the input directly.
+- Meshes that share a geometry are simplified only once.
+- Simplified geometries **share the original vertex attributes and only have a new index**, so the extra memory is just the index.
 
-## オプション（`BuildLodOptions`）
+## Options (`BuildLodOptions`)
 
-| オプション     | 既定値                   | 説明                                                                           |
-| -------------- | ------------------------ | ------------------------------------------------------------------------------ |
-| `ratios`       | `[0.5, 0.25, 0.1, 0.03]` | 各レベルの目標三角形比率（元に対する割合、詳細 → 粗い順）                      |
-| `minTriangles` | `256`                    | これより三角形が少ないメッシュは対象外                                         |
-| `minReduction` | `0.8`                    | 前のレベルの 80% 以下に減らないレベルは捨てる                                  |
-| `hysteresis`   | `0.1`                    | `THREE.LOD` のヒステリシス（切り替え境界でのちらつき防止）                     |
-| `inPlace`      | `false`                  | 入力を直接書き換える                                                           |
-| `instances`    | `true`                   | `InstancedMesh` / `BatchedMesh` もインスタンスごとの LoD にする                |
-| `maxError`     | `Infinity`               | 簡略化の誤差上限（ローカル単位）                                               |
-| `lockBorder`   | `false`                  | 開いた境界の頂点を動かさない                                                   |
-| `prune`        | `true`                   | 誤差以下の小さな孤立部分を消す                                                 |
-| `normalWeight` | `0.5`                    | 法線の差を誤差にどれだけ含めるか                                               |
-| `colorWeight`  | `1`                      | 頂点カラーの差を誤差にどれだけ含めるか                                         |
-| `pool`         | 一時プール               | （async のみ）使う `SimplifyWorkerPool`                                        |
-| `onProgress`   | -                        | （async のみ）ジオメトリ 1 つ簡略化するごとに呼ばれる                          |
-| `signal`       | -                        | （async のみ）`AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)） |
+| Option         | Default                  | Description                                                                                              |
+| -------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `ratios`       | `[0.5, 0.25, 0.1, 0.03]` | Target triangle ratio of each level (relative to the original, fine → coarse)                            |
+| `minTriangles` | `256`                    | Meshes with fewer triangles are skipped                                                                  |
+| `minReduction` | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less                                    |
+| `hysteresis`   | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)                                        |
+| `inPlace`      | `false`                  | Modify the input directly                                                                                |
+| `instances`    | `true`                   | Also turn `InstancedMesh` / `BatchedMesh` into per-instance LoD                                          |
+| `maxError`     | `Infinity`               | Upper limit of the simplification error (local units)                                                    |
+| `lockBorder`   | `false`                  | Do not move vertices on open borders                                                                     |
+| `prune`        | `true`                   | Remove small isolated parts below the error                                                              |
+| `normalWeight` | `0.5`                    | How much normal differences count toward the error                                                       |
+| `colorWeight`  | `1`                      | How much vertex color differences count toward the error                                                 |
+| `pool`         | temporary pool           | (async only) The `SimplifyWorkerPool` to use                                                             |
+| `onProgress`   | -                        | (async only) Called after each geometry is simplified                                                    |
+| `signal`       | -                        | (async only) An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build)) |
 
-## 対象外のメッシュ
+## Skipped meshes
 
-次のメッシュはそのまま残し、`stats.skipped` に理由ごとの件数を記録します。
+The following meshes are left as they are, and `stats.skipped` counts them by reason.
 
-| 理由          | 内容                                            |
-| ------------- | ----------------------------------------------- |
-| `skinned`     | `SkinnedMesh`（ボーン変形で簡略化が壊れやすい） |
-| `instanced`   | `InstancedMesh`（`instances: false` のとき）    |
-| `batched`     | `BatchedMesh`（`instances: false` のとき）      |
-| `morph`       | モーフターゲットを持つ                          |
-| `unsupported` | position がない等                               |
-| `small`       | 三角形数が `minTriangles` 未満                  |
-| `noReduction` | 簡略化してもほとんど減らなかった                |
+| Reason        | Description                                                   |
+| ------------- | ------------------------------------------------------------- |
+| `skinned`     | `SkinnedMesh` (bone deformation breaks simplification easily) |
+| `instanced`   | `InstancedMesh` (with `instances: false`)                     |
+| `batched`     | `BatchedMesh` (with `instances: false`)                       |
+| `morph`       | Has morph targets                                             |
+| `unsupported` | No position, etc.                                             |
+| `small`       | Fewer triangles than `minTriangles`                           |
+| `noReduction` | Simplification barely reduced it                              |
 
-`BatchedMesh` は、ジオメトリを削除した跡がある・マテリアルが配列のときも `unsupported` になります。
+A `BatchedMesh` with deleted geometries or a material array is also `unsupported`.
 
-## InstancedMesh と BatchedMesh
+## InstancedMesh and BatchedMesh
 
-`InstancedMesh` と `BatchedMesh` は、**インスタンスごとにレベルを選ぶ** LoD に置き換えます
-（`instances: false` で従来どおり対象外にできます）。ジオメトリはメッシュと同じく簡略化し、
-レベルの選び方（距離 / zoom、ヒステリシス、`pixelError` からの距離）も `AutoLod` と同じです。
-インスタンスの拡大率も考慮します。
+`InstancedMesh` and `BatchedMesh` are replaced with LoD objects that **choose the level per
+instance** (`instances: false` skips them as before). Their geometries are simplified like those
+of meshes, and the level is chosen the same way as in `AutoLod` (distance / zoom, hysteresis,
+distances from `pixelError`), taking the instance's scale into account.
 
 ```ts
 const { root, lods, instancedLods, batchedLods } = await buildLodAsync(gltf.scene, { pool });
-updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // 3 種類とも設定される
+updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // sets all three kinds
 ```
 
-| 元              | 置き換え後     | 描画                                                                               | フェード                 |
-| --------------- | -------------- | ---------------------------------------------------------------------------------- | ------------------------ |
-| `InstancedMesh` | `InstancedLod` | レベルごとの `InstancedMesh`（そのレベルを表示中のインスタンスだけを持つ）         | インスタンスごとにディザ |
-| `BatchedMesh`   | `BatchedLod`   | 1 つの新しい `BatchedMesh`。インスタンスのジオメトリ ID をレベルのものに切り替える | なし（即時に切り替え）   |
+| Original        | Replaced with  | Drawing                                                                             | Fade                  |
+| --------------- | -------------- | ----------------------------------------------------------------------------------- | --------------------- |
+| `InstancedMesh` | `InstancedLod` | One `InstancedMesh` per level, holding the instances that currently show that level | Dithered per instance |
+| `BatchedMesh`   | `BatchedLod`   | One new `BatchedMesh`; each instance's geometry id is switched to the level's       | None (instant)        |
 
 ### `InstancedLod`
 
-- 元の `InstancedMesh` は `lod.source` に残ります（描画はしない）。インスタンスの行列・色は `source` が持ち、
-  レベルの `InstancedMesh` には毎フレーム、変化があったときだけ書き写します。
-- インスタンスを動かすときは `lod.setMatrixAt(i, matrix)` / `lod.setColorAt(i, color)` を使うか、
-  `source` を直接変えて `needsUpdate = true` にします。
-- `lod.getLevelAt(i)`（インスタンス i のレベル）、`lod.isFading` / `lod.fadingCount`、`lod.fadeDuration`。
-- レベルのマテリアルを変えるときは `lod.levels[i].material` に入れます（`levels[i].object.material` は
-  フェード中にクローンへ差し替わるため）。
-- レイキャストは元のインスタンス（レベル 0 の形状）に対して行い、`instanceId` は元のインデックスです。
-- フェード中は、切り替え中のインスタンスが新旧 2 つのレベルに入り、インスタンスごとの属性（`lodFade`）で
-  ディザの割合を決めます。新旧は画素単位で相補的です（[クロスフェード](./cross-fade)）。
+- The original `InstancedMesh` is kept as `lod.source` (not drawn). It holds the instance matrices
+  and colors, which are copied to the level meshes when something changed.
+- Move instances with `lod.setMatrixAt(i, matrix)` / `lod.setColorAt(i, color)`, or change
+  `source` directly and set `needsUpdate = true`.
+- `lod.getLevelAt(i)` (level of instance i), `lod.isFading` / `lod.fadingCount`, `lod.fadeDuration`.
+- To change a level's material, assign `lod.levels[i].material` (`levels[i].object.material` is
+  swapped for fade clones while instances fade).
+- Raycasting tests the original instances (level 0 shape); `instanceId` is the original index.
+- During a fade, a switching instance is in both levels, and a per-instance attribute (`lodFade`)
+  sets its dither; the two levels cover complementary pixels ([Cross-fade](./cross-fade)).
 
 ### `BatchedLod`
 
-- `lod.mesh` が新しい `BatchedMesh` です。元のジオメトリ（同じ ID）の後にレベルのジオメトリを足し、
-  インスタンスの ID・行列・色・表示状態は元と同じです。`lod.mesh` は元の `BatchedMesh` と同じように使えます
-  （インスタンスの追加・移動・削除。`setGeometryIdAt` には元のジオメトリ ID を渡せます）。
-- レベルのジオメトリは使う頂点だけに詰めて追加するので、`BatchedMesh` の頂点バッファはレベルの分だけ大きくなります。
-- `lod.getLevelAt(instanceId)`、`lod.geometries[geometryId]`（各レベルのジオメトリ ID と誤差）。
-- 切り替えは即時です（`BatchedMesh` にはインスタンスごとの値を渡す手段がないため、フェードしません）。
+- `lod.mesh` is the new `BatchedMesh`. It holds the original geometries (same ids) followed by
+  the levels; instance ids, matrices, colors and visibility are the original ones. Use `lod.mesh`
+  like the original `BatchedMesh` (add, move and delete instances; `setGeometryIdAt` accepts the
+  original geometry ids).
+- Levels are compacted to the vertices they use, so the batch's vertex buffer grows by the levels.
+- `lod.getLevelAt(instanceId)`, `lod.geometries[geometryId]` (geometry ids and errors of the levels).
+- Switches are instant (a `BatchedMesh` has no way to pass a per-instance fade value).
 
-## 統計（`BuildLodStats`）
+## Statistics (`BuildLodStats`)
 
-- `meshes` / `lodMeshes`: 見つかったメッシュ数 / LoD にした数（`AutoLod` / `InstancedLod` / `BatchedLod`）
-- `simplifiedGeometries`: 簡略化した（重複を除いた）ジオメトリ数
-- `originalTriangles` / `levelTriangles[i]`: 全体をレベル i で描いたときの三角形数
-  （`InstancedMesh` / `BatchedMesh` は全インスタンス分）
-- `buildTimeMs`: ビルドにかかった時間
+- `meshes` / `lodMeshes`: meshes found / meshes turned into LoD (`AutoLod` / `InstancedLod` / `BatchedLod`)
+- `simplifiedGeometries`: geometries simplified (without duplicates)
+- `originalTriangles` / `levelTriangles[i]`: triangle count when everything is drawn at level i
+  (all instances of `InstancedMesh` / `BatchedMesh`)
+- `buildTimeMs`: time the build took
 
-## `AutoLod` を直接使う
+## Using `AutoLod` directly
 
 ```ts
-lod.fadeDuration = 0.25; // クロスフェード時間（秒）。0 で即時
-lod.isFading; // フェード中か
-lod.getCurrentLevel(); // 選択中のレベル
-lod.levelErrors; // 各レベルの誤差（ローカル単位）
+lod.fadeDuration = 0.25; // cross-fade duration (seconds). 0 switches instantly
+lod.isFading; // whether it is fading
+lod.getCurrentLevel(); // the selected level
+lod.levelErrors; // error of each level (local units)
 lod.updateThresholds({ fov: 50, viewportHeight: 800, pixelError: 2 });
 ```
 
-## 同期版（Node・テスト用）
+## Synchronous version (Node, tests)
 
 ```ts
 import { buildLod, initSimplifier } from 'three-auto-lod';
 
-await initSimplifier(); // meshoptimizer の WASM を初期化
+await initSimplifier(); // initialize meshoptimizer's WASM
 const { root } = buildLod(object);
 ```
 
-同期版と Worker 版は同じ計画・適用コードを使うので、結果は一致します。
+The synchronous and worker versions share the same planning and applying code, so their results match.
 
-## pixelError の目安
+## Choosing pixelError
 
-meshoptimizer の誤差は **幾何的な誤差** なので、シェーディングの変化（面の角張り）は過小評価されがちです。
-まずは 1〜2 px から調整してください。仕組みは [画面上の誤差と切り替え距離](/logic/screen-space-error) を参照。
+meshoptimizer's error is a **geometric error**, so shading changes (faceted surfaces) tend to be underestimated.
+Start tuning at 1–2 px. See [Screen-space error](/en/logic/screen-space-error) for how it works.

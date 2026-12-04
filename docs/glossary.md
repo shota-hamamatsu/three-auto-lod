@@ -1,69 +1,69 @@
-# 用語集
+# Glossary
 
-このドキュメントとコードで使う用語です。
+Terms used in this documentation and in the code.
 
-## LoD・誤差
+## LoD and error
 
-| 用語                        | 意味                                                                                                                                           |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| LoD（Level of Detail）      | 距離に応じて細かさの違う形状を切り替える手法。このライブラリではメッシュ単位の離散 LoD（`AutoLod`）を指す                                      |
-| レベル                      | LoD の 1 段。レベル 0 が元のメッシュ、数字が大きいほど粗い                                                                                     |
-| 幾何誤差（geometric error） | 簡略化した形状が元からどれだけずれているか。meshoptimizer が返す値で、**ローカル座標の単位**（`levelErrors`, `HlodNode.error`）                |
-| 画面上の誤差 / `pixelError` | 幾何誤差を画面に投影したときの大きさ（px）。これが `pixelError` 以下になる距離から粗いレベルを使う                                             |
-| 距離係数 k                  | `distanceFactor()` の値。幾何誤差 × k が「その誤差が `pixelError` px に見える距離」（[画面上の誤差と切り替え距離](/logic/screen-space-error)） |
-| ヒステリシス                | 切り替え距離付近でレベルが行き来しないように、表示中のレベルにだけ持たせる余裕（`THREE.LOD` の `hysteresis`）                                  |
-| 比率（ratio）               | メッシュ LoD の各レベルの目標三角形数（元に対する割合, `ratios`）                                                                              |
+| Term                              | Meaning                                                                                                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| LoD (Level of Detail)             | Switching between shapes of different detail by distance. In this library, discrete per-mesh LoD (`AutoLod`)                                                             |
+| Level                             | One step of an LoD. Level 0 is the original mesh; higher numbers are coarser                                                                                             |
+| Geometric error                   | How far a simplified shape deviates from the original. The value meshoptimizer returns, **in local units** (`levelErrors`, `HlodNode.error`)                             |
+| Screen-space error / `pixelError` | The size of the geometric error projected on screen (px). A coarser level is used from the distance where this drops to `pixelError` or below                            |
+| Distance factor k                 | The value of `distanceFactor()`. Geometric error × k is the distance at which that error appears as `pixelError` px ([Screen-space error](/en/logic/screen-space-error)) |
+| Hysteresis                        | Extra margin given only to the displayed level so that levels do not flip back and forth near a switch distance (`hysteresis` of `THREE.LOD`)                            |
+| Ratio                             | The target triangle count of each mesh LoD level, relative to the original (`ratios`)                                                                                    |
 
-## 簡略化・Worker
+## Simplification and workers
 
-| 用語              | 意味                                                                                                           |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- |
-| 簡略化            | 三角形を減らすこと。meshoptimizer の `simplifyWithAttributes` を使う                                           |
-| 準備（prepare）   | three.js の属性を簡略化の入力（プレーンな typed array）にする処理。デコード・溶接・group の分割                |
-| 溶接（weld）      | 非インデックスジオメトリで、全属性がビット単位で一致する頂点を 1 つにまとめること                              |
-| range / group     | ジオメトリの material group。簡略化は group（range）ごとに行い、group 間で共有される頂点はロックする           |
-| Prune             | 誤差以下の小さな孤立部分を丸ごと消す meshoptimizer のオプション（`prune`）                                     |
-| Worker プール     | 簡略化を行う Web Worker の集まり（`SimplifyWorkerPool`）                                                       |
-| レベル並列化      | 大きなジオメトリのレベルを複数の Worker で分担すること                                                         |
-| preparer / helper | レベル並列化で、準備をして配列を配る Worker（preparer）と、受け取って一部のレベルを簡略化する Worker（helper） |
-| Long Task         | 50 ms を超えてメインスレッドを占有したタスク（Long Tasks API）。UI が止まる時間の指標                          |
+| Term              | Meaning                                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Simplification    | Reducing triangles, with meshoptimizer's `simplifyWithAttributes`                                                                                          |
+| Prepare           | Turning three.js attributes into simplifier input (plain typed arrays): decoding, welding, splitting groups                                                |
+| Weld              | In a non-indexed geometry, merging vertices whose attributes are all bitwise equal                                                                         |
+| Range / group     | A material group of a geometry. Simplification runs per group (range), and vertices shared between groups are locked                                       |
+| Prune             | The meshoptimizer option that removes small isolated parts below the error entirely (`prune`)                                                              |
+| Worker pool       | The set of Web Workers that simplify (`SimplifyWorkerPool`)                                                                                                |
+| Level parallelism | Splitting the levels of a large geometry across several workers                                                                                            |
+| Preparer / helper | In level parallelism, the worker that prepares and distributes the arrays (preparer), and the workers that receive them and simplify some levels (helpers) |
+| Long Task         | A task that occupies the main thread for more than 50 ms (Long Tasks API). A measure of how long the UI freezes                                            |
 
 ## HLOD
 
-| 用語                                   | 意味                                                                                                               |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| HLOD（Hierarchical LoD）               | 空間を階層に分け、遠くの領域をまとめた代理メッシュで描く手法（`Hlod`）                                             |
-| ノード / 葉                            | HLOD の木の要素（`HlodNode`）。葉は元メッシュを持つ末端のノード                                                    |
-| 元メッシュ（original）                 | 入力メッシュの clone。葉ノードが持ち、近くで表示される                                                             |
-| proxy（代理メッシュ）                  | ノード以下を結合して簡略化した 1 つのメッシュ                                                                      |
-| テクスチャ版 proxy（`proxy`）          | テクスチャ付き・焼けないマテリアルを自分の group に残した proxy。誤差は幾何誤差のみ                                |
-| 焼き込み版 proxy（`bakedProxy`）       | テクスチャも平均色で焼き、焼けるもの全部を 1 draw call にした proxy。誤差は `bakedError`                           |
-| アトラス版 proxy（`atlasProxy`）       | アトラスに入ったテクスチャも含めて 1 draw call にした proxy。誤差は `atlasError`                                   |
-| 焼き込み（bake）                       | マテリアルの色（テクスチャは平均色）を頂点カラーに書き込み、共有マテリアル `hlod-baked` 1 つで描けるようにすること |
-| テクスチャアトラス                     | 複数のテクスチャを縮小して 1 枚に並べたテクスチャ。各テクスチャの区画をタイルと呼ぶ（`textureAtlas`）              |
-| 境界の固定（`lockNodeBorders`）        | 別のノードのメッシュと接する境界の頂点を、proxy の簡略化で動かさないこと。隣の proxy との隙間を防ぐ                |
-| 量子化（`quantizeProxies`）            | proxy の法線・頂点カラーを 8 bit 整数で持つこと（メモリと保存データを減らす）                                      |
-| 誤差予算（`proxyErrorRatio`）          | proxy をどこまで簡略化するかの上限。ノードの境界球の半径に対する割合                                               |
-| テクスチャ細部の誤差（`textureError`） | 焼き込みで失われるテクスチャの細部を、ワールド単位の誤差として見積もったもの                                       |
-| contrast                               | テクスチャの「平均色との差」（texel ごとの RGB 最大差の RMS, linear）。`textureDetailTolerance` と比べる           |
-| UV スケール                            | UV 1 あたりのワールド長。テクスチャの細部のサイズをワールド単位に直すのに使う                                      |
-| 視錐台カリング                         | カメラの視野外のノードを丸ごと描かないこと（`frustumCulling`）                                                     |
+| Term                                  | Meaning                                                                                                                                         |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| HLOD (Hierarchical LoD)               | Partitioning space into a hierarchy and drawing distant regions with merged proxy meshes (`Hlod`)                                               |
+| Node / leaf                           | An element of the HLOD tree (`HlodNode`). Leaves are the terminal nodes that hold the original meshes                                           |
+| Original                              | A clone of an input mesh. Held by leaf nodes and shown up close                                                                                 |
+| Proxy                                 | One mesh made by merging and simplifying everything under a node                                                                                |
+| Textured proxy (`proxy`)              | A proxy that keeps textured and unbakeable materials in their own groups. Its error is the geometric error only                                 |
+| Baked proxy (`bakedProxy`)            | A proxy that also bakes textures as their average color, drawing everything bakeable in one draw call. Its error is `bakedError`                |
+| Atlas proxy (`atlasProxy`)            | A proxy that draws everything bakeable, including the textures in the atlas, in one draw call. Its error is `atlasError`                        |
+| Bake                                  | Writing a material's color (the average color for textures) into vertex colors so that one shared `hlod-baked` material can draw it             |
+| Texture atlas                         | One texture holding several shrunk textures side by side; the area of each is a tile (`textureAtlas`)                                           |
+| Border locking (`lockNodeBorders`)    | Keeping border vertices where meshes of different nodes meet fixed when simplifying proxies, so that neighboring proxies join without gaps      |
+| Quantization (`quantizeProxies`)      | Storing proxy normals and vertex colors as 8-bit integers (less memory and smaller saved data)                                                  |
+| Error budget (`proxyErrorRatio`)      | How far a proxy may be simplified, relative to the radius of the node's bounding sphere                                                         |
+| Texture detail error (`textureError`) | An estimate, in world units, of the texture detail lost by baking                                                                               |
+| Contrast                              | How much a texture differs from its average color (RMS of the per-texel maximum RGB difference, linear). Compared with `textureDetailTolerance` |
+| UV scale                              | World length per UV unit. Used to convert the size of texture detail into world units                                                           |
+| Frustum culling                       | Skipping whole nodes outside the camera's view (`frustumCulling`)                                                                               |
 
-## クロスフェード
+## Cross-fade
 
-| 用語                       | 意味                                                                                                                        |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| クロスフェード             | 切り替えの前後を `fadeDuration` 秒かけて混ぜること                                                                          |
-| ポッピング                 | LoD の切り替えの瞬間に形が飛んで見えること。クロスフェードで目立たなくする                                                  |
-| スクリーンドア / ディザ    | 画面座標のノイズと閾値で画素ごとに描く・描かないを決め、透過を表現する方法。不透明のまま描ける                              |
-| 相補的                     | 同じ進捗でフェードインするものとフェードアウトするものが、どの画素でもちょうど一方だけ描かれること                          |
-| interleaved gradient noise | ディザに使う画面座標のノイズ関数                                                                                            |
-| フェード用クローン         | ディザを注入したマテリアルのコピー。元マテリアルごと・不透明度の段階ごとに作り、全メッシュで共有する（`fadeMaterialCache`） |
-| インスタンスごとの LoD     | `InstancedMesh` / `BatchedMesh` の各インスタンスが距離に応じて別々のレベルを使うこと（`InstancedLod` / `BatchedLod`）       |
-| `lodFade`                  | `InstancedLod` のフェードでインスタンスごとの不透明度と向きを渡す属性                                                       |
-| `maskNode`                 | WebGPU（TSL）のノードマテリアルで fragment を捨てる条件。WebGPU のフェードはこれでディザする（`enableWebGPUFade`）          |
-| 量子化 / `FADE_STEPS`      | 不透明度を 16 段階に丸めること。段階ごとにクローンを持つ                                                                    |
-| 事前コンパイル             | フェード用クローンのシェーダを、最初のフェードより前にコンパイルしておくこと（`precompileFade`）                            |
-| バリアント                 | 事前コンパイルの単位。(元マテリアル, 頂点レイアウト) の組                                                                   |
-| シャドウパス               | シャドウマップに深度を描く描画。フェード中はディザ入りの depth / distance マテリアルで描く                                  |
-| VSM                        | Variance Shadow Map（`VSMShadowMap`）。深度をぼかして影の濃さを求める方式。フェード中の影は濃さが連続的に変わる             |
+| Term                        | Meaning                                                                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Cross-fade                  | Blending the before and after of a switch over `fadeDuration` seconds                                                                 |
+| Popping                     | The visible jump of a shape at the moment an LoD switches. Cross-fading hides it                                                      |
+| Screen door / dither        | Expressing transparency by drawing or skipping each pixel based on screen-space noise and a threshold. Drawing stays opaque           |
+| Complementary               | Something fading in and something fading out at the same progress draw exactly one of the two at every pixel                          |
+| Interleaved gradient noise  | The screen-space noise function used for the dither                                                                                   |
+| Fade clone                  | A copy of a material with the dither injected. One per original material and opacity step, shared by all meshes (`fadeMaterialCache`) |
+| Per-instance LoD            | Each instance of an `InstancedMesh` / `BatchedMesh` uses its own level by distance (`InstancedLod` / `BatchedLod`)                    |
+| `lodFade`                   | The attribute that passes per-instance opacity and direction in `InstancedLod` fades                                                  |
+| `maskNode`                  | The condition for discarding fragments in WebGPU (TSL) node materials. WebGPU fades dither with it (`enableWebGPUFade`)               |
+| Quantization / `FADE_STEPS` | Rounding opacity to 16 steps. Each step has its own clone                                                                             |
+| Precompile                  | Compiling the shaders of the fade clones before the first fade (`precompileFade`)                                                     |
+| Variant                     | The unit of precompiling: a pair of (original material, vertex layout)                                                                |
+| Shadow pass                 | Rendering depth into a shadow map. While fading, it uses depth / distance materials with the dither                                   |
+| VSM                         | Variance Shadow Map (`VSMShadowMap`). Blurs depth to compute shadow intensity. While fading, shadows change intensity continuously    |

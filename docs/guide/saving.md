@@ -1,15 +1,16 @@
-# 保存と中断
+# Saving and cancelling
 
-## ビルド結果の保存
+## Saving build results
 
-簡略化や HLOD の構築は、読み込むたびに数百 ms〜数秒かかります。一度ビルドした結果を保存しておけば、
-次からは **簡略化せずに** 作り直せます（Worker も meshoptimizer の初期化も不要）。
+Simplifying and building an HLOD take hundreds of milliseconds to seconds on every load. Save the
+result of a build once, and rebuild from it next time **without simplifying** (no workers, no
+meshoptimizer initialization).
 
 ```ts
 import { buildLodAsync, exportLod, importLod } from 'three-auto-lod';
 
 const gltf = await loader.loadAsync(url);
-const saved = await loadFromCache(url); // 自前のキャッシュ（下の例）
+const saved = await loadFromCache(url); // your own cache (example below)
 
 const result = saved ? importLod(gltf.scene, saved) : await buildLodAsync(gltf.scene, { pool });
 if (!saved) await saveToCache(url, exportLod(result));
@@ -18,7 +19,7 @@ scene.add(result.root);
 updateLodThresholds(result.root, camera, renderer.domElement.clientHeight, 2);
 ```
 
-HLOD も同じです。
+HLOD works the same way.
 
 ```ts
 import { buildHlod, exportHlod, importHlod } from 'three-auto-lod';
@@ -27,20 +28,23 @@ const { hlod } = saved ? importHlod(cityRoot, saved) : await buildHlod(cityRoot,
 if (!saved) await saveToCache(key, exportHlod(hlod));
 ```
 
-- 保存データ（`ArrayBuffer`）には **ビルドで生成したものだけ** が入ります。
-  - メッシュ LoD: 各レベルの index と誤差（非インデックスのジオメトリは溶接後の頂点も）
-  - HLOD: 階層・誤差・proxy のメッシュ
-  - 元のモデルやマテリアル、テクスチャは入らないので、モデルは普段どおり読み込み、保存データと一緒に渡してください。
-- 読み込み時はメッシュを走査順に対応付け、頂点数・三角形数で照合します。モデルが違うと例外を投げるので、
-  キャッシュのキーにはモデルの URL や更新日時・バージョンを含め、例外のときはビルドし直してください。
-- オプション（`ratios` など）はビルド時の値が保存データに入ります。違う設定で使いたいときはビルドし直します。
-  `importLod` で変えられるのは `inPlace` と `hysteresis` だけです。
-- 結果は `buildLodAsync` / `buildHlod` と同じです（テストで index・誤差・選択結果が一致することを確認しています）。
-- `importLod` / `importHlod` は同期で、メインスレッドで動きます（コピーはせず、データの配列をそのまま使います）。
+- The saved data (an `ArrayBuffer`) holds **only what the build generated**.
+  - Mesh LoD: the index and error of each level (plus the welded vertices of non-indexed geometries)
+  - HLOD: the hierarchy, errors and proxy meshes
+  - The original model, materials and textures are not included: load the model as usual and pass it together with the data.
+- On import, meshes are matched in traversal order and checked by vertex and triangle counts. A
+  different model throws, so include the model's URL and a date or version in the cache key, and
+  build again when it throws.
+- Options (`ratios` and so on) are saved with the data. To use other settings, build again.
+  `importLod` only lets you change `inPlace` and `hysteresis`.
+- The result is the same as with `buildLodAsync` / `buildHlod` (tests check that indices, errors
+  and selections match).
+- `importLod` / `importHlod` are synchronous and run on the main thread (they do not copy; the
+  arrays of the data are used as they are).
 
-### 保存先
+### Where to store it
 
-ブラウザでは IndexedDB に `ArrayBuffer` をそのまま入れられます。
+In the browser, IndexedDB stores an `ArrayBuffer` as it is.
 
 ```ts
 function openDb(): Promise<IDBDatabase> {
@@ -72,21 +76,22 @@ async function loadFromCache(key: string): Promise<ArrayBuffer | undefined> {
 }
 ```
 
-ビルド時（Node やビルドスクリプト）に作ってモデルの隣に置き、`fetch` で読む使い方もできます。
+You can also create the data ahead of time (in Node or a build script), put it next to the model
+and load it with `fetch`.
 
-### データの大きさ
+### Size
 
-保存データの大きさは、生成したもの（GPU に置くバッファ）とほぼ同じです。
+The saved data is about as large as what was generated (the buffers on the GPU).
 
-| 対象                                      | 保存データ | gzip 後 |
-| ----------------------------------------- | ---------- | ------- |
-| メッシュ LoD（生成サンプル, 83 万三角形） | 8.7 MB     | -       |
-| HLOD（生成した街 40x40, 5,649 メッシュ）  | 99 MB      | 17.8 MB |
-| HLOD（Sponza, 103 メッシュ）              | 7.3 MB     | -       |
+| Target                                       | Saved data | gzipped |
+| -------------------------------------------- | ---------- | ------- |
+| Mesh LoD (generated sample, 830 K triangles) | 8.7 MB     | -       |
+| HLOD (generated 40x40 city, 5,649 meshes)    | 99 MB      | 17.8 MB |
+| HLOD (Sponza, 103 meshes)                    | 7.3 MB     | -       |
 
-HLOD の proxy は頂点属性（位置・法線・UV・焼き込み色）を Float32 で持つので大きくなりますが、よく圧縮できます。
-ネットワーク越しに配る場合はサーバの gzip / brotli 圧縮を有効にするか、ブラウザの `CompressionStream` で
-圧縮して保存してください。
+HLOD proxies keep their vertex attributes (position, normal, UV, baked color) as Float32, so they
+are large, but they compress well. When serving the data over the network, enable gzip / brotli
+on the server, or compress it with the browser's `CompressionStream` before storing it.
 
 ```ts
 const gzip = (data: ArrayBuffer) =>
@@ -97,21 +102,21 @@ const gunzip = (data: ArrayBuffer) =>
   ).arrayBuffer();
 ```
 
-### 形式の互換性
+### Compatibility
 
-保存データの先頭には形式のバージョンが入っています。ライブラリの更新で形式が変わると、古いデータは例外になります
-（0.x の間はマイナーバージョンで変わることがあります）。そのときはビルドし直して保存し直してください。
+The data starts with a format version. When an update of the library changes the format, old data
+throws (during 0.x this can happen in a minor version). Build again and save it again in that case.
 
-## ビルドの中断
+## Cancelling a build
 
-`buildLodAsync` と `buildHlod` は `signal`（`AbortSignal`）で中断できます。別のモデルを開いたときなど、
-作りかけのビルドを止めるのに使います。
+`buildLodAsync` and `buildHlod` can be cancelled with `signal` (an `AbortSignal`), for example to
+stop a build in progress when another model is opened.
 
 ```ts
 let controller: AbortController | null = null;
 
 async function open(url: string) {
-  controller?.abort(); // 前のビルドを止める
+  controller?.abort(); // stop the previous build
   const current = new AbortController();
   controller = current;
   const gltf = await loader.loadAsync(url);
@@ -119,13 +124,14 @@ async function open(url: string) {
     const { root } = await buildLodAsync(gltf.scene, { pool, signal: current.signal });
     scene.add(root);
   } catch (error) {
-    if (current.signal.aborted) return; // 中断された
+    if (current.signal.aborted) return; // cancelled
     throw error;
   }
 }
 ```
 
-- 中断すると Promise は `signal.reason`（既定では `AbortError` の `DOMException`）で reject されます。
-- 待ち行列のジョブは取り除き、実行中のジョブはその Worker を終了します（次のジョブで新しい Worker が作られます）。
-  共有の `SimplifyWorkerPool` は中断の後もそのまま使えます。
-- 入力は変更されません（`inPlace: true` でも、置き換えは全レベルがそろってから行うため）。
+- When aborted, the promise rejects with `signal.reason` (by default a `DOMException` named `AbortError`).
+- Queued jobs are removed, and running jobs have their workers terminated (new workers are created
+  for the next jobs). A shared `SimplifyWorkerPool` stays usable after an abort.
+- The input is not modified (even with `inPlace: true`, since meshes are only replaced once all
+  levels are ready).
