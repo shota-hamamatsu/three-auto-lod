@@ -12,8 +12,10 @@ import { buildLodAsync, exportLod, importLod } from 'three-auto-lod';
 const gltf = await loader.loadAsync(url);
 const saved = await loadFromCache(url); // your own cache (example below)
 
-const result = saved ? importLod(gltf.scene, saved) : await buildLodAsync(gltf.scene, { pool });
-if (!saved) await saveToCache(url, exportLod(result));
+const result = saved
+  ? await importLod(gltf.scene, saved)
+  : await buildLodAsync(gltf.scene, { pool });
+if (!saved) await saveToCache(url, await exportLod(result));
 
 scene.add(result.root);
 updateLodThresholds(result.root, camera, renderer.domElement.clientHeight, 2);
@@ -24,8 +26,8 @@ HLOD works the same way.
 ```ts
 import { buildHlod, exportHlod, importHlod } from 'three-auto-lod';
 
-const { hlod } = saved ? importHlod(cityRoot, saved) : await buildHlod(cityRoot, { pool });
-if (!saved) await saveToCache(key, exportHlod(hlod));
+const { hlod } = saved ? await importHlod(cityRoot, saved) : await buildHlod(cityRoot, { pool });
+if (!saved) await saveToCache(key, await exportHlod(hlod));
 ```
 
 - The saved data (an `ArrayBuffer`) holds **only what the build generated**.
@@ -38,9 +40,13 @@ if (!saved) await saveToCache(key, exportHlod(hlod));
 - Options (`ratios` and so on) are saved with the data. To use other settings, build again.
   `importLod` only lets you change `inPlace` and `hysteresis`.
 - The result is the same as with `buildLodAsync` / `buildHlod` (tests check that indices, errors
-  and selections match).
-- `importLod` / `importHlod` are synchronous and run on the main thread (they do not copy; the
-  arrays of the data are used as they are).
+  and selections match). Mesh LoD data is lossless. HLOD proxy positions and UVs are stored with a
+  precision far below the proxy error ([Saved data format](/logic/saved-data)), so they differ
+  very slightly from the built ones.
+- All four functions return a `Promise` and accept `{ signal }` (an `AbortSignal`, see
+  [Cancelling a build](#cancelling-a-build)). The data is compressed and decompressed on the main
+  thread in short slices that yield to the event loop, so they do not block rendering or input
+  (100x100 city, 35,299 meshes: `importHlod` takes 1.1 s with no Long Task). No worker is needed.
 
 ### Where to store it
 
@@ -81,17 +87,18 @@ and load it with `fetch`.
 
 ### Size
 
-The saved data is about as large as what was generated (the buffers on the GPU).
+Vertices and indices are compressed with the meshoptimizer codecs
+([Saved data format](/logic/saved-data)).
 
 | Target                                       | Saved data | gzipped |
 | -------------------------------------------- | ---------- | ------- |
-| Mesh LoD (generated sample, 830 K triangles) | 8.7 MB     | -       |
-| HLOD (generated 40x40 city, 5,649 meshes)    | 99 MB      | 17.8 MB |
-| HLOD (Sponza, 103 meshes)                    | 7.3 MB     | -       |
+| Mesh LoD (generated sample, 830 K triangles) | 3.0 MB     | 1.4 MB  |
+| HLOD (generated 40x40 city, 5,649 meshes)    | 15.5 MB    | 6.2 MB  |
+| HLOD (generated 100x100 city, 35,299 meshes) | 108 MB     | 44 MB   |
+| HLOD (Sponza, 103 meshes, with the atlas)    | 4.3 MB     | 3.5 MB  |
 
-HLOD proxies keep their vertex attributes (position, normal, UV, baked color) as Float32, so they
-are large, but they compress well. When serving the data over the network, enable gzip / brotli
-on the server, or compress it with the browser's `CompressionStream` before storing it.
+The data still compresses with gzip / brotli. When serving it over the network, enable them on the
+server, or compress it with the browser's `CompressionStream` before storing it.
 
 ```ts
 const gzip = (data: ArrayBuffer) =>
@@ -104,13 +111,21 @@ const gunzip = (data: ArrayBuffer) =>
 
 ### Compatibility
 
-The data starts with a format version. When an update of the library changes the format, old data
-throws (during 0.x this can happen in a minor version). Build again and save it again in that case.
+The data starts with a format version (currently 3). When an update of the library changes the
+format, importing old data rejects (during 0.x this can happen in a minor version). Build again and
+save it again in that case, for example:
+
+```ts
+const result =
+  (await importLod(gltf.scene, saved).catch(() => undefined)) ?? // old or other data
+  (await buildLodAsync(gltf.scene, { pool }));
+```
 
 ## Cancelling a build
 
-`buildLodAsync` and `buildHlod` can be cancelled with `signal` (an `AbortSignal`), for example to
-stop a build in progress when another model is opened.
+`buildLodAsync` and `buildHlod` (and `importLod` / `importHlod` / `exportLod` / `exportHlod`) can be
+cancelled with `signal` (an `AbortSignal`), for example to stop a build in progress when another model
+is opened.
 
 ```ts
 let controller: AbortController | null = null;

@@ -107,16 +107,27 @@ adds 60 shadow materials.
 ## Loading saved data
 
 Data saved with `exportLod` / `exportHlod`, loaded with `importLod` / `importHlod` ([Saving and cancelling](/guide/saving)).
-Indices, errors and selections match the build.
+Indices, errors and selections match the build (HLOD proxy positions and UVs are stored on a grid finer than the
+error, see [Saved data format](/logic/saved-data)).
 
-| Target                                       | Build              | From saved data | Saved data (gzipped) |
-| -------------------------------------------- | ------------------ | --------------- | -------------------- |
-| Mesh LoD (generated sample, 830 K triangles) | 1.35 s (4 workers) | 1 ms            | 8.7 MB               |
-| HLOD (generated 40x40 city)                  | 0.97 s (4 workers) | 0.17 s          | 66 MB                |
-| HLOD (Sponza)                                | 1.2 s              | a few ms        | 11.3 MB              |
+| Target                                       | Build              | From saved data | Saved data | gzipped |
+| -------------------------------------------- | ------------------ | --------------- | ---------- | ------- |
+| Mesh LoD (generated sample, 830 K triangles) | 1.35 s (4 workers) | 12 ms           | 3.0 MB     | 1.4 MB  |
+| HLOD (generated 40x40 city)                  | 0.97 s (4 workers) | 0.18 s          | 15.5 MB    | 6.2 MB  |
+| HLOD (Sponza, with the atlas)                | 1.2 s              | 15 ms           | 4.3 MB     | 3.5 MB  |
 
-Storing proxy normals and vertex colors as 8-bit integers (`quantizeProxies`) took the HLOD data from 99 MB to 66 MB
-for the city and from 7.3 MB to 4.9 MB for Sponza. Sponza's 11.3 MB includes the atlas tiles (22 × 256²).
+Compressing the data (format version 3) and making the import asynchronous, before → after (`examples/hlod`,
+render loop paused while measuring, Long Tasks API, 3 runs each):
+
+| City                    | Saved data       | gzipped         | `exportHlod`                          | `importHlod`         | Longest Long Task of the import |
+| ----------------------- | ---------------- | --------------- | ------------------------------------- | -------------------- | ------------------------------- |
+| 40x40 (5,649 meshes)    | 75.0 → 15.5 MB   | 15.5 → 6.2 MB   | 39 ms → 0.72 s (no Long Task)         | 54–60 ms → 0.18 s    | 59 ms → none                    |
+| 100x100 (35,299 meshes) | 511.2 → 108.4 MB | 101.3 → 43.9 MB | 0.24 s → 4.7 s (longest task ≤ 53 ms) | 0.31–0.49 s → 1.15 s | 494 ms → ≤ 51 ms (mostly none)  |
+
+The import used to be one synchronous task; it now yields every few milliseconds, so nothing blocks for long, but it
+takes longer in total (about half of it is decompressing). Exporting is slower because encoding runs at about
+240 MB/s; it runs once after a build, in the background of the page. Earlier, storing proxy normals and vertex colors
+as 8-bit integers (`quantizeProxies`) had taken the city from 99 MB to 66 MB (75 MB with the atlas added later).
 
 ## A real model (Sponza, glTF Sample Assets)
 
@@ -165,13 +176,13 @@ Mesh LoD on ABeautifulGame (3 x 3 copies): 8 geometries in 329 ms (4 workers), n
 
 ## Very large scene (generated 100x100 city: 35,299 meshes, 11.5 M triangles)
 
-| Item                               | Result                                                                                           |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Build                              | 8,191 nodes in 6.1 s (4 workers)                                                                 |
-| Longest Long Task during the build | 435 ms → 50 ms (splitting, cloning the originals and border locking now yield to the event loop) |
-| Saved data / `exportHlod`          | 511 MB / 0.2 s                                                                                   |
-| `importHlod`                       | 0.42 s (synchronous)                                                                             |
-| `update` while the camera moves    | 0.2–0.3 ms (8,191 nodes; 40x40 city: 0.1 ms)                                                     |
+| Item                               | Result                                                                                             |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Build                              | 8,191 nodes in 6.1 s (4 workers)                                                                   |
+| Longest Long Task during the build | 435 ms → 50 ms (splitting, cloning the originals and border locking now yield to the event loop)   |
+| Saved data / `exportHlod`          | 511 MB → 108 MB (gzipped 44 MB) / 4.7 s in short tasks ([Loading saved data](#loading-saved-data)) |
+| `importHlod`                       | 0.42 s synchronous → 1.15 s in short tasks (longest Long Task 494 → ≤ 51 ms)                       |
+| `update` while the camera moves    | 0.2–0.3 ms (8,191 nodes; 40x40 city: 0.1 ms)                                                       |
 
 Rendering (one frame of update + render + GPU sync, median, measured alternately; canvas 2060 x 1674):
 

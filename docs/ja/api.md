@@ -17,24 +17,24 @@
 | `class BatchedLod extends Object3D`                     | `BatchedMesh` のインスタンスごとの LoD。`mesh`, `geometries`, `getLevelAt(id)`                                    |
 | `isBatchedLod(object)`                                  | 型ガード                                                                                                          |
 | `distanceFactor({ fov, viewportHeight, pixelError })`   | 誤差（ワールド単位）→ 切り替え距離の係数                                                                          |
-| `exportLod(result)`                                     | ビルド結果（生成したレベル）を `ArrayBuffer` に保存                                                               |
-| `importLod(root, data, options?)`                       | 保存したデータから簡略化せずに LoD を作り直す。`BuildLodResult`                                                   |
+| `exportLod(result, options?)`                           | ビルド結果（生成したレベル）を圧縮して保存。`Promise<ArrayBuffer>`                                                |
+| `importLod(root, data, options?)`                       | 保存したデータから簡略化せずに LoD を作り直す。`Promise<BuildLodResult>`                                          |
 
 型: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult`（`root`, `lods`, `instancedLods`, `batchedLods`, `stats`）,
-`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions`（`inPlace`, `hysteresis`）,
+`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ExportLodOptions`（`signal`）, `ImportLodOptions`（`inPlace`, `hysteresis`, `signal`）,
 `InstancedLodLevel`, `BatchedLodGeometry`
 
 ## HLOD
 
-| 名前                          | 説明                                                                                                                                          |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buildHlod(root, options?)`   | HLOD を構築。`Promise<HlodBuildResult>`（`hlod`, `stats`）                                                                                    |
-| `class Hlod extends Object3D` | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
-| `isHlod(object)`              | 型ガード                                                                                                                                      |
-| `exportHlod(hlod)`            | 階層・誤差・proxy を `ArrayBuffer` に保存                                                                                                     |
-| `importHlod(root, data)`      | 保存したデータから結合・簡略化せずに HLOD を作り直す。`HlodBuildResult`                                                                       |
+| 名前                               | 説明                                                                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buildHlod(root, options?)`        | HLOD を構築。`Promise<HlodBuildResult>`（`hlod`, `stats`）                                                                                    |
+| `class Hlod extends Object3D`      | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
+| `isHlod(object)`                   | 型ガード                                                                                                                                      |
+| `exportHlod(hlod, options?)`       | 階層・誤差・proxy を圧縮して保存。`Promise<ArrayBuffer>`                                                                                      |
+| `importHlod(root, data, options?)` | 保存したデータから結合・簡略化せずに HLOD を作り直す。`Promise<HlodBuildResult>`                                                              |
 
-型: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`
+型: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`, `HlodDataOptions`（`signal`）
 
 ## 簡略化
 

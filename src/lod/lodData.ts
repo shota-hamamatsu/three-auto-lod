@@ -6,6 +6,7 @@ import {
   type AttributeData,
 } from '../io/attributes.js';
 import { ContainerReader, ContainerWriter, type ArrayRef } from '../io/container.js';
+import { createSlicer } from '../utils/slicer.js';
 import {
   createWeldedSource,
   levelGeometry,
@@ -41,7 +42,15 @@ interface LevelData {
   groups: [number, number, number][];
 }
 
+/** Options of {@link exportLod}. */
+export interface ExportLodOptions {
+  /** Aborts the export: the promise rejects with `signal.reason`. */
+  signal?: AbortSignal;
+}
+
 export interface ImportLodOptions {
+  /** Aborts the import: the promise rejects with `signal.reason`. */
+  signal?: AbortSignal;
   /**
    * Modify `root` in place instead of working on a clone.
    * @default false
@@ -62,8 +71,15 @@ export interface ImportLodOptions {
  * of non-indexed geometries), not the model itself: load the model as usual and pass both
  * to {@link importLod}. Store it in IndexedDB or next to the model file to skip the
  * simplification on the next load.
+ *
+ * Indices and vertices are compressed losslessly with the meshoptimizer codecs; the work is
+ * split into short tasks on the main thread.
  */
-export function exportLod(result: BuildLodResult): ArrayBuffer {
+export async function exportLod(
+  result: BuildLodResult,
+  options: ExportLodOptions = {},
+): Promise<ArrayBuffer> {
+  options.signal?.throwIfAborted();
   const record = lodRecords.get(result);
   if (!record) {
     throw new Error('exportLod expects the result of buildLod, buildLodAsync or importLod.');
@@ -84,7 +100,7 @@ export function exportLod(result: BuildLodResult): ArrayBuffer {
       };
     }),
   };
-  return writer.finish(KIND, body);
+  return writer.finish(KIND, body, createSlicer(options.signal));
 }
 
 /**
@@ -93,14 +109,19 @@ export function exportLod(result: BuildLodResult): ArrayBuffer {
  * `root` must be the same model the data was built from (meshes are matched in traversal
  * order and checked by vertex and triangle count; a mismatch throws). Like `buildLod`,
  * it works on a clone unless `inPlace` is set. Call `updateLodThresholds()` afterwards.
- * Needs no worker and no `initSimplifier()`.
+ * Needs no worker and no `initSimplifier()`: the data is decompressed on the main thread in
+ * short tasks.
  */
-export function importLod(
+export async function importLod(
   root: Object3D,
   data: ArrayBuffer | ArrayBufferView,
   options: ImportLodOptions = {},
-): BuildLodResult {
-  const reader = new ContainerReader<LodBody>(data, KIND);
+): Promise<BuildLodResult> {
+  const signal = options.signal;
+  signal?.throwIfAborted();
+  const slice = createSlicer(signal);
+  const reader = await ContainerReader.open<LodBody>(data, KIND);
+  signal?.throwIfAborted();
   const body = reader.body;
   const plan = createPlan(root, {
     ratios: body.ratios,
@@ -117,7 +138,7 @@ export function importLod(
     );
   }
   const levels = new Map<BufferGeometry, SimplifiedLevel[]>();
-  geometries.forEach(([geometry, triangles], i) => {
+  for (const [i, [geometry, triangles]] of geometries.entries()) {
     const saved = body.geometries[i] as GeometryData;
     const vertexCount = geometry.getAttribute('position').count;
     if (saved.vertexCount !== vertexCount || saved.triangles !== triangles) {
@@ -141,7 +162,8 @@ export function importLod(
         triangleCount: level.triangleCount,
       })),
     );
-  });
+    await slice();
+  }
   return applyPlan(plan, levels);
 }
 
@@ -151,7 +173,7 @@ function writeLevel(writer: ContainerWriter, level: SimplifiedLevel): LevelData 
   return {
     error: level.error,
     triangleCount: level.triangleCount,
-    index: writer.add(index.array),
+    index: writer.add(index.array, 'index'),
     groups: level.geometry.groups.map((g) => [g.start, g.count, g.materialIndex ?? 0]),
   };
 }

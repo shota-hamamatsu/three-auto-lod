@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Breaking:** `exportLod`, `importLod`, `exportHlod` and `importHlod` are asynchronous and
+  return a `Promise` (`await` them). They accept `{ signal }` (an `AbortSignal`) to cancel them
+  (`ExportLodOptions`, `HlodDataOptions`; `ImportLodOptions.signal`). Importing no longer blocks
+  the main thread: the 100x100 city (35,299 meshes) took one 0.3–0.5 s task, it now takes
+  1.15 s in short tasks (longest Long Task 494 → ≤ 51 ms).
+- **Breaking:** the saved data format version is 3; data saved by 0.1.0 (version 2) is rejected
+  (build again). Vertices and indices are compressed with the meshoptimizer codecs, and HLOD
+  proxy positions and UVs are quantized to a grid far finer than the proxy error. Saved data of
+  the generated 100x100 city: 511 → 108 MB (gzipped 101 → 44 MB); 40x40 city: 75 → 15.5 MB;
+  Sponza: 11.3 → 4.3 MB; mesh LoD sample: 8.7 → 3.0 MB. Mesh LoD data stays lossless.
 - Fixes for three r170 (the oldest supported release), now tested in CI together with the latest
   three: `AutoLod.dispose()` and `Hlod.dispose()` threw (`Object3D.dispose` does not exist in
   r170), `buildLod` lost the instance colors of a `BatchedMesh` (r170's `BatchedMesh.copy`

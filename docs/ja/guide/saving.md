@@ -11,8 +11,10 @@ import { buildLodAsync, exportLod, importLod } from 'three-auto-lod';
 const gltf = await loader.loadAsync(url);
 const saved = await loadFromCache(url); // 自前のキャッシュ（下の例）
 
-const result = saved ? importLod(gltf.scene, saved) : await buildLodAsync(gltf.scene, { pool });
-if (!saved) await saveToCache(url, exportLod(result));
+const result = saved
+  ? await importLod(gltf.scene, saved)
+  : await buildLodAsync(gltf.scene, { pool });
+if (!saved) await saveToCache(url, await exportLod(result));
 
 scene.add(result.root);
 updateLodThresholds(result.root, camera, renderer.domElement.clientHeight, 2);
@@ -23,8 +25,8 @@ HLOD も同じです。
 ```ts
 import { buildHlod, exportHlod, importHlod } from 'three-auto-lod';
 
-const { hlod } = saved ? importHlod(cityRoot, saved) : await buildHlod(cityRoot, { pool });
-if (!saved) await saveToCache(key, exportHlod(hlod));
+const { hlod } = saved ? await importHlod(cityRoot, saved) : await buildHlod(cityRoot, { pool });
+if (!saved) await saveToCache(key, await exportHlod(hlod));
 ```
 
 - 保存データ（`ArrayBuffer`）には **ビルドで生成したものだけ** が入ります。
@@ -36,7 +38,11 @@ if (!saved) await saveToCache(key, exportHlod(hlod));
 - オプション（`ratios` など）はビルド時の値が保存データに入ります。違う設定で使いたいときはビルドし直します。
   `importLod` で変えられるのは `inPlace` と `hysteresis` だけです。
 - 結果は `buildLodAsync` / `buildHlod` と同じです（テストで index・誤差・選択結果が一致することを確認しています）。
-- `importLod` / `importHlod` は同期で、メインスレッドで動きます（コピーはせず、データの配列をそのまま使います）。
+  メッシュ LoD のデータは可逆です。HLOD の proxy の位置と UV は proxy の誤差よりずっと細かい精度で保存する
+  （[保存データの形式](/ja/logic/saved-data)）ので、ビルド直後とはごくわずかに違います。
+- 4 つの関数はどれも `Promise` を返し、`{ signal }`（`AbortSignal`、[ビルドの中断](#ビルドの中断)）を受け取ります。
+  圧縮・展開はメインスレッドで、イベントループに譲りながら短く区切って行うので、描画や入力を止めません
+  （100x100 の街, 35,299 メッシュ: `importHlod` は 1.1 秒、Long Task なし）。Worker は不要です。
 
 ### 保存先
 
@@ -76,17 +82,17 @@ async function loadFromCache(key: string): Promise<ArrayBuffer | undefined> {
 
 ### データの大きさ
 
-保存データの大きさは、生成したもの（GPU に置くバッファ）とほぼ同じです。
+頂点と index は meshoptimizer のコーデックで圧縮しています（[保存データの形式](/ja/logic/saved-data)）。
 
-| 対象                                      | 保存データ | gzip 後 |
-| ----------------------------------------- | ---------- | ------- |
-| メッシュ LoD（生成サンプル, 83 万三角形） | 8.7 MB     | -       |
-| HLOD（生成した街 40x40, 5,649 メッシュ）  | 99 MB      | 17.8 MB |
-| HLOD（Sponza, 103 メッシュ）              | 7.3 MB     | -       |
+| 対象                                        | 保存データ | gzip 後 |
+| ------------------------------------------- | ---------- | ------- |
+| メッシュ LoD（生成サンプル, 83 万三角形）   | 3.0 MB     | 1.4 MB  |
+| HLOD（生成した街 40x40, 5,649 メッシュ）    | 15.5 MB    | 6.2 MB  |
+| HLOD（生成した街 100x100, 35,299 メッシュ） | 108 MB     | 44 MB   |
+| HLOD（Sponza, 103 メッシュ, アトラスあり）  | 4.3 MB     | 3.5 MB  |
 
-HLOD の proxy は頂点属性（位置・法線・UV・焼き込み色）を Float32 で持つので大きくなりますが、よく圧縮できます。
-ネットワーク越しに配る場合はサーバの gzip / brotli 圧縮を有効にするか、ブラウザの `CompressionStream` で
-圧縮して保存してください。
+gzip / brotli でさらに小さくなります。ネットワーク越しに配る場合はサーバの圧縮を有効にするか、
+ブラウザの `CompressionStream` で圧縮して保存してください。
 
 ```ts
 const gzip = (data: ArrayBuffer) =>
@@ -99,12 +105,20 @@ const gunzip = (data: ArrayBuffer) =>
 
 ### 形式の互換性
 
-保存データの先頭には形式のバージョンが入っています。ライブラリの更新で形式が変わると、古いデータは例外になります
-（0.x の間はマイナーバージョンで変わることがあります）。そのときはビルドし直して保存し直してください。
+保存データの先頭には形式のバージョン（現在 3）が入っています。ライブラリの更新で形式が変わると、古いデータの
+読み込みは reject されます（0.x の間はマイナーバージョンで変わることがあります）。そのときはビルドし直して
+保存し直してください。たとえば:
+
+```ts
+const result =
+  (await importLod(gltf.scene, saved).catch(() => undefined)) ?? // 古いデータ・別のデータ
+  (await buildLodAsync(gltf.scene, { pool }));
+```
 
 ## ビルドの中断
 
-`buildLodAsync` と `buildHlod` は `signal`（`AbortSignal`）で中断できます。別のモデルを開いたときなど、
+`buildLodAsync` と `buildHlod`（と `importLod` / `importHlod` / `exportLod` / `exportHlod`）は
+`signal`（`AbortSignal`）で中断できます。別のモデルを開いたときなど、
 作りかけのビルドを止めるのに使います。
 
 ```ts

@@ -154,7 +154,7 @@ describe('BatchedLod', () => {
     const pool = new SimplifyWorkerPool({ createWorker: () => new FakeWorker(), size: 2 });
     const async = await buildLodAsync(createRoot(), { ratios: [0.25], pool });
     pool.dispose();
-    const imported = importLod(createRoot(), exportLod(sync));
+    const imported = await importLod(createRoot(), await exportLod(sync));
     const indexOf = (lod: BatchedLod): number[] => [...lod.mesh.geometry.getIndex()!.array];
     expect(indexOf(async.batchedLods[0]!)).toEqual(indexOf(sync.batchedLods[0]!));
     expect(indexOf(imported.batchedLods[0]!)).toEqual(indexOf(sync.batchedLods[0]!));

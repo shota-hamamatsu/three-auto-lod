@@ -118,17 +118,19 @@ Building takes time on every load. Save the result once and rebuild from it with
 ```ts
 import { exportLod, importLod, exportHlod, importHlod } from 'three-auto-lod';
 
-const data = exportLod(await buildLodAsync(gltf.scene, { pool })); // ArrayBuffer
+const data = await exportLod(await buildLodAsync(gltf.scene, { pool })); // ArrayBuffer
 // Next time (same model): no workers, no simplification
-const { root } = importLod(gltf.scene, data);
+const { root } = await importLod(gltf.scene, data);
 
-const hlodData = exportHlod(hlod);
-const { hlod: restored } = importHlod(cityRoot, hlodData);
+const hlodData = await exportHlod(hlod);
+const { hlod: restored } = await importHlod(cityRoot, hlodData);
 ```
 
 The data holds only what the build generated (indices, errors, proxy meshes), not the model:
-load the model as usual and pass both. Store it in IndexedDB or next to the model (it compresses
-well, e.g. with gzip). Both async builds take a `signal` (`AbortSignal`) to cancel them.
+load the model as usual and pass both. Vertices and indices are compressed with meshoptimizer
+(the generated 100x100 city: 108 MB, 44 MB gzipped), and importing runs in short slices on the main
+thread (no Long Task). Store it in IndexedDB or next to the model. The async builds and the import /
+export functions take a `signal` (`AbortSignal`) to cancel them.
 
 ## HLOD
 
@@ -181,8 +183,9 @@ explicit time.
   color space are not put in the atlas. Baked proxies lose per-material roughness / metalness and
   texture detail (controlled by `textureDetailTolerance`).
 - On WebGPU, `precompileFade` does not handle shadow materials.
-- `InstancedLod` does not cull instances one by one, and `importHlod` runs synchronously (about
-  0.4 s for 35,000 meshes).
+- Saved HLOD data stores proxy positions and UVs with less precision than when built (far below
+  the proxy error), and importing a very large HLOD takes about 1 s in total (35,000 meshes, in
+  short tasks).
 - `BatchedLod` switches without a cross-fade; `InstancedMesh` / `BatchedMesh` are not part of HLOD.
 - `InstancedLod` draws off-screen instances unless `frustumCulling` is on, and with it on they
   cast no shadows (culling uses the rendering camera).

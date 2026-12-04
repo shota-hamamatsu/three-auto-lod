@@ -235,10 +235,21 @@ async function rebuild(): Promise<void> {
   blocking.totalMs = 0;
 
   let result: BuildLodResult;
+  let imported = false;
   try {
-    result = cached
-      ? importLod(input, cached)
-      : params.useWorker
+    const saved = cached
+      ? await importLod(input, cached, { signal: abort.signal }).catch((error: unknown) => {
+          if (abort.signal.aborted) throw error;
+          // E.g. data saved by an older version of the library: build again.
+          console.warn('Could not read the saved LoD data; building again', error);
+          buildMode = params.useWorker ? `on worker x${pool.size}` : 'on main thread';
+          return undefined;
+        })
+      : undefined;
+    imported = saved !== undefined;
+    result =
+      saved ??
+      (params.useWorker
         ? await buildLodAsync(input, {
             ...options,
             pool,
@@ -247,7 +258,7 @@ async function rebuild(): Promise<void> {
               if (generation === buildGeneration) setStatus(`Building LoD ... ${done}/${total}`);
             },
           })
-        : buildLod(input, options);
+        : buildLod(input, options));
   } catch (error) {
     // Superseded by a newer build.
     if (abort.signal.aborted) return;
@@ -264,10 +275,12 @@ async function rebuild(): Promise<void> {
     return;
   }
 
-  if (params.cacheData && !cached) {
-    void saveData(cacheKey, exportLod(result)).catch((error: unknown) => {
-      console.warn('Could not save the LoD data', error);
-    });
+  if (params.cacheData && !imported) {
+    void exportLod(result)
+      .then((data) => saveData(cacheKey, data))
+      .catch((error: unknown) => {
+        console.warn('Could not save the LoD data', error);
+      });
   }
 
   disposeLodGeometries(lodRoot);
