@@ -17,23 +17,23 @@ documented in its type definitions (TSDoc).
 | `class BatchedLod extends Object3D`                     | Per-instance LoD of a `BatchedMesh`: `mesh`, `geometries`, `getLevelAt(id)`                                       |
 | `isBatchedLod(object)`                                  | Type guard                                                                                                        |
 | `distanceFactor({ fov, viewportHeight, pixelError })`   | Factor from error (world units) to switch distance                                                                |
-| `exportLod(result)`                                     | Saves a build result (the generated levels) to an `ArrayBuffer`                                                   |
-| `importLod(root, data, options?)`                       | Rebuilds the LoD from saved data without simplifying. `BuildLodResult`                                            |
+| `exportLod(result, options?)`                           | Saves a build result (the generated levels), compressed. `Promise<ArrayBuffer>`                                   |
+| `importLod(root, data, options?)`                       | Rebuilds the LoD from saved data without simplifying. `Promise<BuildLodResult>`                                   |
 
 Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lods`, `instancedLods`, `batchedLods`, `stats`),
-`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ImportLodOptions` (`inPlace`, `hysteresis`), `InstancedLodLevel`, `BatchedLodGeometry`
+`BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ExportLodOptions` (`signal`), `ImportLodOptions` (`inPlace`, `hysteresis`, `signal`), `InstancedLodLevel`, `BatchedLodGeometry`
 
 ## HLOD
 
-| Name                          | Description                                                                                                                                   |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buildHlod(root, options?)`   | Builds an HLOD. `Promise<HlodBuildResult>` (`hlod`, `stats`)                                                                                  |
-| `class Hlod extends Object3D` | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
-| `isHlod(object)`              | Type guard                                                                                                                                    |
-| `exportHlod(hlod)`            | Saves the hierarchy, errors and proxies to an `ArrayBuffer`                                                                                   |
-| `importHlod(root, data)`      | Rebuilds the HLOD from saved data without merging or simplifying. `HlodBuildResult`                                                           |
+| Name                               | Description                                                                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buildHlod(root, options?)`        | Builds an HLOD. `Promise<HlodBuildResult>` (`hlod`, `stats`)                                                                                  |
+| `class Hlod extends Object3D`      | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
+| `isHlod(object)`                   | Type guard                                                                                                                                    |
+| `exportHlod(hlod, options?)`       | Saves the hierarchy, errors and proxies, compressed. `Promise<ArrayBuffer>`                                                                   |
+| `importHlod(root, data, options?)` | Rebuilds the HLOD from saved data without merging or simplifying. `Promise<HlodBuildResult>`                                                  |
 
-Types: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`
+Types: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`, `HlodDataOptions` (`signal`)
 
 ## Simplification
 

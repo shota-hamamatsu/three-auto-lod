@@ -39,11 +39,11 @@ function createScene(): Group {
 const indexOf = (mesh: Mesh): number[] => Array.from(mesh.geometry.getIndex()!.array);
 
 describe('exportLod / importLod', () => {
-  it('restores the same levels without simplifying', () => {
+  it('restores the same levels without simplifying', async () => {
     const root = createScene();
     const built = buildLod(root, { ratios: [0.5, 0.1] });
-    const data = exportLod(built);
-    const imported = importLod(root, data);
+    const data = await exportLod(built);
+    const imported = await importLod(root, data);
 
     expect(imported.root).not.toBe(root);
     expect(imported.stats.levelTriangles).toEqual(built.stats.levelTriangles);
@@ -66,9 +66,9 @@ describe('exportLod / importLod', () => {
     });
   });
 
-  it('shares the original attributes of indexed geometry and the welded ones otherwise', () => {
+  it('shares the original attributes of indexed geometry and the welded ones otherwise', async () => {
     const root = createScene();
-    const imported = importLod(root, exportLod(buildLod(root, { ratios: [0.5] })));
+    const imported = await importLod(root, await exportLod(buildLod(root, { ratios: [0.5] })));
     const knot = imported.lods.find((l) => l.name === 'knot')!;
     const original = (root.getObjectByName('knot') as Mesh).geometry;
     const level = (knot.levels[1]!.object as Mesh).geometry;
@@ -94,34 +94,78 @@ describe('exportLod / importLod', () => {
     const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
     const built = await buildLodAsync(root, { pool, ratios: [0.5, 0.1] });
     pool.dispose();
-    const data = exportLod(built);
-    expect(new Uint8Array(exportLod(buildLod(root, { ratios: [0.5, 0.1] })))).toEqual(
+    const data = await exportLod(built);
+    expect(new Uint8Array(await exportLod(buildLod(root, { ratios: [0.5, 0.1] })))).toEqual(
       new Uint8Array(data),
     );
     // Accepts a view (e.g. a Uint8Array read from a file) and can be exported again.
-    const imported = importLod(root, new Uint8Array(data));
-    expect(new Uint8Array(exportLod(imported))).toEqual(new Uint8Array(data));
+    const imported = await importLod(root, new Uint8Array(data));
+    expect(new Uint8Array(await exportLod(imported))).toEqual(new Uint8Array(data));
   });
 
-  it('works in place and accepts another hysteresis', () => {
+  it('works in place and accepts another hysteresis', async () => {
     const root = createScene();
-    const data = exportLod(buildLod(root, { ratios: [0.5] }));
-    const imported = importLod(root, data, { inPlace: true, hysteresis: 0.3 });
+    const data = await exportLod(buildLod(root, { ratios: [0.5] }));
+    const imported = await importLod(root, data, { inPlace: true, hysteresis: 0.3 });
     expect(imported.root).toBe(root);
     expect(imported.lods[0]!.levels[1]!.hysteresis).toBe(0.3);
   });
 
-  it('rejects data of another model or another kind', () => {
-    const data = exportLod(buildLod(createScene(), { ratios: [0.5] }));
+  it('rejects data of another model or another kind', async () => {
+    const data = await exportLod(buildLod(createScene(), { ratios: [0.5] }));
     const other = new Group().add(new Mesh(new TorusKnotGeometry(1, 0.3, 128, 16)));
-    expect(() => importLod(other, data)).toThrow('does not match');
+    await expect(importLod(other, data)).rejects.toThrow('does not match');
     const changed = createScene();
     (changed.getObjectByName('sphere') as Mesh).geometry = new SphereGeometry(1, 63, 32);
-    expect(() => importLod(changed, data)).toThrow('geometry #1');
-    expect(() => importLod(createScene(), new ArrayBuffer(16))).toThrow('Not three-auto-lod data');
-    expect(() => exportLod({ ...buildLod(new Group()), root: new Group() })).toThrow(
+    await expect(importLod(changed, data)).rejects.toThrow('geometry #1');
+    await expect(importLod(createScene(), new ArrayBuffer(16))).rejects.toThrow(
+      'Not three-auto-lod data',
+    );
+    await expect(exportLod({ ...buildLod(new Group()), root: new Group() })).rejects.toThrow(
       'exportLod expects',
     );
+  });
+
+  it('compresses the data losslessly', async () => {
+    const root = createScene();
+    const built = buildLod(root, { ratios: [0.5, 0.1] });
+    const data = await exportLod(built);
+    // Raw size of what is saved: level indices and the welded sphere vertices.
+    let raw = 0;
+    for (const lod of built.lods) {
+      for (const level of lod.levels.slice(1)) {
+        raw += (level.object as Mesh).geometry.getIndex()!.array.byteLength;
+      }
+    }
+    expect(data.byteLength).toBeLessThan(raw * 0.6);
+    const imported = await importLod(root, data);
+    const sphere = imported.lods.find((l) => l.name === 'sphere')!;
+    const expected = built.lods.find((l) => l.name === 'sphere')!;
+    for (const name of ['position', 'normal', 'uv']) {
+      expect(
+        Array.from((sphere.levels[1]!.object as Mesh).geometry.getAttribute(name).array),
+      ).toEqual(Array.from((expected.levels[1]!.object as Mesh).geometry.getAttribute(name).array));
+    }
+  });
+
+  it('rejects data of another format version', async () => {
+    const data = await exportLod(buildLod(createScene(), { ratios: [0.5] }));
+    new DataView(data).setUint32(4, 2, true);
+    await expect(importLod(createScene(), data)).rejects.toThrow(
+      'Unsupported three-auto-lod data version 2 (expected 3)',
+    );
+  });
+
+  it('can be aborted', async () => {
+    const data = await exportLod(buildLod(createScene(), { ratios: [0.5] }));
+    const controller = new AbortController();
+    controller.abort();
+    await expect(importLod(createScene(), data, controller)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await expect(
+      exportLod(buildLod(createScene(), { ratios: [0.5] }), controller),
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 

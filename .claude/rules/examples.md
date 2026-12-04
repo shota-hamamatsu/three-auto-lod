@@ -50,7 +50,9 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
   選択状況（元メッシュ数、深さ別 proxy 数と焼き込み版・アトラス版の数、カリングされたノード数、フェード中のメッシュ数）。
   HUD は全部出すとドキュメントの埋め込み（iframe）で描画部分が見えなくなるので、ボタンで畳める
   （畳むと status と rendered の行だけ）。`innerHeight < 700 || innerWidth < 900` なら畳んだ状態で始まる。
-- コンソールから `window.hlodDebug`（scene / camera / `getHlod()` / `lib` / `loadCity()` など）。
+- コンソールから `window.hlodDebug`（scene / camera / `getHlod()` / `getSource()` / `lib` / `loadCity()` など）。
+  保存データの計測は `await lib.exportHlod(getHlod())` → `await lib.importHlod(getSource(), data)`。
+  読めない保存データ（古い形式など）は警告を出してビルドし直す。
   街のサイズを変えて計測するときは `params.citySize = 100; loadCity(); await rebuild()`（`rebuild` だけでは
   今の source のまま）。
 - `?renderer=webgpu` で WebGPURenderer（GUI の renderer で再読み込み）。`enableWebGPU()` を呼ぶ。

@@ -17,7 +17,12 @@ export {
   type BuildLodStats,
   type SkipReason,
 } from './lod/buildLod.js';
-export { exportLod, importLod, type ImportLodOptions } from './lod/lodData.js';
+export {
+  exportLod,
+  importLod,
+  type ExportLodOptions,
+  type ImportLodOptions,
+} from './lod/lodData.js';
 export { InstancedLod, isInstancedLod, type InstancedLodLevel } from './lod/InstancedLod.js';
 export { BatchedLod, isBatchedLod, type BatchedLodGeometry } from './lod/BatchedLod.js';
 
@@ -29,7 +34,7 @@ export {
   type HlodBuildResult,
   type HlodBuildStats,
 } from './hlod/buildHlod.js';
-export { exportHlod, importHlod } from './hlod/hlodData.js';
+export { exportHlod, importHlod, type HlodDataOptions } from './hlod/hlodData.js';
 
 // Simplification
 export { initSimplifier, type CoreSimplifyOptions } from './simplify/simplifyCore.js';

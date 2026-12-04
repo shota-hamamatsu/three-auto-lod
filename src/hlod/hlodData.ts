@@ -1,14 +1,18 @@
 import { Box3, BufferAttribute, BufferGeometry, Mesh, Sphere } from 'three';
 import type { Material, Object3D, MeshStandardMaterial } from 'three';
 import {
+  gridStepFor,
   readAttributes,
   readIndex,
   toBufferAttribute,
   writeAttributes,
   type AttributeData,
+  type GridStep,
 } from '../io/attributes.js';
 import { ContainerReader, ContainerWriter, type ArrayRef } from '../io/container.js';
+import { ATLAS_TILE } from '../simplify/mergeCore.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
+import { createSlicer } from '../utils/slicer.js';
 import {
   applyShadowFlags,
   buildCounts,
@@ -29,6 +33,22 @@ import {
 } from './textureAtlas.js';
 
 const KIND = 'hlod';
+
+/**
+ * Proxy positions are stored on a grid with a step of at most this fraction of the node
+ * error (see docs/logic/saved-data.md).
+ */
+const POSITION_GRID = 1 / 32;
+/** Grid step of proxy UVs (at most; a fraction of a texture repeat). */
+const UV_GRID = 2 ** -12;
+
+/** Options of {@link exportHlod} and {@link importHlod}. */
+export interface HlodDataOptions {
+  /**
+   * Aborts the export / import: the promise rejects with `signal.reason`.
+   */
+  signal?: AbortSignal;
+}
 
 interface HlodBody {
   name: string;
@@ -84,8 +104,15 @@ interface NodeData {
  * The original meshes and materials are not included: load the model as usual and pass
  * both to {@link importHlod}. Store the data in IndexedDB or next to the model file to skip
  * merging, simplification and texture analysis on the next load.
+ *
+ * Proxy vertices and indices are compressed with the meshoptimizer codecs. Proxy positions
+ * and UVs are quantized to a grid finer than the proxy error (lossy); everything else is
+ * stored losslessly. The work is split into short tasks on the main thread.
  */
-export function exportHlod(hlod: Hlod): ArrayBuffer {
+export async function exportHlod(hlod: Hlod, options: HlodDataOptions = {}): Promise<ArrayBuffer> {
+  const signal = options.signal;
+  signal?.throwIfAborted();
+  const slice = createSlicer(signal);
   const originals = hlod.nodes.flatMap((n) => n.originals);
   const byIndex: Mesh[] = [];
   for (const mesh of originals) {
@@ -116,21 +143,22 @@ export function exportHlod(hlod: Hlod): ArrayBuffer {
 
   const writer = new ContainerWriter();
   const nodeIndex = new Map(hlod.nodes.map((n, i) => [n, i]));
-  const nodes = hlod.nodes.map((node): NodeData => {
+  const nodes: NodeData[] = [];
+  for (const node of hlod.nodes) {
     const proxy = node.proxy;
     let proxyData: NodeData['proxy'] = null;
     if (proxy) {
       const index = proxy.geometry.getIndex();
       if (!index) throw new Error('exportHlod: a proxy has no index.');
       proxyData = {
-        attributes: writeAttributes(writer, proxy.geometry),
-        index: writer.add(index.array),
+        attributes: writeAttributes(writer, proxy.geometry, proxyGrid(node.error)),
+        index: writer.add(index.array, rotationSafe(proxy.geometry) ? 'triangles' : 'index'),
         groups: groupsOf(proxy.geometry),
         bakedGroups: node.bakedProxy ? groupsOf(node.bakedProxy.geometry) : null,
         atlasGroups: node.atlasProxy ? groupsOf(node.atlasProxy.geometry) : null,
       };
     }
-    return {
+    nodes.push({
       depth: node.depth,
       box: [...node.box.min.toArray(), ...node.box.max.toArray()],
       error: node.error,
@@ -141,22 +169,60 @@ export function exportHlod(hlod: Hlod): ArrayBuffer {
       children: node.children.map((c) => nodeIndex.get(c) as number),
       items: node.originals.map((m) => originalIndices.get(m) as number),
       proxy: proxyData,
-    };
-  });
+    });
+    await slice();
+  }
 
   const body: HlodBody = {
     name: hlod.name,
     itemTriangles: writer.add(
       Uint32Array.from(byIndex, (mesh) => countGeometryTriangles(mesh.geometry)),
+      { vertex: 4 },
     ),
     materials,
-    atlas: atlas ? { tileSize: atlas.tileSize, tiles: writer.add(atlas.pixels) } : null,
+    atlas: atlas
+      ? { tileSize: atlas.tileSize, tiles: writer.add(atlas.pixels, { vertex: 4 }) }
+      : null,
     nodes,
     bakedMaterials: buildCounts.get(hlod)?.bakedMaterials ?? 0,
     bakedTexturedMaterials: buildCounts.get(hlod)?.bakedTexturedMaterials ?? 0,
     lockedBorderVertices: buildCounts.get(hlod)?.lockedBorderVertices ?? 0,
   };
-  return writer.finish(KIND, body);
+  return writer.finish(KIND, body, slice);
+}
+
+/**
+ * Whether the vertices of each triangle may be rotated (by the index buffer codec): the
+ * provoking vertex only matters for the `flat` atlas tile, so it is safe when the three
+ * vertices of every triangle have the same tile.
+ */
+function rotationSafe(geometry: BufferGeometry): boolean {
+  const tile = geometry.getAttribute(ATLAS_TILE);
+  const index = geometry.getIndex();
+  if (!tile) return true;
+  if (!index) return false;
+  const tiles = tile.array;
+  const size = tile.itemSize;
+  const indices = index.array;
+  for (let t = 0; t + 2 < indices.length; t += 3) {
+    const a = (indices[t] as number) * size;
+    const b = (indices[t + 1] as number) * size;
+    const c = (indices[t + 2] as number) * size;
+    for (let k = 0; k < size; k++) {
+      const value = tiles[a + k];
+      if (tiles[b + k] !== value || tiles[c + k] !== value) return false;
+    }
+  }
+  return true;
+}
+
+/** Grid steps of the proxy attributes of a node with the given error. */
+function proxyGrid(error: number): GridStep {
+  return (name, array) => {
+    if (name === 'position') return gridStepFor(error * POSITION_GRID, array);
+    if (/^uv\d*$/.test(name)) return gridStepFor(UV_GRID, array);
+    return null;
+  };
 }
 
 /**
@@ -164,14 +230,25 @@ export function exportHlod(hlod: Hlod): ArrayBuffer {
  * simplifying.
  *
  * `root` must be the same model the data was built from: meshes are matched in traversal
- * order and checked by count and triangle count (a mismatch throws). Like `buildHlod`, the
- * input is not modified. Needs no worker.
+ * order and checked by count and triangle count (a mismatch rejects). Like `buildHlod`, the
+ * input is not modified. Needs no worker: the data is decompressed on the main thread in
+ * short tasks (yielding to the event loop every few milliseconds).
  */
-export function importHlod(root: Object3D, data: ArrayBuffer | ArrayBufferView): HlodBuildResult {
+export async function importHlod(
+  root: Object3D,
+  data: ArrayBuffer | ArrayBufferView,
+  options: HlodDataOptions = {},
+): Promise<HlodBuildResult> {
   const startTime = performance.now();
-  const reader = new ContainerReader<HlodBody>(data, KIND);
+  const signal = options.signal;
+  signal?.throwIfAborted();
+  const slice = createSlicer(signal);
+  const reader = await ContainerReader.open<HlodBody>(data, KIND);
+  await slice();
+  signal?.throwIfAborted();
   const body = reader.body;
   const { items, skippedMeshes, originalTriangles } = collectItems(root);
+  await slice();
 
   const itemTriangles = reader.get(body.itemTriangles);
   if (itemTriangles.length !== items.length) {
@@ -180,7 +257,7 @@ export function importHlod(root: Object3D, data: ArrayBuffer | ArrayBufferView):
         `the model has ${items.length}.`,
     );
   }
-  items.forEach((item, i) => {
+  for (const [i, item] of items.entries()) {
     const triangles = countGeometryTriangles(item.mesh.geometry);
     if (triangles !== itemTriangles[i]) {
       throw new Error(
@@ -188,97 +265,118 @@ export function importHlod(root: Object3D, data: ArrayBuffer | ArrayBufferView):
           `${triangles} triangles, the data expects ${itemTriangles[i]}.`,
       );
     }
-  });
+    await slice();
+  }
 
   const sources = sourceMaterials(items.map((i) => i.mesh));
   let atlas: TextureAtlas | null = null;
-  if (body.atlas) {
-    const pixels = reader.get(body.atlas.tiles) as Uint8Array;
-    const { texture, columns } = createAtlasTexture(pixels, body.atlas.tileSize);
-    atlas = { texture, columns, tileSize: body.atlas.tileSize, tiles: new Map(), pixels };
-  }
   const ownMaterials: Material[] = [];
-  const materials: Material[] = body.materials.map((m) => {
-    if ('baked' in m) {
-      const baked = createBakedMaterial(m.baked.roughness, m.baked.metalness);
-      ownMaterials.push(baked);
-      return baked;
+  const geometries: BufferGeometry[] = [];
+  try {
+    if (body.atlas) {
+      const pixels = reader.get(body.atlas.tiles) as Uint8Array;
+      const { texture, columns } = createAtlasTexture(pixels, body.atlas.tileSize);
+      atlas = { texture, columns, tileSize: body.atlas.tileSize, tiles: new Map(), pixels };
     }
-    if ('atlas' in m) {
-      if (!atlas) throw new Error('Corrupt HLOD data (atlas material without atlas).');
-      const material = createAtlasMaterial(atlas, m.atlas.roughness, m.atlas.metalness);
-      ownMaterials.push(material);
-      return material;
-    }
-    const material = sources[m.source];
-    if (!material) throw new Error('The HLOD data does not match the materials of this model.');
-    return material;
-  });
-
-  const nodes: HlodNode[] = body.nodes.map((n) => {
-    const box = new Box3().setFromArray(n.box);
-    return {
-      depth: n.depth,
-      box,
-      sphere: box.getBoundingSphere(new Sphere()),
-      error: n.error,
-      textureError: n.textureError,
-      bakedError: n.bakedError,
-      atlasTextureError: n.atlasTextureError ?? 0,
-      atlasError: n.atlasError ?? n.error,
-      proxy: null,
-      bakedProxy: null,
-      atlasProxy: null,
-      children: [],
-      originals: n.items.map((i) => {
-        const item = items[i];
-        if (!item) throw new Error('Corrupt HLOD data (mesh index out of range).');
-        return cloneOriginal(item, i);
-      }),
-    };
-  });
-  body.nodes.forEach((n, i) => {
-    const node = nodes[i] as HlodNode;
-    node.children = n.children.map((c) => nodes[c] as HlodNode);
-    if (!n.proxy) return;
-    const geometry = new BufferGeometry();
-    for (const [name, a] of Object.entries(readAttributes(reader, n.proxy.attributes))) {
-      geometry.setAttribute(name, toBufferAttribute(a));
-    }
-    geometry.setIndex(new BufferAttribute(readIndex(reader, n.proxy.index), 1));
-    node.proxy = proxyMesh(geometry, n.proxy.groups, node, materials, '');
-    const variant = (groups: Groups, suffix: string): Mesh => {
-      const shared = new BufferGeometry();
-      for (const [name, attribute] of Object.entries(geometry.attributes)) {
-        shared.setAttribute(name, attribute);
+    const materials: Material[] = body.materials.map((m) => {
+      if ('baked' in m) {
+        const baked = createBakedMaterial(m.baked.roughness, m.baked.metalness);
+        ownMaterials.push(baked);
+        return baked;
       }
-      shared.setIndex(geometry.getIndex());
-      return proxyMesh(shared, groups, node, materials, suffix);
-    };
-    if (n.proxy.bakedGroups) node.bakedProxy = variant(n.proxy.bakedGroups, '-baked');
-    if (n.proxy.atlasGroups) node.atlasProxy = variant(n.proxy.atlasGroups, '-atlas');
-  });
+      if ('atlas' in m) {
+        if (!atlas) throw new Error('Corrupt HLOD data (atlas material without atlas).');
+        const material = createAtlasMaterial(atlas, m.atlas.roughness, m.atlas.metalness);
+        ownMaterials.push(material);
+        return material;
+      }
+      const material = sources[m.source];
+      if (!material) {
+        throw new Error('The HLOD data does not match the materials of this model.');
+      }
+      return material;
+    });
 
-  const rootNode = nodes[0];
-  if (!rootNode) throw new Error('Corrupt HLOD data (no nodes).');
-  applyShadowFlags(rootNode);
-  const hlod = new Hlod(rootNode, materials, ownMaterials);
-  hlod.name = body.name;
-  if (atlas) hlodAtlases.set(hlod, atlas);
-  const stats = hlodStats(nodes, {
-    meshes: items.length,
-    skippedMeshes,
-    originalTriangles,
-    mergeTimeMs: 0,
-    lockedBorderVertices: body.lockedBorderVertices ?? 0,
-    bakedMaterials: body.bakedMaterials,
-    bakedTexturedMaterials: body.bakedTexturedMaterials,
-    atlasTextures: atlas ? atlas.pixels.length / (atlas.tileSize * atlas.tileSize * 4) : 0,
-    atlasTileSize: atlas?.tileSize ?? 0,
-    buildTimeMs: performance.now() - startTime,
-  });
-  buildCounts.set(hlod, stats);
-  return { hlod, stats };
+    const nodes: HlodNode[] = [];
+    for (const n of body.nodes) {
+      const box = new Box3().setFromArray(n.box);
+      nodes.push({
+        depth: n.depth,
+        box,
+        sphere: box.getBoundingSphere(new Sphere()),
+        error: n.error,
+        textureError: n.textureError,
+        bakedError: n.bakedError,
+        atlasTextureError: n.atlasTextureError ?? 0,
+        atlasError: n.atlasError ?? n.error,
+        proxy: null,
+        bakedProxy: null,
+        atlasProxy: null,
+        children: [],
+        originals: n.items.map((i) => {
+          const item = items[i];
+          if (!item) throw new Error('Corrupt HLOD data (mesh index out of range).');
+          return cloneOriginal(item, i);
+        }),
+      });
+      await slice();
+    }
+    for (const [i, n] of body.nodes.entries()) {
+      const node = nodes[i] as HlodNode;
+      node.children = n.children.map((c) => {
+        const child = nodes[c];
+        if (!child) throw new Error('Corrupt HLOD data (node index out of range).');
+        return child;
+      });
+      if (!n.proxy) continue;
+      const geometry = new BufferGeometry();
+      geometries.push(geometry);
+      for (const [name, a] of Object.entries(readAttributes(reader, n.proxy.attributes))) {
+        geometry.setAttribute(name, toBufferAttribute(a));
+      }
+      geometry.setIndex(new BufferAttribute(readIndex(reader, n.proxy.index), 1));
+      node.proxy = proxyMesh(geometry, n.proxy.groups, node, materials, '');
+      const variant = (groups: Groups, suffix: string): Mesh => {
+        const shared = new BufferGeometry();
+        for (const [name, attribute] of Object.entries(geometry.attributes)) {
+          shared.setAttribute(name, attribute);
+        }
+        shared.setIndex(geometry.getIndex());
+        geometries.push(shared);
+        return proxyMesh(shared, groups, node, materials, suffix);
+      };
+      if (n.proxy.bakedGroups) node.bakedProxy = variant(n.proxy.bakedGroups, '-baked');
+      if (n.proxy.atlasGroups) node.atlasProxy = variant(n.proxy.atlasGroups, '-atlas');
+      await slice();
+    }
+
+    const rootNode = nodes[0];
+    if (!rootNode) throw new Error('Corrupt HLOD data (no nodes).');
+    applyShadowFlags(rootNode);
+    const hlod = new Hlod(rootNode, materials, ownMaterials);
+    hlod.name = body.name;
+    if (atlas) hlodAtlases.set(hlod, atlas);
+    const stats = hlodStats(nodes, {
+      meshes: items.length,
+      skippedMeshes,
+      originalTriangles,
+      mergeTimeMs: 0,
+      lockedBorderVertices: body.lockedBorderVertices ?? 0,
+      bakedMaterials: body.bakedMaterials,
+      bakedTexturedMaterials: body.bakedTexturedMaterials,
+      atlasTextures: atlas ? atlas.pixels.length / (atlas.tileSize * atlas.tileSize * 4) : 0,
+      atlasTileSize: atlas?.tileSize ?? 0,
+      buildTimeMs: performance.now() - startTime,
+    });
+    buildCounts.set(hlod, stats);
+    return { hlod, stats };
+  } catch (error) {
+    // Nothing was uploaded yet, but dispose anyway in case a renderer saw the objects.
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of ownMaterials) material.dispose();
+    atlas?.texture.dispose();
+    throw error;
+  }
 }
 
 /** Distinct materials of the meshes, in order of first occurrence. */

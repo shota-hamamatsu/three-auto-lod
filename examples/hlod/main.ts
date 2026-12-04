@@ -180,18 +180,28 @@ async function rebuild(): Promise<void> {
   blocking.totalMs = 0;
 
   let result: Awaited<ReturnType<typeof buildHlod>>;
+  let imported = false;
   try {
-    result = cached
-      ? importHlod(source, cached)
-      : await buildHlod(source, {
-          ...options,
-          pool,
-          signal: abort.signal,
-          onProgress: (done, total) => {
-            if (generation === buildGeneration)
-              status = `Building HLOD ... ${done}/${total} proxies`;
-          },
-        });
+    const saved = cached
+      ? await importHlod(source, cached, { signal: abort.signal }).catch((error: unknown) => {
+          if (abort.signal.aborted) throw error;
+          // E.g. data saved by an older version of the library: build again.
+          console.warn('Could not read the saved HLOD data; building again', error);
+          buildMode = `on worker x${pool.size}`;
+          return undefined;
+        })
+      : undefined;
+    imported = saved !== undefined;
+    result =
+      saved ??
+      (await buildHlod(source, {
+        ...options,
+        pool,
+        signal: abort.signal,
+        onProgress: (done, total) => {
+          if (generation === buildGeneration) status = `Building HLOD ... ${done}/${total} proxies`;
+        },
+      }));
   } catch (error) {
     // Superseded by a newer build.
     if (abort.signal.aborted) return;
@@ -206,10 +216,12 @@ async function rebuild(): Promise<void> {
     return;
   }
 
-  if (params.cacheData && !cached) {
-    void saveData(cacheKey, exportHlod(result.hlod)).catch((error: unknown) => {
-      console.warn('Could not save the HLOD data', error);
-    });
+  if (params.cacheData && !imported) {
+    void exportHlod(result.hlod)
+      .then((data) => saveData(cacheKey, data))
+      .catch((error: unknown) => {
+        console.warn('Could not save the HLOD data', error);
+      });
   }
 
   if (hlod) {
@@ -514,6 +526,7 @@ Object.assign(window, {
     rebuild,
     loadCity,
     getHlod: () => hlod,
+    getSource: () => source,
     getStats: () => buildStats,
     getBlocking: () => ({ ...blocking }),
   },

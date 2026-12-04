@@ -20,7 +20,7 @@ paths:
 - 大規模シーン（100x100 の街, 35,299 メッシュ）では分割 163 ms・元メッシュの clone 227 ms・境界の固定 307 ms が
   メインスレッドで続き、最長 435 ms の Long Task になった。`createSlicer`（8 ms ごとに yield、中断も確認）で
   `partition`（async。ノード番号は深さ優先のままにするため子を順に await）・clone のループ・`nodeBorderLocks` の
-  ループを区切り、50 ms 以下にした。残りは `collectItems`（約 30 ms）。`importHlod` は同期 API なので区切れない（0.42 秒）。
+  ループを区切り、50 ms 以下にした。残りは `collectItems`（約 30 ms）。`createSlicer` は `src/utils/slicer.ts`（保存データの読み書きと共有）。
 - proxy: 各ノードで子の表現（葉 = 元メッシュ、内部 = 子の proxy）を Worker で結合して簡略化する
   （`pool.mergeAndSimplify`）。メインスレッドは `createMergeJob` で入力（生ジオメトリは 1 回だけ列挙し、
   行列・マテリアル番号・rank・焼き込み色・アトラスのタイルを range ごとに）を作るだけ。`mergeTimeMs` はこの準備時間。
@@ -28,8 +28,8 @@ paths:
   （結合入力の頂点を参照し続けるとメモリが深さ倍になるため）。
   - 子の proxy を再結合するとき、`MERGE_ATTRIBUTES` にない属性は落ちる。`atlasTile` を入れ忘れて
     ルートだけタイルがなくなったことがある（テストあり）。
-- **量子化**（`quantizeProxies`）: Worker で compact 後に法線 Int8x4 / 色 Uint8x4（normalized）。位置・UV は Float32。
-  街の保存データ 99 → 66 MB。
+- **量子化**（`quantizeProxies`）: Worker で compact 後に法線 Int8x4 / 色 Uint8x4（normalized）。位置・UV は Float32
+  （保存データでは格子に量子化する。下の「保存データ」）。街の保存データ 99 → 66 MB。
 - **境界の固定**（`lockNodeBorders`, `nodeBorderLocks`）: Worker（`borders`）で各メッシュの開いた境界の位置を求め、
   メインスレッドで結合と同じ `transformPoint` で変換する（ビット単位で一致させるため）。葉は深さ優先の番号で、
   各ノードの葉は連続範囲。位置に接する葉の一部だけを含むノードでその位置をロック（`lockPositions` で Worker へ）。
@@ -62,6 +62,20 @@ paths:
 - アトラスは `{ tileSize, tiles }`（タイルの texel 列）として保存し、読み込みでテクスチャとマテリアルを作り直す。
   マテリアルは `{ atlas: { roughness, metalness } }`。ノードは `atlasGroups` / `atlasTextureError` / `atlasError`。
 - `collectItems` / 分割 / `applyBakeLayouts` の順序を変えると保存データとの対応が変わるので `FORMAT_VERSION` を上げる。
+- 形式 3（`src/io/container.ts`）: 配列ごとに meshopt の vertex / index sequence / index buffer（`'triangles'`）コーデック。
+  縮まなければ raw。配列の offset は JSON に持たず順に積む。利用者向けの説明と計測は `docs/logic/saved-data.md`。
+  - proxy の位置は「ノード誤差 / 32 以下の 2 のべき」、UV は 2⁻¹² の **0 基準の格子**（`quantizeToGrid`, Uint32）。
+    proxy ごとの範囲を基準にすると、境界の固定で一致させた位置が proxy ごとに別の値に丸まる。
+    ステップは最大値の float32 8 ulp 以上（読み直して保存し直すとバイト一致。テストあり）。読んだ配列のステップは
+    `readGrids`（WeakMap）に覚えて再保存で使う。
+  - index buffer コーデックは三角形の頂点を回転する（provoking vertex が変わる）ので、`atlasTile`（flat varying）が
+    三角形内で一様な proxy だけに使う（`rotationSafe`）。index sequence との差は 100x100 の街で 13.1 vs 26.8 MB。
+  - 読み書きは async（`MeshoptEncoder/Decoder.ready` を待つ）で、`createSlicer` で区切る。最初は量子化した配列を
+    毎回新しく確保して展開し、`i % itemSize` で戻していたので遅かった（100x100 で展開 + 変換 0.4 秒）。
+    `reader.get(ref, true)` で読み込み中に使い回すバッファへ展開し、itemSize 2 / 3 は展開したループで変換する。
+  - 保存の最後の 108 MB のコピーが 1 タスクで 160〜240 ms になったので、配列ごとに区切った。
+  - 計測時は描画ループを止める（`renderer.setAnimationLoop(null)`）。止めないと区切りの間に街の描画（初回のシェーダ
+    コンパイルなど）が入り、Long Task として数えられる。
 
 ## mergeMeshes.ts / mergeCore.ts（結合）
 
@@ -149,4 +163,4 @@ paths:
 - 焼けないマテリアル、アトラスに入らないテクスチャ（変換・uv1・非 sRGB・読めない）は draw call が残る。
 - テクスチャ細部の誤差は近似（UV スケールは面積比の平均で、縦横で伸び方が違う面では過小評価しうる。
   contrast は linear の RMS で sRGB の暗部は考慮しない）。tol 0.02 でも上空で 3.5% の画素差が残る。
-- アトラスのタイルは保存データに入るので、Sponza の保存データは 4.9 → 11.3 MB になる。
+- アトラスのタイルは保存データに入るので、Sponza の保存データは 4.9 → 11.3 MB になった（形式 3 の圧縮で 4.3 MB）。

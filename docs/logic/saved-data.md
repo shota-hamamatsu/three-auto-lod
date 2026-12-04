@@ -1,0 +1,101 @@
+# Saved data format
+
+How `exportLod` / `exportHlod` store a build and how `importLod` / `importHlod` read it back
+([Saving and cancelling](/guide/saving) shows how to use them).
+
+## Container
+
+One `ArrayBuffer`: the magic `TALD`, the format version (currently **3**), a JSON header (options, the
+hierarchy, errors, groups, materials and a list of arrays) and the arrays themselves. Data of another
+version is rejected with an error that says to build again. Version 3 added the compression below;
+version 2 data (0.1.0) is not read.
+
+## Compression
+
+Each array is stored with one of the [meshoptimizer](https://github.com/zeux/meshoptimizer) codecs
+(`MeshoptEncoder` / `MeshoptDecoder`, the same compression as the glTF extension `EXT_meshopt_compression`).
+The codecs are fast to decode and their output still compresses well with gzip / brotli.
+
+| Array                                        | Codec                                                                       | Lossless                                                         |
+| -------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| HLOD proxy positions                         | quantized to a grid (below), then vertex codec                              | no (half a step: 1/64 of the node error, or a few float32 steps) |
+| HLOD proxy UVs                               | quantized to a grid of 2⁻¹² (1/4096 of a texture repeat), then vertex codec | no (within 2⁻¹³)                                                 |
+| HLOD normals, vertex colors, atlas tiles     | vertex codec (as stored: 8-bit with `quantizeProxies`)                      | yes                                                              |
+| HLOD proxy indices                           | index buffer codec where allowed, otherwise index sequence codec            | yes (see below)                                                  |
+| Mesh LoD level indices                       | index sequence codec                                                        | yes                                                              |
+| Mesh LoD welded vertices (non-indexed input) | vertex codec                                                                | yes                                                              |
+| Atlas tiles (RGBA texels), triangle counts   | vertex codec                                                                | yes                                                              |
+
+Mesh LoD data is lossless: levels refer to the vertices of the input model, so the imported levels are
+exactly the built ones. HLOD proxies are new geometry that is only shown far enough away for its error
+to be below `pixelError`, so their positions and UVs can lose precision far below that error.
+
+### Positions: a grid finer than the error
+
+The positions of a proxy are rounded to multiples of a step `s` and stored as Uint32 grid coordinates:
+
+- `s` is the largest power of two not above **1/32 of the node error**. A position moves by at most
+  `s/2` per axis (`√3·s/2 ≈ 0.027 × error`): at the distance where the proxy is shown, that is a few
+  hundredths of a pixel.
+- `s` is at least 8 float32 steps of the largest coordinate, so reading and saving again gives the same
+  bytes (and a proxy with error 0 is kept almost exactly).
+- The grid does not depend on the proxy (multiples of `s` from 0, not from the proxy's bounds), so a
+  position that two proxies with the same step share, such as a [locked border](/logic/hlod), stays
+  equal in both. Between proxies with different steps, the gap is below the step of the coarser one.
+
+Other options considered:
+
+- `encodeFilterExp` (meshoptimizer's exponential filter) with a shared exponent computes the grid from
+  each array's range, so equal positions in two proxies could round differently and open gaps at
+  locked borders; with separate exponents, the precision depends on the distance from the origin,
+  which is poor for models far from it.
+- Normalized 16-bit positions with a per-proxy offset and scale would need the proxy's matrix (or a
+  shader) to apply them, and the same per-proxy dependency as above. The decoded proxies use Float32
+  positions, as when built, so nothing else changes at runtime.
+
+### UVs
+
+UVs are rounded to a fixed step of 2⁻¹² (at least 8 float32 steps of the largest value). That is one
+texel of a 4096² texture repeat; proxies use UVs only far away, and the atlas reads mip levels of
+256² tiles at most. With 2⁻¹⁴ the UVs of the 100x100 city take 34.8 MB instead of 30.8 MB.
+
+### Indices: the provoking vertex
+
+The index buffer codec (`encodeIndexBuffer`) compresses triangle lists best (the indices of the 100x100 city:
+13.1 MB, against 26.8 MB with the index sequence codec) but may rotate the three vertices of a triangle (keeping the
+winding). The rendering is the same except for `flat` varyings, which take the value of one vertex.
+The atlas tile of a proxy (`atlasTile`) is such a varying, so the index buffer codec is used only for
+proxies where all three vertices of every triangle have the same tile, and the index sequence codec
+(which keeps the order exactly) otherwise. Mesh LoD always keeps the exact order, since materials of
+the model may use `flat` varyings.
+
+## Asynchronous import and export
+
+The codecs are WebAssembly modules that become ready asynchronously, and decompressing a large HLOD takes
+long, so all four functions return a `Promise` and take a `signal` (`AbortSignal`). The work runs on the
+main thread in slices: after about 8 ms it yields to the event loop (and checks the signal), as `buildHlod`
+does. Splitting points: per mesh when checking the model, per node when cloning originals and when decoding
+proxies, per array when encoding, and when copying the encoded arrays into the result.
+
+Decoding stays on the main thread (no worker is needed to import). For the 100x100 city it is about 0.55 s
+of the 1.1 s import (decoding with meshoptimizer, then converting grid coordinates to Float32), spread over
+short tasks. Quantized arrays are decoded into a buffer the import reuses, so only the Float32 result is
+allocated.
+
+## Results
+
+Measured in `examples/hlod` and `examples/gltf` ([performance](/logic/performance#loading-saved-data)):
+
+| Target                                  | Version 2 | Version 3 | gzip (2 → 3)    |
+| --------------------------------------- | --------- | --------- | --------------- |
+| HLOD, generated 40x40 city              | 75.0 MB   | 15.5 MB   | 15.5 → 6.2 MB   |
+| HLOD, generated 100x100 city            | 511.2 MB  | 108.4 MB  | 101.3 → 43.9 MB |
+| HLOD, Sponza                            | 11.3 MB   | 4.3 MB    | → 3.5 MB        |
+| Mesh LoD, generated sample (830 K tris) | 8.7 MB    | 3.0 MB    | → 1.4 MB        |
+
+What remains in the 100x100 city: positions 36.0 MB, UVs 30.8 MB, normals 14.1 MB, indices 13.1 MB, the JSON
+header 11.7 MB (one entry per node and array) and vertex colors / atlas tiles 2.5 MB. Sponza's data is mostly the atlas tiles (5.8 → 3.0 MB).
+
+Pixel difference between the built and the imported HLOD (RGB difference > 30, fades off): 0.003–0.24% of
+the pixels for the 40x40 city (the HLOD itself differs from the originals by 1.8–6.2% in the same views),
+0–0.004% for Sponza. The selected proxies and originals are the same.

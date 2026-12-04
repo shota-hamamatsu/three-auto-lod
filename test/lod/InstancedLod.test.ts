@@ -331,7 +331,7 @@ describe('InstancedLod', () => {
     const pool = new SimplifyWorkerPool({ createWorker: () => new FakeWorker(), size: 2 });
     const async = await buildLodAsync(createRoot(), { ratios: [0.25], pool });
     pool.dispose();
-    const imported = importLod(createRoot(), exportLod(sync));
+    const imported = await importLod(createRoot(), await exportLod(sync));
     const indexOf = (lod: InstancedLod): number[] => [
       ...(lod.levels[1]!.object.geometry.getIndex()!.array as Uint16Array),
     ];

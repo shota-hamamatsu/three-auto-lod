@@ -20,11 +20,14 @@
 ## Saved data
 
 - `importLod` / `importHlod` need the same model as when the data was saved (matched by traversal order, vertex
-  and triangle counts; a mismatch throws).
-- The format of saved data may change with library updates (old data throws; build again).
-- HLOD data keeps the proxies' positions and UVs as Float32, so it is large (66 MB for the generated 40x40 city,
-  511 MB for the 100x100 one). It compresses well (gzip, for example).
-- `importHlod` runs synchronously: the 100x100 city (35,299 meshes) blocks the main thread for about 0.4 s.
+  and triangle counts; a mismatch rejects).
+- The format of saved data may change with library updates (old data rejects; build again).
+- HLOD proxy positions and UVs are saved with less precision than when built (a grid of at most 1/32 of the proxy
+  error, and 2⁻¹² for UVs; see [Saved data format](/logic/saved-data)). The difference is far below a pixel where
+  the proxies are shown, but the imported proxies are not bit-identical to the built ones. Mesh LoD data is lossless.
+- HLOD data is still large for very large scenes (108 MB, 44 MB gzipped, for the generated 100x100 city), and
+  importing it decompresses on the main thread: no Long Task, but 1.1 s in total for that city. Exporting it
+  takes 4.7 s (also in short tasks).
 
 ## HLOD
 

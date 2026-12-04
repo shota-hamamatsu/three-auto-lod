@@ -8,7 +8,7 @@ import {
   SphereGeometry,
   SRGBColorSpace,
 } from 'three';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildHlod, type HlodBuildResult } from '../../src/hlod/buildHlod.js';
 import { exportHlod, importHlod } from '../../src/hlod/hlodData.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
@@ -78,6 +78,17 @@ function visibleFrom(hlod: Hlod, z: number, y = 20): string[] {
   return names.sort();
 }
 
+/** Triangles of an index, each rotated to start with its smallest index. */
+function triangles(index: ArrayLike<number>): string[] {
+  const result: string[] = [];
+  for (let t = 0; t < index.length; t += 3) {
+    const v = [index[t]!, index[t + 1]!, index[t + 2]!];
+    const first = v.indexOf(Math.min(...v));
+    result.push([0, 1, 2].map((k) => v[(first + k) % 3]).join());
+  }
+  return result;
+}
+
 beforeAll(async () => {
   await initSimplifier();
 });
@@ -87,7 +98,7 @@ describe('exportHlod / importHlod', () => {
     const root = createCity();
     const built = await build(root);
     expect(built.hlod.nodes.some((n) => n.bakedProxy)).toBe(true);
-    const imported = importHlod(root, exportHlod(built.hlod));
+    const imported = await importHlod(root, await exportHlod(built.hlod));
     const { hlod } = imported;
 
     expect(hlod.name).toBe(built.hlod.name);
@@ -115,12 +126,51 @@ describe('exportHlod / importHlod', () => {
         expect(proxy.name).toBe(expected.name);
         expect(proxy.castShadow).toBe(expected.castShadow);
         expect(proxy.geometry.groups).toEqual(expected.geometry.groups);
-        expect(Array.from(proxy.geometry.getIndex()!.array)).toEqual(
-          Array.from(expected.geometry.getIndex()!.array),
+        // Same triangles in the same order and winding (the index codec may rotate them).
+        expect(triangles(proxy.geometry.getIndex()!.array)).toEqual(
+          triangles(expected.geometry.getIndex()!.array),
         );
+        // ... but the provoking (last) vertex of each triangle keeps its atlas tile.
+        const tile = expected.geometry.getAttribute('atlasTile');
+        if (tile) {
+          const provoking = (mesh: Mesh): string[] => {
+            const index = mesh.geometry.getIndex()!.array;
+            const tiles = mesh.geometry.getAttribute('atlasTile').array;
+            const result: string[] = [];
+            for (let t = 2; t < index.length; t += 3) {
+              const v = index[t]! * 4;
+              result.push(Array.from(tiles.slice(v, v + 4)).join());
+            }
+            return result;
+          };
+          expect(provoking(proxy)).toEqual(provoking(expected));
+        }
         expect(Object.keys(proxy.geometry.attributes)).toEqual(
           Object.keys(expected.geometry.attributes),
         );
+        for (const [name, attribute] of Object.entries(proxy.geometry.attributes)) {
+          const reference = expected.geometry.getAttribute(name);
+          expect([attribute.itemSize, attribute.normalized]).toEqual([
+            reference.itemSize,
+            reference.normalized,
+          ]);
+          expect(attribute.array.constructor).toBe(reference.array.constructor);
+          const values = Array.from(attribute.array);
+          const expectedValues = Array.from(reference.array);
+          if (name === 'position') {
+            // Quantized to a grid of at most 1/32 of the node error.
+            const tolerance = node.error / 64 + 1e-4;
+            values.forEach((v, k) => {
+              expect(Math.abs(v - expectedValues[k]!)).toBeLessThanOrEqual(tolerance);
+            });
+          } else if (name === 'uv') {
+            values.forEach((v, k) => {
+              expect(Math.abs(v - expectedValues[k]!)).toBeLessThanOrEqual(2 ** -13 + 1e-6);
+            });
+          } else {
+            expect(values).toEqual(expectedValues);
+          }
+        }
       }
       // The baked variant shares the buffers of the proxy.
       if (node.bakedProxy) {
@@ -136,7 +186,7 @@ describe('exportHlod / importHlod', () => {
   it('uses the materials of the model and recreates the baked and atlas ones', async () => {
     const root = createCity();
     const built = await build(root);
-    const { hlod } = importHlod(root, exportHlod(built.hlod));
+    const { hlod } = await importHlod(root, await exportHlod(built.hlod));
     const sourceMaterials = new Set(
       root.children.map((c) => (c as Mesh).material as MeshStandardMaterial),
     );
@@ -162,8 +212,8 @@ describe('exportHlod / importHlod', () => {
   it('selects the same meshes and exports the same bytes again', async () => {
     const root = createCity();
     const built = await build(root);
-    const data = exportHlod(built.hlod);
-    const imported = importHlod(root, new Uint8Array(data)).hlod;
+    const data = await exportHlod(built.hlod);
+    const imported = (await importHlod(root, new Uint8Array(data))).hlod;
     const near = visibleFrom(built.hlod, -5, 2);
     expect(near.some((name) => name.startsWith('s'))).toBe(true);
     expect(near.some((name) => name.startsWith('hlod-proxy'))).toBe(true);
@@ -171,17 +221,70 @@ describe('exportHlod / importHlod', () => {
     for (const z of [200, 2000]) {
       expect(visibleFrom(imported, z)).toEqual(visibleFrom(built.hlod, z));
     }
-    expect(new Uint8Array(exportHlod(imported))).toEqual(new Uint8Array(data));
+    expect(new Uint8Array(await exportHlod(imported))).toEqual(new Uint8Array(data));
+  });
+
+  it('compresses the proxies', async () => {
+    const built = await build(createCity());
+    let raw = 0;
+    for (const node of built.hlod.nodes) {
+      const geometry = node.proxy?.geometry;
+      if (!geometry) continue;
+      raw += geometry.getIndex()!.array.byteLength;
+      for (const attribute of Object.values(geometry.attributes)) {
+        raw += (attribute.array as Float32Array).byteLength;
+      }
+    }
+    const data = await exportHlod(built.hlod);
+    expect(data.byteLength).toBeLessThan(raw * 0.5);
   });
 
   it('rejects data of another model', async () => {
-    const data = exportHlod((await build(createCity())).hlod);
+    const data = await exportHlod((await build(createCity())).hlod);
     const fewer = createCity();
     fewer.remove(fewer.children[0]!);
-    expect(() => importHlod(fewer, data)).toThrow('64 meshes were saved, the model has 63');
+    await expect(importHlod(fewer, data)).rejects.toThrow('64 meshes were saved, the model has 63');
     const changed = createCity();
     (changed.children[3] as Mesh).geometry = new SphereGeometry(1, 23, 12);
-    expect(() => importHlod(changed, data)).toThrow('mesh #3');
+    await expect(importHlod(changed, data)).rejects.toThrow('mesh #3');
+  });
+
+  it('rejects data of another format version', async () => {
+    const data = await exportHlod((await build(createCity())).hlod);
+    new DataView(data).setUint32(4, 2, true);
+    await expect(importHlod(createCity(), data)).rejects.toThrow(
+      'Unsupported three-auto-lod data version 2 (expected 3)',
+    );
+  });
+
+  it('can be aborted while importing or exporting', async () => {
+    const root = createCity();
+    const built = await build(root);
+    const data = await exportHlod(built.hlod);
+    const before = new AbortController();
+    before.abort();
+    await expect(importHlod(root, data, before)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(exportHlod(built.hlod, before)).rejects.toMatchObject({ name: 'AbortError' });
+
+    // Aborted while the import yields between slices: every slice looks long, so the
+    // import yields (and checks the signal) after each step.
+    const controller = new AbortController();
+    let calls = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      // Abort somewhere in the middle (after the meshes have been checked).
+      if (++calls === 100) controller.abort();
+      return calls * 100;
+    });
+    try {
+      await expect(importHlod(root, data, controller)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(calls).toBeGreaterThanOrEqual(100);
+    } finally {
+      now.mockRestore();
+    }
+    // The input is untouched.
+    expect(root.children).toHaveLength(65);
   });
 });
 

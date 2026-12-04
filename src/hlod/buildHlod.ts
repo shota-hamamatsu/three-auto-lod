@@ -13,6 +13,7 @@ import { toBufferAttribute } from '../io/attributes.js';
 import { transformPoint } from '../simplify/mergeCore.js';
 import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
+import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { PreparedLevels } from '../worker/protocol.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { Hlod, type HlodNode } from './Hlod.js';
@@ -705,35 +706,6 @@ async function nodeBorderLocks(
     locks.set(node, array);
   }
   return locks;
-}
-
-/**
- * Returns a function that yields to the event loop when the current slice of main-thread
- * work has taken more than a few milliseconds (and throws if `signal` was aborted).
- */
-function createSlicer(signal: AbortSignal | undefined): () => Promise<void> {
-  let sliceStart = performance.now();
-  return async () => {
-    if (performance.now() - sliceStart <= 8) return;
-    await yieldToEventLoop();
-    signal?.throwIfAborted();
-    sliceStart = performance.now();
-  };
-}
-
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof MessageChannel === 'undefined') {
-      setTimeout(resolve, 0);
-      return;
-    }
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      resolve();
-    };
-    channel.port2.postMessage(null);
-  });
 }
 
 /**
