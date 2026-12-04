@@ -26,7 +26,7 @@ import { withBase } from 'vitepress';
 - 起動時に高ポリゴンのサンプルシーンを生成し、GLTFExporter → GLTFLoader を通して読み込みます。
 - `.glb` をファイル選択またはドラッグ＆ドロップで差し替えられます（Draco / meshopt 圧縮にも対応）。
   `?url=<URL>` でも読み込めます（`.gltf` は外部ファイルを URL からの相対パスで読みます）。
-- GUI: LoD の on/off、pixel error、クロスフェード時間、フェード用マテリアルの事前コンパイル、レベル別の色分け、
+- GUI: LoD の on/off、pixel error、クロスフェード時間、インスタンスのカリング（`InstancedLod.frustumCulling`）、フェード用マテリアルの事前コンパイル、レベル別の色分け、
   ワイヤーフレーム、影、Worker 使用の切り替え、簡略化率、グリッド複製数、グリッドの描き方
   （コピー / `InstancedMesh` / `BatchedMesh`。後の 2 つはインスタンスごとの LoD になる）、
   レンダラ（WebGL / WebGPU。`?renderer=webgpu` で再読み込み, [WebGPU](/ja/guide/webgpu)）、再ビルド、
@@ -34,7 +34,7 @@ import { withBase } from 'vitepress';
   再ビルド中に設定を変えると、前のビルドは中断されます。
 - 左下: ビルド時間と実行場所、ビルド中のメインスレッド占有（Long Task）、事前コンパイルの結果、
   レベル別の三角形数、実際に描かれた三角形数 / draw call、使用中のレベルの分布（インスタンス単位）と
-  フェード中の数。
+  フェード中の数、カリングされたインスタンス数（`InstancedMesh` のグリッド）。
 
 ## HLOD ビューア（生成した街）
 

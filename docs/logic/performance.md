@@ -150,3 +150,23 @@ with as many draw calls as the baked ones (4 / 8 / 11 / 17 per depth, against 25
 The brightness of the root proxy seen from above (relative to the originals) was 0.23 before roughness / metalness
 maps were taken into account (drawn as metal, nearly black), and is 0.98 for the baked proxy and 0.95 for the atlas
 proxy after.
+
+## Many instances
+
+`InstancedLod` with 99,856 spheres (64 × 32 segments, 4 levels, 316 × 316 grid 4 units apart), 1024 × 768 at
+device pixel ratio 2, `fadeDuration` 0. One frame is update + render + GPU sync (median), with
+`frustumCulling` off and on measured alternately.
+
+| View                                           | Off                     | On (`frustumCulling`)                                        |
+| ---------------------------------------------- | ----------------------- | ------------------------------------------------------------ |
+| Inside the field, looking along it             | 39.5 M triangles, 14 ms | 9.5 M triangles (75,847 culled), 4.6–4.8 ms                  |
+| Above a corner, about 70% of the field in view | 39.4 M triangles, 14 ms | 27.6 M triangles (30,008 culled), 10.5 ms                    |
+| Inside, rotating 0.5° per frame for 60°        | 14–15 ms                | 5.8–8.8 ms; instance buffers rewritten 5 times in 120 frames |
+
+Without culling, most of the triangles are off-screen instances at the coarsest level. `update` alone takes about
+0.9 ms (off) and 1.0 ms (on) per frame for the 99,856 instances while the camera moves, and the culling test is
+skipped while the camera is still. Culling is lazy with a margin (`cullingMargin`, 0.2 by default), so a rotating
+camera rewrites the instance buffers only every 10° or so instead of every frame.
+
+In the glTF viewer (30 × 30 instanced grid, 3,600 instances), turning culling on drew 9.9 / 15.6 / 14.4 M triangles
+instead of 22.3 M in three views, with no pixel difference.

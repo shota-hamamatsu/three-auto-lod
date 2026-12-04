@@ -195,6 +195,115 @@ describe('InstancedLod', () => {
     expect(lod.getLevelAt(0)).toBeLessThan(small);
   });
 
+  describe('frustumCulling', () => {
+    /** A camera at (x, 0, z) looking along -z (or +z with `away`). */
+    const view = (x: number, z: number, away = false): PerspectiveCamera => {
+      const camera = new PerspectiveCamera(50, 1, 0.1, 10000);
+      camera.position.set(x, 0, z);
+      if (away) camera.rotation.y = Math.PI;
+      camera.updateMatrixWorld();
+      return camera;
+    };
+    const drawn = (lod: InstancedLod): number => levelCounts(lod).reduce((a, b) => a + b, 0);
+
+    it('is off by default and draws only the instances in view when on', () => {
+      const { lod } = build();
+      lod.fadeDuration = 0;
+      expect(lod.frustumCulling).toBe(false);
+      // From (0, 0, 5) only the instance at x = 0 is in view.
+      lod.update(createCamera(0), 0);
+      expect(drawn(lod)).toBe(5);
+      lod.frustumCulling = true;
+      lod.update(createCamera(0), 1);
+      expect(drawn(lod)).toBe(1);
+      expect(lod.culledCount).toBe(4);
+      expect(lod.levels[0]!.object.count).toBe(1);
+      // Levels are still selected for culled instances.
+      expect(lod.getLevelAt(4)).toBe(2);
+      lod.frustumCulling = false;
+      lod.update(createCamera(0), 2);
+      expect(drawn(lod)).toBe(5);
+      expect(lod.culledCount).toBe(0);
+    });
+
+    it('rewrites the instances only when a culled instance comes into view', () => {
+      const { lod } = build();
+      lod.fadeDuration = 0;
+      lod.frustumCulling = true;
+      const camera = createCamera(0);
+      lod.update(camera, 0);
+      const matrices = lod.levels[0]!.object.instanceMatrix;
+      const version = matrices.version;
+      // Turning a little (less than the margin) changes nothing.
+      camera.rotation.y = 0.1;
+      camera.updateMatrixWorld();
+      lod.update(camera, 1);
+      expect(matrices.version).toBe(version);
+      // Looking at the instance at x = 10 draws it.
+      camera.lookAt(10, 0, 0);
+      camera.updateMatrixWorld();
+      lod.update(camera, 2);
+      expect(lod.levels[0]!.object.instanceMatrix.version).toBeGreaterThan(version);
+      expect(drawn(lod)).toBeGreaterThanOrEqual(2);
+    });
+
+    it('includes instances within the margin', () => {
+      const { lod } = build();
+      lod.fadeDuration = 0;
+      lod.frustumCulling = true;
+      // From (-10, 0, 5) the instance at x = 0 is just outside the view (25 degrees each side).
+      lod.cullingMargin = 0;
+      lod.update(createCamera(-10), 0);
+      expect(drawn(lod)).toBe(0);
+      lod.cullingMargin = 0.6;
+      lod.update(createCamera(-10), 1);
+      expect(drawn(lod)).toBe(1);
+    });
+
+    it('switches culled instances without a fade and ends the fades of culled instances', () => {
+      const { lod } = build();
+      lod.fadeDuration = 1;
+      lod.frustumCulling = true;
+      lod.levels[1]!.distance = 1000;
+      lod.levels[2]!.distance = 2000;
+      // From (20, 0, 60) all instances are in view at level 0.
+      lod.update(view(20, 60), 0);
+      lod.update(view(20, 60), 10);
+      expect(drawn(lod)).toBe(5);
+      expect(lod.levels[0]!.object.count).toBe(5);
+
+      // Far away (level 1) and in view: they fade.
+      lod.update(view(20, 1500), 10);
+      lod.update(view(20, 1500), 10.5);
+      expect(lod.fadingCount).toBe(5);
+      expect(drawn(lod)).toBe(10);
+      // Turning away culls them: the fades end.
+      lod.update(view(20, 1500, true), 10.6);
+      expect(lod.isFading).toBe(false);
+      expect(drawn(lod)).toBe(0);
+      for (const level of lod.levels) expect(level.object.material).toBe(lod.source.material);
+      // Farther away (level 2) while culled: no fade.
+      lod.update(view(20, 3000, true), 10.7);
+      expect(lod.isFading).toBe(false);
+      expect([0, 1, 2, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([2, 2, 2, 2, 2]);
+      // Back in view: drawn at their level without a fade.
+      lod.update(view(20, 3000), 10.8);
+      expect(lod.isFading).toBe(false);
+      expect(levelCounts(lod)).toEqual([0, 0, 5]);
+      const fade = lod.levels[2]!.object.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE);
+      for (let j = 0; j < 5; j++) expect(fade.getX(j)).toBe(1);
+    });
+
+    it('is copied by clone', () => {
+      const { lod } = build();
+      lod.frustumCulling = true;
+      lod.cullingMargin = 0.3;
+      const copy = lod.clone();
+      expect(copy.frustumCulling).toBe(true);
+      expect(copy.cullingMargin).toBe(0.3);
+    });
+  });
+
   it('raycasts the source instances', () => {
     const { root, lod } = build();
     root.updateMatrixWorld();

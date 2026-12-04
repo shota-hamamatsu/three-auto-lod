@@ -90,10 +90,13 @@ currently showing that level, and switches cross-fade per instance. A `BatchedMe
 `BatchedLod` whose new `BatchedMesh` holds the original geometries plus their levels; each
 instance's geometry id is switched to the chosen level (instantly, no fade). Both choose levels
 like `AutoLod` (distance, instance scale, hysteresis) and are set up by `updateLodThresholds`.
+With many instances, `instancedLod.frustumCulling = true` draws only the instances in view
+(off by default: with it on, instances outside the camera's view cast no shadows).
 
 ```ts
 const { root, lods, instancedLods, batchedLods } = await buildLodAsync(scene, { pool });
 instancedLods[0].setMatrixAt(3, matrix); // move instance 3 (or edit lod.source and set needsUpdate)
+instancedLods[0].frustumCulling = true; // skip off-screen instances
 batchedLods[0].mesh.setMatrixAt(3, matrix); // use the BatchedMesh as before
 ```
 
@@ -177,6 +180,8 @@ explicit time.
   texture detail (controlled by `textureDetailTolerance`).
 - On WebGPU, HLOD is untested and `precompileFade` does not handle shadow materials.
 - `BatchedLod` switches without a cross-fade; `InstancedMesh` / `BatchedMesh` are not part of HLOD.
+- `InstancedLod` draws off-screen instances unless `frustumCulling` is on, and with it on they
+  cast no shadows (culling uses the rendering camera).
 - Saved LoD / HLOD data must be imported with the same model, and the data format may change
   between 0.x versions (build again in that case).
 - With `VSMShadowMap`, a fading shadow caster with nothing behind it in the shadow map loses most

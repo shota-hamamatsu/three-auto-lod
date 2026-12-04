@@ -71,6 +71,13 @@ paths:
     （`shareGeometry`）に付ける。**この共有ジオメトリは dispose しない**（WebGL の geometry dispose は共有している
     属性の GPU バッファも消すため）。`dispose()` はレベルの `InstancedMesh.dispose()`（インスタンスバッファ）だけ。
   - バウンディングスフィアは `source` の全インスタンス分を全レベルで共有（レベルごとに計算し直さない）。
+  - `frustumCulling`（既定 off。シャドウパスは update を呼ばないので、on だと視野外の影が消える）:
+    インスタンスごとの球（ジオメトリの球 × 最大拡大率）を local 空間の視錐台（proj * view * matrixWorld）で判定。
+    遅延: 描くのは視野 + `cullingMargin * 距離` 以内。カリング中のものが視野に入る / 描画中のものが 2 倍の余裕より
+    外に出たときだけ計算し直す（回転中も 10° 程度ごと）。local→clip 行列が前回と同じなら判定自体を省く。
+    カリング中のインスタンスはフェードなしで切り替え、フェード中にカリングされたらフェードを終える
+    （画面外のフェードでクローンへの差し替えが続かないように）。選択（getLevelAt）は全インスタンスで続ける。
+    計測は 10 万球で中から 14 ms → 4.7 ms（docs/logic/performance.md「Many instances」）。
   - レイキャストは `source` に委譲し、`object` を `InstancedLod` に書き換える。
   - Object3D には r18x で `count` があるので、インスタンス数の getter は `instanceCount`。
 - `BatchedLod.ts`: `BatchedMesh` から各ジオメトリを取り出し（`getGeometryRangeAt` の vertexStart / indexStart。

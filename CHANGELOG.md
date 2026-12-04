@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `InstancedLod.frustumCulling` (default off): draws only the instances in view, recomputing the
+  drawn set lazily with a margin (`cullingMargin`) so a moving camera does not rewrite the
+  instance buffers every frame; `culledCount`. With 100 K instances viewed from inside the field,
+  the triangles drawn went from 39.5 M to 9.5 M and the frame time from 14 ms to 4.7 ms.
+
 ## 0.1.0
 
 First release.

@@ -9,6 +9,8 @@
   material array is skipped.
 - An `InstancedLod` keeps a matrix (and color) buffer of the full instance count per level, and
   its selection visits every instance each frame (proportional to the instance count).
+- `InstancedLod` draws every instance unless `frustumCulling` is on. Culling uses the camera passed
+  to `update` (the last one rendered), so with it on, instances outside the view cast no shadows.
 - `SkinnedMesh` and meshes with morph targets are excluded from LoD / HLOD (left as they are).
   `InstancedMesh` and `BatchedMesh` get mesh LoD, but are excluded from HLOD.
 - The error is geometric, so shading degradation tends to be underestimated. Start tuning `pixelError` at 1–2 px.
