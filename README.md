@@ -1,5 +1,7 @@
 # three-auto-lod
 
+[![npm](https://img.shields.io/npm/v/three-auto-lod)](https://www.npmjs.com/package/three-auto-lod)
+
 Automatic Level of Detail for [three.js](https://threejs.org/): give it any loaded `Object3D`
 (glTF, OBJ, FBX, STL, ...) and it generates simplified levels with
 [meshoptimizer](https://github.com/zeux/meshoptimizer) in Web Workers, then switches between them
