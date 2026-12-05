@@ -43,7 +43,8 @@ cluster LoD) are not required for 1.0.
   scenes, many instances), fix what they find and add the results to the measurements.
 - Done: decompress saved HLOD data in workers (100x100 city: 0.9–1.0 s → 0.5–0.65 s, main
   thread about 0.9 → 0.45 s). What remains on the main thread is mostly cloning the original
-  meshes (about 0.2 s for 35,299 meshes).
+  meshes, now 25% shorter (35,299 meshes: about 137 → 105 ms; the `Object3D` constructor
+  itself is most of the rest).
 - Done: tried models with materials that cannot be baked (texture transforms, second UV,
   unlit, emissive, transmission, alpha test and blend, KTX2), a 200x200 city (141,200 meshes)
   and 1,000,000 instances. Fixed: proxies losing `uv` / `uv1` / `normal`, an empty root proxy,
