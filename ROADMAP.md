@@ -24,26 +24,32 @@ cluster LoD) are not required for 1.0.
   `three-auto-lod/webgpu`).
 - Push to GitHub, enable Pages and CI, then `npm publish`, and start collecting feedback.
 
-### 0.2: Real models
+### 0.2.0: Real models (released 2026-12-05)
 
-- Test on more real models: materials that cannot be baked or put in the atlas, very large scenes,
-  many instances. Fix what they find and add the results to the measurements.
-  - Done so far: ABeautifulGame and FlightHelmet (found glass baked as opaque, and Phong /
-    Lambert materials of OBJ / FBX never baked), a 100x100 generated city (found main-thread
-    stalls while building), 100,000 instances.
-  - Done: per-instance culling for `InstancedLod` (`frustumCulling`), an asynchronous
-    `importHlod` (no Long Task), smaller saved data with meshopt compression (100x100 city:
-    511 → 108 MB).
-  - Still open: decompressing saved HLOD data in a worker (the 100x100 city takes 1.1 s on the
-    main thread in short tasks).
-- Check HLOD on `WebGPURenderer` (done: atlas proxies needed a TSL shader, `enableWebGPU()`).
-- Act on feedback from the first release.
+- **Tested on more real models and scenes**: ABeautifulGame and FlightHelmet (found glass baked
+  as opaque, and Phong / Lambert materials of OBJ / FBX never baked), a 100x100 generated city
+  (found main-thread stalls while building), 100,000 instances.
+- **Per-instance culling** for `InstancedLod` (`frustumCulling`).
+- **Saved data**: asynchronous import and export (no Long Task) and meshopt compression (100x100
+  city: 511 → 108 MB). Breaking: the functions return Promises, and data saved by 0.1.0 must be
+  built again.
+- **HLOD on `WebGPURenderer`**: atlas proxies needed a TSL shader (`enableWebGPU()`).
+- **three.js range**: the minimum (r170) and the latest are tested in CI, which found and fixed
+  what r170 broke.
+
+### 0.3: More real models and feedback
+
+- Keep testing on real models (materials that cannot be baked or put in the atlas, very large
+  scenes, many instances), fix what they find and add the results to the measurements.
+- Decompress saved HLOD data in a worker (the 100x100 city takes 1.1 s on the main thread in
+  short tasks).
+- Act on feedback from the first releases.
 
 ### 0.9: Preparing to freeze the API
 
 - Review the public API: names, option defaults, the shape of `stats`.
 - Decide what to deprecate and write a migration guide.
-- Decide the supported range of three.js and test both ends (the minimum and the latest) in CI.
+- Confirm the supported range of three.js (both ends are tested in CI since 0.2.0).
 
 ### 1.0
 
@@ -58,5 +64,6 @@ cluster LoD) are not required for 1.0.
 
 ## Priorities
 
-After 0.1.0, the most impactful item is testing on more real models (0.2). How far to go with
-WebGPU (HLOD, stage C) depends on how far three.js itself moves to WebGPU, so it stays flexible.
+After 0.2.0, the most impactful items are testing on more real models and acting on feedback
+(0.3). How far to go with WebGPU (HLOD, stage C) depends on how far three.js itself moves to
+WebGPU, so it stays flexible.
