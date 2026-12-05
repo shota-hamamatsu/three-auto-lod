@@ -451,7 +451,14 @@ export const buildCounts = new WeakMap<
 
 /** A clone of an original mesh with its transform relative to the HLOD root. @internal */
 export function cloneOriginal(item: Item, index: number): Mesh {
-  const clone = item.mesh.clone(false);
+  const source = item.mesh;
+  // `clone()` runs `new Mesh()`, whose default arguments create a geometry and a material that
+  // `copy` then replaces: constructing with the source's own is the same mesh in 60% of the time
+  // (35,299 meshes: 180 -> 115 ms). Subclasses keep `clone()` (their constructors may differ).
+  const clone =
+    source.constructor === Mesh
+      ? new Mesh(source.geometry, source.material).copy(source, false)
+      : source.clone(false);
   clone.matrixAutoUpdate = false;
   clone.matrix.copy(item.matrix);
   clone.matrixWorldNeedsUpdate = true;
