@@ -1,6 +1,6 @@
 {
   "name": "three-auto-lod",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Generate and display LoD (Level of Detail) for arbitrary three.js objects (glTF, OBJ, FBX, ...).",
   "keywords": [
     "three",

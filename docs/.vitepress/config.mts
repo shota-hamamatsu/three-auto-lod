@@ -16,6 +16,7 @@ function jaSidebar(): DefaultTheme.Sidebar {
         { text: '保存と中断', link: '/ja/guide/saving' },
         { text: 'バンドラと Worker', link: '/ja/guide/bundlers' },
         { text: 'WebGPU', link: '/ja/guide/webgpu' },
+        { text: '0.3 への移行', link: '/ja/guide/migration' },
       ],
     },
     {
@@ -50,6 +51,7 @@ function enSidebar(): DefaultTheme.Sidebar {
         { text: 'Saving and cancelling', link: '/guide/saving' },
         { text: 'Bundlers and workers', link: '/guide/bundlers' },
         { text: 'WebGPU', link: '/guide/webgpu' },
+        { text: 'Migrating to 0.3', link: '/guide/migration' },
       ],
     },
     {
