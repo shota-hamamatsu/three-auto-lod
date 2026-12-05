@@ -320,6 +320,11 @@ export class SimplifyWorkerPool {
     return this.queue.length;
   }
 
+  /** Number of workers running a job. @internal */
+  get busyWorkers(): number {
+    return this.slots.filter((s) => s.part !== null).length;
+  }
+
   /** Number of workers currently alive. */
   get workerCount(): number {
     return this.slots.length;

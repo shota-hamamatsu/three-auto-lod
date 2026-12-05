@@ -66,6 +66,10 @@ paths:
   `take(node)` はチャンクが `waiting`（未送信）/ `queued`（`decodeArrays` の `onStart` がまだ = Worker 未着手）なら
   取り戻して（queued は job を abort → プールのキューから除かれる）メインスレッドで展開し、`running` のときだけ待つ。
   共有プールがビルド中でも import がメインスレッド版より遅くならないため（「busy な Worker を待たない」）。
+  送るのは `poolBusy()` でないときだけ: ほかのジョブがキューにいる（`pool.pending` > 自分の queued 数）か、ほかのジョブが
+  全 Worker を使っている（`pool.busyWorkers` − 自分の running 数 ≥ size）。取り戻しただけでは送信を止めない
+  （d767080 では止めていた。FIFO なので空いたプールで自分のチャンクを取り戻すことはまずないが、ビルドが一時的に
+  いただけで以後ずっと Worker を使わなくなった）。`take` のたびに `pump` するので、プールが空けば送信を再開する。
   中断用の signal は全ジョブで 1 つのリスナーにまとめる（ジョブごとに付けると Node で MaxListeners の警告）。
   `pool` なしでは proxy が `importTuning.minWorkerBytes`（2 MB）以上のときだけ一時プールを作る（テストで値を変える）。
   展開（meshopt + 格子 → Float32）は `src/io/decodeCore.ts` で、three を import しない（Worker に入る）。

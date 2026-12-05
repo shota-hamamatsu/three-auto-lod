@@ -148,18 +148,20 @@ now the largest part. No Long Task with the main thread only or a shared pool; t
 saved data in all three ways.
 
 A pool shared with a build: the import used to wait behind the build's jobs. Now at most two chunks per worker are in
-flight (instead of all of them, about 100 MB of copies for the 100x100 city), and chunks still queued when their nodes
-are reached are decoded on the main thread. Importing the 100x100 city while the same pool builds it (started 0.8 s
-earlier), 2–3 runs each:
+flight (instead of all of them, about 100 MB of copies for the 100x100 city). Chunks are only sent while no other job
+waits in the pool's queue or holds all of its workers (sending resumes when the pool is free again), and chunks still
+queued when their nodes are reached are decoded on the main thread. 100x100 city, 3 runs each, the modes alternated in
+one session:
 
-| Pool busy with a build | Before      | After       |
-| ---------------------- | ----------- | ----------- |
-| Shared pool (`pool`)   | 1.31–1.36 s | 0.86–1.28 s |
-| Main thread only       | 1.09–1.19 s | 1.36–1.67 s |
+| Pool                                          | Main thread only | Shared pool (`pool`)        | Temporary pool |
+| --------------------------------------------- | ---------------- | --------------------------- | -------------- |
+| Idle                                          | 0.99–1.16 s      | 0.62–0.86 s (all 23 chunks) | 0.63–0.76 s    |
+| Building the same city (started 0.8 s before) | 1.34–1.52 s      | 1.13–1.29 s (no chunk sent) | —              |
 
-The main-thread import itself is unchanged; the two columns were measured in different sessions, and the idle imports of
-the second session were slower too (main thread only 1.05–1.27 s, shared pool 0.68–0.80 s, temporary pool 0.58–0.73 s).
-What matters is the order within a column: before, the shared pool was slower than the main thread; now it is faster.
+Before these changes the shared pool took 1.31–1.36 s while building, against 1.09–1.19 s for the main thread only
+(another session). The idle times are slower than in the first table on this page in every mode, including the main
+thread only, whose code did not change. Without the limit on chunks in flight, the shared pool took 0.54–0.75 s
+against 0.70–0.80 s with it (4 alternated runs; within the noise, so the limit stays).
 
 ## A real model (Sponza, glTF Sample Assets)
 

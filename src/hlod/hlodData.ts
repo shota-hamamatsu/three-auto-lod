@@ -492,8 +492,6 @@ interface Chunk {
    * `done`: decoded; `main`: left to the main thread (taken back, or failed in the worker).
    */
   state: 'waiting' | 'queued' | 'running' | 'done' | 'main';
-  /** Taken back from the pool's queue (see `take`). */
-  takenBack: boolean;
   job: AbortController | null;
   settled: Promise<void> | null;
 }
@@ -507,8 +505,9 @@ interface Chunk {
  * Returns `take(node)`, to call before building a node's proxy: it waits for the node's chunk
  * only while a worker is decoding it. A chunk not sent yet, or still queued behind other jobs
  * of the pool (e.g. a build), is taken back and its arrays are decoded on the main thread (the
- * import does not wait for busy workers). Once a chunk has been taken back, no further chunks
- * are sent. It never rejects (a chunk that failed in
+ * import does not wait for busy workers). Taking a chunk back does not stop the others: new
+ * chunks are only held back while other jobs wait in the pool's queue or hold all of its
+ * workers, and sending resumes when they are done. It never rejects (a chunk that failed in
  * a worker is decoded on the main thread as well).
  */
 function decodeInWorkers(
@@ -531,7 +530,6 @@ function decodeInWorkers(
           start: byteOffset,
           end: byteOffset,
           state: 'waiting',
-          takenBack: false,
           job: null,
           settled: null,
         };
@@ -550,8 +548,23 @@ function decodeInWorkers(
     for (const c of chunks) c.job?.abort(signal.reason);
   });
   const maxInFlight = Math.max(1, pool.size * importTuning.chunksPerWorker);
-  let inFlight = 0;
+  /** Chunks sent and not settled. */
+  const inFlight = new Set<Chunk>();
   let next = 0;
+  /**
+   * Whether other jobs (e.g. a build) wait in the pool's queue or hold all its workers: new
+   * chunks would only be copied to wait behind them, and then be taken back. Chunks of this
+   * import waiting behind each other are fine (the workers take them in turn).
+   */
+  const poolBusy = (): boolean => {
+    let queued = 0;
+    let running = 0;
+    for (const c of inFlight) {
+      if (c.state === 'queued') queued++;
+      else if (c.state === 'running') running++;
+    }
+    return pool.pending > queued || pool.busyWorkers - running >= pool.size;
+  };
   const send = (c: Chunk): void => {
     const arrays = c.arrays.map((a) => ({
       ...a,
@@ -559,7 +572,7 @@ function decodeInWorkers(
     }));
     c.state = 'queued';
     c.job = new AbortController();
-    inFlight++;
+    inFlight.add(c);
     c.settled = pool
       .decodeArrays(reader.buffer.slice(c.start, c.end), arrays, c.job.signal, () => {
         if (c.state === 'queued') c.state = 'running';
@@ -575,15 +588,13 @@ function decodeInWorkers(
         },
       )
       .finally(() => {
-        inFlight--;
+        inFlight.delete(c);
         c.job = null;
-        // A chunk taken back from the queue means the pool is busy: send no more (they would
-        // only be copied to wait in the queue). Otherwise keep the workers fed.
-        if (!c.takenBack) pump();
+        pump();
       });
   };
   const pump = (): void => {
-    while (inFlight < maxInFlight && next < chunks.length && !signal.aborted) {
+    while (inFlight.size < maxInFlight && next < chunks.length && !signal.aborted && !poolBusy()) {
       const c = chunks[next++] as Chunk;
       if (c.state === 'waiting') send(c);
     }
@@ -591,14 +602,15 @@ function decodeInWorkers(
   pump();
 
   return async (node) => {
+    // Resumes sending when the pool has become free again (nothing else would).
+    pump();
     const c = nodeChunk[node];
     if (!c) return;
     if (c.state === 'waiting') {
       c.state = 'main';
     } else if (c.state === 'queued') {
-      // Behind other jobs: do not wait for busy workers.
+      // Behind other jobs (or this import's own): do not wait for busy workers.
       c.state = 'main';
-      c.takenBack = true;
       c.job?.abort();
     } else if (c.state === 'running') {
       await c.settled;

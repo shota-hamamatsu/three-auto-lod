@@ -7,8 +7,10 @@
   worker fails, it decompresses on the main thread as before. Without `pool`, a temporary pool is
   created only for data with more than 2 MB of proxies. The 100x100 city (35,299 meshes) imports
   in 0.5–0.65 s instead of 0.9–1.0 s, with about 0.45 s on the main thread instead of 0.9 s.
-  At most two chunks per worker are in flight, and chunks still queued behind other jobs of a
-  busy pool (e.g. a build) are decoded on the main thread instead of waited for.
+  At most two chunks per worker are in flight. While other jobs (e.g. a build) wait in the pool's
+  queue or hold all of its workers, no chunk is sent, and chunks still queued when needed are
+  decoded on the main thread instead of waited for (100x100 city while the same pool builds it:
+  1.13–1.29 s, against 1.34–1.52 s on the main thread only).
 
 ## 0.2.0
 

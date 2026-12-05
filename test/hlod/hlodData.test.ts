@@ -13,6 +13,7 @@ import { buildHlod, type HlodBuildResult } from '../../src/hlod/buildHlod.js';
 import { exportHlod, importHlod, importTuning } from '../../src/hlod/hlodData.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
+import { ContainerReader } from '../../src/io/container.js';
 import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import type { SimplifyRequest } from '../../src/worker/protocol.js';
@@ -393,8 +394,8 @@ describe('importHlod in workers', () => {
         return decodeArrays(...args);
       };
       const { hlod } = await importHlod(root, data, { pool });
-      // Only the first chunks were sent (copied): none after one was taken back.
-      expect(sent).toBe(importTuning.chunksPerWorker);
+      // Its only worker is taken by another job: no chunk was copied to wait behind it.
+      expect(sent).toBe(0);
       expect(proxyData(hlod)).toEqual(expected);
       // Every chunk was taken back from the queue and decoded on the main thread.
       expect(FakeWorker.instances).toHaveLength(1);
@@ -404,6 +405,87 @@ describe('importHlod in workers', () => {
       await expect(busy).resolves.toBeInstanceOf(Float32Array);
     } finally {
       pool.dispose();
+    }
+  });
+
+  it('keeps using an idle pool, and resumes when a busy pool becomes free', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    // Slow workers: the main thread catches up with the chunks.
+    class SlowWorker extends FakeWorker {
+      override postMessage(message: unknown, transfer: Transferable[]): void {
+        const request = structuredClone(message, { transfer });
+        setTimeout(() => super.postMessage(request, []), 5);
+      }
+    }
+    const counted = (pool: SimplifyWorkerPool): { sent: number } => {
+      const decodeArrays = pool.decodeArrays.bind(pool);
+      const count = { sent: 0 };
+      pool.decodeArrays = (...args) => {
+        count.sent++;
+        return decodeArrays(...args);
+      };
+      return count;
+    };
+    const decodes = (): number =>
+      FakeWorker.instances.flatMap((w) => w.kinds).filter((k) => k === 'decode').length;
+
+    // Idle pool: every chunk goes to the worker (none is decoded on the main thread).
+    const idle = new SimplifyWorkerPool({ size: 1, createWorker: () => new SlowWorker() });
+    const idleCount = counted(idle);
+    try {
+      const { hlod } = await importHlod(root, data, { pool: idle });
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(idleCount.sent).toBeGreaterThan(importTuning.chunksPerWorker);
+      expect(decodes()).toBe(idleCount.sent);
+    } finally {
+      idle.dispose();
+    }
+
+    // Busy at first (another job holds the only worker, released soon): the first chunks are
+    // decoded on the main thread, then the workers are used again.
+    FakeWorker.reset();
+    let release = (): void => {};
+    class HoldingWorker extends FakeWorker {
+      private held = true;
+      override postMessage(message: unknown, transfer: Transferable[]): void {
+        if (!this.held) {
+          super.postMessage(message, transfer);
+          return;
+        }
+        this.held = false;
+        release = () => super.postMessage(message, transfer);
+      }
+    }
+    const busy = new SimplifyWorkerPool({ size: 1, createWorker: () => new HoldingWorker() });
+    const busyCount = counted(busy);
+    // Every slice yields, so the other job can finish during the import; it is released once
+    // the main thread has decoded a few arrays itself.
+    let calls = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => ++calls * 100);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with apply below
+    const get = ContainerReader.prototype.get;
+    let gets = 0;
+    const spy = vi.spyOn(ContainerReader.prototype, 'get').mockImplementation(function (
+      this: ContainerReader<unknown>,
+      ...args
+    ) {
+      if (++gets === 10) setTimeout(() => release(), 0);
+      return get.apply(this, args);
+    });
+    try {
+      const other = busy.borderPositions(toRawGeometry(new SphereGeometry(1, 8, 4)).raw);
+      const { hlod } = await importHlod(root, data, { pool: busy });
+      await other;
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(busyCount.sent).toBeGreaterThan(0);
+      expect(decodes()).toBe(busyCount.sent);
+      // Not all: the chunks needed while the worker was busy were decoded on the main thread.
+      expect(busyCount.sent).toBeLessThan(idleCount.sent);
+    } finally {
+      now.mockRestore();
+      spy.mockRestore();
+      busy.dispose();
     }
   });
 
