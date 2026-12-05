@@ -24,7 +24,7 @@ import { withBase } from 'vitepress';
 メッシュ単位の LoD（[メッシュ LoD](/ja/guide/mesh-lod)）のデモです。
 
 - 起動時に高ポリゴンのサンプルシーンを生成し、GLTFExporter → GLTFLoader を通して読み込みます。
-- `.glb` をファイル選択またはドラッグ＆ドロップで差し替えられます（Draco / meshopt 圧縮にも対応）。
+- `.glb` をファイル選択またはドラッグ＆ドロップで差し替えられます（Draco / meshopt 圧縮と KTX2（Basis Universal）テクスチャにも対応）。
   `?url=<URL>` でも読み込めます（`.gltf` は外部ファイルを URL からの相対パスで読みます）。
 - GUI: LoD の on/off、pixel error、クロスフェード時間、インスタンスのカリング（`InstancedLod.frustumCulling`）、フェード用マテリアルの事前コンパイル、レベル別の色分け、
   ワイヤーフレーム、影、Worker 使用の切り替え、簡略化率、グリッド複製数、グリッドの描き方

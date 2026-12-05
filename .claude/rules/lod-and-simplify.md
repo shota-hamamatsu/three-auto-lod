@@ -85,6 +85,10 @@ paths:
     カリング中のインスタンスはフェードなしで切り替え、フェード中にカリングされたらフェードを終える
     （画面外のフェードでクローンへの差し替えが続かないように）。選択（getLevelAt）は全インスタンスで続ける。
     計測は 10 万球で中から 14 ms → 4.7 ms（docs/logic/performance.md「Many instances」）。
+  - **選択の省略**（`sameSelection`）: local 空間のカメラ位置・距離スケール・インスタンス数・各レベルの distance /
+    hysteresis を `selectionKey` に覚え、同じで `updateCulling` の変化もフェード中のものもなければ選択を省く
+    （マテリアルの差し替えだけはやり直す）。レベルは距離だけで決まるので回転では省ける。100 万インスタンスで
+    静止 10 ms → 0、平行移動中は 35 ms のまま（インスタンス数に比例）。
   - レイキャストは `source` に委譲し、`object` を `InstancedLod` に書き換える。
   - Object3D には r18x で `count` があるので、インスタンス数の getter は `instanceCount`。
 - `BatchedLod.ts`: `BatchedMesh` から各ジオメトリを取り出し（`getGeometryRangeAt` の vertexStart / indexStart。

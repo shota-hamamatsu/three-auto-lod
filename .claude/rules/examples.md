@@ -12,7 +12,8 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
 ## glTF PoC ビューア（examples/gltf）
 
 - 起動時に高ポリゴンのサンプルシーンを生成し、GLTFExporter → GLTFLoader を通して読み込む（外部アセット不要）。
-  `.glb` はファイル選択またはドラッグ＆ドロップで差し替え可能。`?url=<glbのURL>` でも読める。Draco / meshopt 対応。
+  `.glb` はファイル選択またはドラッグ＆ドロップで差し替え可能。`?url=<glbのURL>` でも読める。Draco / meshopt / KTX2 対応（`examples/shared/gltfLoader.ts` の `createGltfLoader(renderer)`。
+  KTX2 のトランスコーダは jsdelivr の、インストールした three と同じリビジョンのもの）。
   外部ファイル参照のある `.gltf` はファイル選択では読めない（`.glb` を使う）。
 - GUI: LoD の on/off、pixel error、クロスフェード時間、フェード用マテリアルの事前コンパイル、レベル別の色分け、
   ワイヤーフレーム、影、Worker 使用の切替、簡略化率、グリッド複製数、再ビルド。
@@ -82,3 +83,13 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
   明るさの比（RGB 合計の比）も見ると、マテリアルの取り違え（例: metalness）がすぐ分かる。
 - 構築時間を測るときは、ページを再読み込みしてから（テクスチャの解析はテクスチャごとにキャッシュされるので、
   2 回目以降のビルドは速い）`params.cacheData = false` で `hlodDebug.rebuild()` する。
+
+## 大きなシーンの計測（0.3）
+
+- `src/` を編集すると Vite がページを再読み込みし、コンソールで作った変数（保存データ・計測用の関数）は消える。
+  大きなシーンは計測のたびに作り直す前提で、手順をスクリプトにしておく。
+- 200x200 の街（`params.citySize = 200`）はビルド 30 秒・ヒープ約 2.8 GB。描画ループを止めて
+  （`renderer.setAnimationLoop(null)`）Long Task を数える。フレーム時間は update + render + `readPixels`（GPU 同期）。
+- `hlod.enabled` を毎フレーム切り替えると 14 万メッシュの visible が毎回変わり、その分が上乗せされる。
+  比較は連続したフレームで、条件を交互に入れ替えて計測する。
+- `Hlod` のコンストラクタを計測するときは、親のないメッシュを渡す（親付きだと `remove` が線形で 2 乗になる）。

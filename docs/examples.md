@@ -24,7 +24,7 @@ The demos use WebGL and Web Workers. If the embedded view is too small, use "Ope
 A demo of per-mesh LoD ([Mesh LoD](/guide/mesh-lod)).
 
 - On start it generates a high-poly sample scene and loads it through GLTFExporter → GLTFLoader.
-- Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression supported).
+- Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression and KTX2 (Basis Universal) textures supported).
   `?url=<URL>` also works (a `.gltf` loads its external files relative to the URL).
 - GUI: LoD on/off, pixel error, cross-fade duration, culling instances (`InstancedLod.frustumCulling`), precompiling the fade materials, coloring by level,
   wireframe, shadows, using workers, simplification ratios, grid copies, how the grid is drawn
