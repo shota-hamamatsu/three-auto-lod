@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Fixes for three r170 (the oldest supported release), now tested in CI together with the latest
   three: `AutoLod.dispose()` and `Hlod.dispose()` threw (`Object3D.dispose` does not exist in
