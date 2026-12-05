@@ -45,9 +45,10 @@ if (!saved) await saveToCache(key, await exportHlod(hlod));
 - 4 つの関数はどれも `Promise` を返し、`{ signal }`（`AbortSignal`、[ビルドの中断](#ビルドの中断)）を受け取ります。
   メインスレッドでの処理はイベントループに譲りながら短く区切って行うので、描画や入力を止めません。
 - `importHlod` は proxy の展開を Web Worker で行います（`ImportHlodOptions`）。`pool` に `SimplifyWorkerPool` を
-  渡すとその Worker を使い回し、渡さなければ proxy が 2 MB を超えるデータのときだけ一時的なプールを作ります。
-  `Worker` がない環境（Node・テスト）、`workers: false`、Worker が失敗したときはメインスレッドで展開し、
-  結果は同じです。100x100 の街（35,299 メッシュ）: 0.5〜0.6 秒、うちメインスレッドは約 0.45 秒
+  渡すとその Worker を使い回し（独自の `createWorker` なら、グローバルな `Worker` がなくても使えます）、
+  渡さなければ `Worker` がある環境で、proxy が 2 MB を超えるデータのときだけ一時的なプールを作ります。
+  `workers: false`、`Worker` も `pool` もない環境、Worker が失敗したときはメインスレッドで展開し、結果は同じです。
+  ほかのジョブ（ビルドなど）で忙しいプールは待たず、必要になった時点でまだ順番待ちの部分はメインスレッドで展開します。100x100 の街（35,299 メッシュ）: 0.5〜0.6 秒、うちメインスレッドは約 0.45 秒
   （Worker なしでは 0.9〜1.0 秒）。`importLod`・`exportLod`・`exportHlod` はメインスレッドで動きます
   （メッシュ LoD の読み込みは数 ms）。
 

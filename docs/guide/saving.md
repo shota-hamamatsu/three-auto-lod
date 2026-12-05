@@ -49,9 +49,12 @@ if (!saved) await saveToCache(key, await exportHlod(hlod));
   [Cancelling a build](#cancelling-a-build)). The main-thread part runs in short slices that yield
   to the event loop, so they do not block rendering or input.
 - `importHlod` decompresses the proxies in Web Workers (`ImportHlodOptions`): pass your
-  `SimplifyWorkerPool` as `pool` to reuse its workers, otherwise a temporary pool is created for
-  data with more than 2 MB of proxies. Without `Worker` (Node, tests), with `workers: false`, or
-  when a worker fails, it decompresses on the main thread instead, with the same result. 100x100
+  `SimplifyWorkerPool` as `pool` to reuse its workers (it works even without a global `Worker`,
+  e.g. with a custom `createWorker`), otherwise a temporary pool is created where `Worker` exists,
+  for data with more than 2 MB of proxies. With `workers: false`, without `Worker` and no `pool`,
+  or when a worker fails, it decompresses on the main thread instead, with the same result. It
+  never waits for a pool busy with other jobs (such as a build): parts still queued when they are
+  needed are decompressed on the main thread. 100x100
   city (35,299 meshes): 0.5–0.6 s, about 0.45 s of it on the main thread (0.9–1.0 s without
   workers). `importLod`, `exportLod` and `exportHlod` run on the main thread (a mesh LoD import takes
   milliseconds).

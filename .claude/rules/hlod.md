@@ -60,8 +60,12 @@ paths:
 - `importHlod` は `collectItems` で入力を同じ順に集め、メッシュ数と各メッシュの三角形数で照合する。
   照合の後、proxy の配列を連続するノードごとに約 4 MB のチャンクにして Worker（`decode` リクエスト）で展開する
   （`decodeInWorkers`）。チャンクは `reader.buffer.slice` のコピー（利用者の `data` を detach しない）。配列は 8 バイト
-  境界に並ぶので、先頭の配列の位置から切れば raw 配列の view も揃う。ノードごとの promise は reject しない
+  境界に並ぶので、先頭の配列の位置から切れば raw 配列の view も揃う。`take` は reject しない
   （失敗したチャンクは `decoded` に入らず、`readAttributes` / `readIndex` が `reader.get` でメインスレッドで展開する）。
+  送るのは `pool.size × importTuning.chunksPerWorker`（2）チャンクまで（コピーのピークメモリを抑える）。
+  `take(node)` はチャンクが `waiting`（未送信）/ `queued`（`decodeArrays` の `onStart` がまだ = Worker 未着手）なら
+  取り戻して（queued は job を abort → プールのキューから除かれる）メインスレッドで展開し、`running` のときだけ待つ。
+  共有プールがビルド中でも import がメインスレッド版より遅くならないため（「busy な Worker を待たない」）。
   中断用の signal は全ジョブで 1 つのリスナーにまとめる（ジョブごとに付けると Node で MaxListeners の警告）。
   `pool` なしでは proxy が `importTuning.minWorkerBytes`（2 MB）以上のときだけ一時プールを作る（テストで値を変える）。
   展開（meshopt + 格子 → Float32）は `src/io/decodeCore.ts` で、three を import しない（Worker に入る）。

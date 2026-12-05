@@ -147,6 +147,20 @@ now the largest part. No Long Task with the main thread only or a shared pool; t
 (51–76 ms) in two of the three runs, while its workers started. The imported HLOD exports to the same bytes as the
 saved data in all three ways.
 
+A pool shared with a build: the import used to wait behind the build's jobs. Now at most two chunks per worker are in
+flight (instead of all of them, about 100 MB of copies for the 100x100 city), and chunks still queued when their nodes
+are reached are decoded on the main thread. Importing the 100x100 city while the same pool builds it (started 0.8 s
+earlier), 2–3 runs each:
+
+| Pool busy with a build | Before      | After       |
+| ---------------------- | ----------- | ----------- |
+| Shared pool (`pool`)   | 1.31–1.36 s | 0.86–1.28 s |
+| Main thread only       | 1.09–1.19 s | 1.36–1.67 s |
+
+The main-thread import itself is unchanged; the two columns were measured in different sessions, and the idle imports of
+the second session were slower too (main thread only 1.05–1.27 s, shared pool 0.68–0.80 s, temporary pool 0.58–0.73 s).
+What matters is the order within a column: before, the shared pool was slower than the main thread; now it is faster.
+
 ## A real model (Sponza, glTF Sample Assets)
 
 103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).
