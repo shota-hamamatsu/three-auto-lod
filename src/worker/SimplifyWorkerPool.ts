@@ -6,8 +6,11 @@ import {
   type SimplifyInput,
 } from '../simplify/simplifyCore.js';
 import type { MergeInput } from '../simplify/mergeCore.js';
+import type { EncodedArray } from '../io/decodeCore.js';
+import type { TypedArray } from '../simplify/prepareCore.js';
 import type {
   BorderPositionsRequest,
+  DecodeArraysRequest,
   MergeAndSimplifyRequest,
   PrepareAndSimplifyRequest,
   PreparedLevels,
@@ -21,7 +24,8 @@ type RequestBody =
   | Omit<PrepareAndSimplifyRequest, 'id'>
   | Omit<SimplifyFromPortRequest, 'id'>
   | Omit<MergeAndSimplifyRequest, 'id'>
-  | Omit<BorderPositionsRequest, 'id'>;
+  | Omit<BorderPositionsRequest, 'id'>
+  | Omit<DecodeArraysRequest, 'id'>;
 
 /** The subset of the `Worker` API used by the pool (allows fakes in tests). */
 export interface WorkerLike {
@@ -280,6 +284,26 @@ export class SimplifyWorkerPool {
       {
         desiredWorkers: 1,
         split: () => [{ body: { kind: 'borders', geometry }, transfer: [...transfer] }],
+        assemble: (results) => results[0],
+      },
+      signal,
+    );
+  }
+
+  /**
+   * Decodes arrays of saved data (see `decodeArrays`) in one worker. `data` is transferred
+   * (it becomes unusable on the calling side).
+   * @internal
+   */
+  decodeArrays(
+    data: ArrayBuffer,
+    arrays: EncodedArray[],
+    signal?: AbortSignal,
+  ): Promise<TypedArray[]> {
+    return this.submit<TypedArray[]>(
+      {
+        desiredWorkers: 1,
+        split: () => [{ body: { kind: 'decode', data, arrays }, transfer: [data] }],
         assemble: (results) => results[0],
       },
       signal,

@@ -10,6 +10,9 @@ import {
   type GridStep,
 } from '../io/attributes.js';
 import { ContainerReader, ContainerWriter, type ArrayRef } from '../io/container.js';
+import type { EncodedArray } from '../io/decodeCore.js';
+import type { TypedArray } from '../simplify/prepareCore.js';
+import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { ATLAS_TILE } from '../simplify/mergeCore.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import { createSlicer } from '../utils/slicer.js';
@@ -49,6 +52,32 @@ export interface HlodDataOptions {
    */
   signal?: AbortSignal;
 }
+
+/** Options of {@link importHlod}. */
+export interface ImportHlodOptions extends HlodDataOptions {
+  /**
+   * Decompress the proxies in Web Workers, so that the main thread only builds the objects.
+   * Falls back to the main thread (in short tasks) when workers are not available or fail.
+   * @default true where `Worker` exists
+   */
+  workers?: boolean;
+  /**
+   * Worker pool to decompress in. When omitted, a temporary pool is created (only for data
+   * large enough to be worth it) and disposed after the import.
+   */
+  pool?: SimplifyWorkerPool;
+}
+
+/** Sizes of the worker decoding (changed by tests). @internal */
+export const importTuning = {
+  /**
+   * Below this many stored bytes of proxies, a temporary pool is not created: decoding on
+   * the main thread takes less than starting workers.
+   */
+  minWorkerBytes: 2 * 1024 * 1024,
+  /** Stored bytes of proxies sent to a worker at once (about; one node at least). */
+  chunkBytes: 4 * 1024 * 1024,
+};
 
 interface HlodBody {
   name: string;
@@ -231,18 +260,44 @@ function proxyGrid(error: number): GridStep {
  *
  * `root` must be the same model the data was built from: meshes are matched in traversal
  * order and checked by count and triangle count (a mismatch rejects). Like `buildHlod`, the
- * input is not modified. Needs no worker: the data is decompressed on the main thread in
- * short tasks (yielding to the event loop every few milliseconds).
+ * input is not modified (nor is `data`). The proxies are decompressed in Web Workers (see
+ * {@link ImportHlodOptions.workers}); the rest runs on the main thread in short tasks
+ * (yielding to the event loop every few milliseconds). Without workers, decompressing runs
+ * there too.
  */
 export async function importHlod(
   root: Object3D,
   data: ArrayBuffer | ArrayBufferView,
-  options: HlodDataOptions = {},
+  options: ImportHlodOptions = {},
 ): Promise<HlodBuildResult> {
   const startTime = performance.now();
   const signal = options.signal;
   signal?.throwIfAborted();
   const slice = createSlicer(signal);
+  // Cancels the decoding jobs when the import ends early (error or abort).
+  const decoding = new AbortController();
+  const onAbort = (): void => decoding.abort(signal?.reason);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const used: { pool: SimplifyWorkerPool | null } = { pool: null };
+  try {
+    return await importHlodData(root, data, options, startTime, slice, decoding.signal, used);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    decoding.abort();
+    if (used.pool && used.pool !== options.pool) used.pool.dispose();
+  }
+}
+
+async function importHlodData(
+  root: Object3D,
+  data: ArrayBuffer | ArrayBufferView,
+  options: ImportHlodOptions,
+  startTime: number,
+  slice: () => Promise<void>,
+  decodingSignal: AbortSignal,
+  used: { pool: SimplifyWorkerPool | null },
+): Promise<HlodBuildResult> {
+  const signal = options.signal;
   const reader = await ContainerReader.open<HlodBody>(data, KIND);
   await slice();
   signal?.throwIfAborted();
@@ -266,6 +321,15 @@ export async function importHlod(
       );
     }
     await slice();
+  }
+
+  // Start decompressing the proxies in workers while the originals are cloned.
+  const decoded = new Map<ArrayRef, TypedArray>();
+  let nodeChunks: Promise<void>[] = [];
+  const pool = decodePool(reader, body, options);
+  if (pool) {
+    used.pool = pool;
+    nodeChunks = await decodeInWorkers(reader, body, pool, decoded, decodingSignal, slice);
   }
 
   const sources = sourceMaterials(items.map((i) => i.mesh));
@@ -329,12 +393,16 @@ export async function importHlod(
         return child;
       });
       if (!n.proxy) continue;
+      // Arrays a worker did not decode (no worker, or it failed) are decoded here.
+      await nodeChunks[i];
+      signal?.throwIfAborted();
       const geometry = new BufferGeometry();
       geometries.push(geometry);
-      for (const [name, a] of Object.entries(readAttributes(reader, n.proxy.attributes))) {
+      const attributes = readAttributes(reader, n.proxy.attributes, decoded);
+      for (const [name, a] of Object.entries(attributes)) {
         geometry.setAttribute(name, toBufferAttribute(a));
       }
-      geometry.setIndex(new BufferAttribute(readIndex(reader, n.proxy.index), 1));
+      geometry.setIndex(new BufferAttribute(readIndex(reader, n.proxy.index, decoded), 1));
       node.proxy = proxyMesh(geometry, n.proxy.groups, node, materials, '');
       const variant = (groups: Groups, suffix: string): Mesh => {
         const shared = new BufferGeometry();
@@ -377,6 +445,101 @@ export async function importHlod(
     atlas?.texture.dispose();
     throw error;
   }
+}
+
+/** The pool to decompress the proxies in, or `null` to decompress on the main thread. */
+function decodePool(
+  reader: ContainerReader<HlodBody>,
+  body: HlodBody,
+  options: ImportHlodOptions,
+): SimplifyWorkerPool | null {
+  if (options.workers === false) return null;
+  if (options.pool) return options.pool;
+  if (typeof Worker === 'undefined') return null;
+  let bytes = 0;
+  for (const node of body.nodes) {
+    for (const array of proxyArrays(node)) bytes += reader.stored(array.ref).byteLength;
+    if (bytes >= importTuning.minWorkerBytes) return new SimplifyWorkerPool();
+  }
+  return null;
+}
+
+/** The arrays of a node's proxy (positions and UVs dequantized as well). */
+function proxyArrays(node: NodeData): Omit<EncodedArray, 'entry' | 'byteOffset'>[] {
+  if (!node.proxy) return [];
+  const arrays: Omit<EncodedArray, 'entry' | 'byteOffset'>[] = node.proxy.attributes.map((a) =>
+    a.grid
+      ? { ref: a.array, grid: { itemSize: a.itemSize, origin: a.grid.origin, step: a.grid.step } }
+      : { ref: a.array },
+  );
+  arrays.push({ ref: node.proxy.index });
+  return arrays;
+}
+
+/**
+ * Sends the stored proxy arrays to `pool` in chunks of consecutive nodes (copies of their
+ * bytes: `data` is not detached) and puts the decoded arrays in `decoded`. Returns, per
+ * node, a promise that settles when its chunk is done; it never rejects (a failed chunk is
+ * left to the main thread).
+ */
+async function decodeInWorkers(
+  reader: ContainerReader<HlodBody>,
+  body: HlodBody,
+  pool: SimplifyWorkerPool,
+  decoded: Map<ArrayRef, TypedArray>,
+  signal: AbortSignal,
+  slice: () => Promise<void>,
+): Promise<Promise<void>[]> {
+  const nodeChunks: Promise<void>[] = [];
+  // One listener on `signal` for all jobs (not one each: many listeners warn in Node).
+  const jobs: AbortController[] = [];
+  signal.addEventListener('abort', () => {
+    for (const job of jobs) job.abort(signal.reason);
+  });
+  let chunk: { arrays: Omit<EncodedArray, 'byteOffset'>[]; start: number; end: number } | null =
+    null;
+  let chunkNodes = 0;
+  const send = (): void => {
+    if (!chunk) {
+      for (let k = 0; k < chunkNodes; k++) nodeChunks.push(Promise.resolve());
+      chunkNodes = 0;
+      return;
+    }
+    const { start, end } = chunk;
+    const arrays = chunk.arrays.map((a) => ({
+      ...a,
+      byteOffset: reader.stored(a.ref).byteOffset - start,
+    }));
+    const job = new AbortController();
+    jobs.push(job);
+    const done = pool.decodeArrays(reader.buffer.slice(start, end), arrays, job.signal).then(
+      (results) => {
+        for (const [i, array] of results.entries()) decoded.set(arrays[i]?.ref as number, array);
+      },
+      () => {
+        // Decoded on the main thread instead (or the import was aborted).
+      },
+    );
+    for (let k = 0; k < chunkNodes; k++) nodeChunks.push(done);
+    chunk = null;
+    chunkNodes = 0;
+  };
+  for (const node of body.nodes) {
+    for (const array of proxyArrays(node)) {
+      const { entry, byteOffset, byteLength } = reader.stored(array.ref);
+      chunk ??= { arrays: [], start: byteOffset, end: byteOffset };
+      chunk.arrays.push({ ...array, entry });
+      chunk.start = Math.min(chunk.start, byteOffset);
+      chunk.end = Math.max(chunk.end, byteOffset + byteLength);
+    }
+    chunkNodes++;
+    if (chunk && chunk.end - chunk.start >= importTuning.chunkBytes) {
+      send();
+      await slice();
+    }
+  }
+  send();
+  return nodeChunks;
 }
 
 /** Distinct materials of the meshes, in order of first occurrence. */

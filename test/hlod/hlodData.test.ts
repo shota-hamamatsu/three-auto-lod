@@ -8,9 +8,9 @@ import {
   SphereGeometry,
   SRGBColorSpace,
 } from 'three';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildHlod, type HlodBuildResult } from '../../src/hlod/buildHlod.js';
-import { exportHlod, importHlod } from '../../src/hlod/hlodData.js';
+import { exportHlod, importHlod, importTuning } from '../../src/hlod/hlodData.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
@@ -285,6 +285,103 @@ describe('exportHlod / importHlod', () => {
     }
     // The input is untouched.
     expect(root.children).toHaveLength(65);
+  });
+});
+
+/** Proxy buffers of every node, as plain arrays (position, index, ...). */
+function proxyData(hlod: Hlod): unknown[] {
+  return hlod.nodes.map((node) => {
+    const geometry = node.proxy?.geometry;
+    if (!geometry) return null;
+    return [
+      geometry.getIndex()!.array,
+      ...Object.entries(geometry.attributes).map(([name, a]) => [name, a.itemSize, a.array]),
+      geometry.groups,
+    ];
+  });
+}
+
+describe('importHlod in workers', () => {
+  const tuning = { ...importTuning };
+  afterEach(() => {
+    Object.assign(importTuning, tuning);
+    FakeWorker.reset();
+  });
+
+  async function setup(): Promise<{ root: Group; data: ArrayBuffer; expected: unknown[] }> {
+    const root = createCity();
+    const data = await exportHlod((await build(root)).hlod);
+    const expected = proxyData((await importHlod(root, data, { workers: false })).hlod);
+    FakeWorker.reset();
+    return { root, data, expected };
+  }
+
+  it('decodes the proxies in the pool, in chunks, like the main thread', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    const pool = new SimplifyWorkerPool({ size: 3, createWorker: () => new FakeWorker() });
+    try {
+      const { hlod } = await importHlod(root, data, { pool });
+      expect(proxyData(hlod)).toEqual(expected);
+      const decodes = FakeWorker.instances.flatMap((w) => w.kinds).filter((k) => k === 'decode');
+      expect(decodes.length).toBeGreaterThan(3);
+      // The data is copied, not transferred.
+      expect(data.byteLength).toBeGreaterThan(0);
+      expect(new Uint8Array(await exportHlod(hlod))).toEqual(new Uint8Array(data));
+      // The pool is the caller's: still usable.
+      expect(pool.workerCount).toBeGreaterThan(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('falls back to the main thread when workers fail', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    const pool = new SimplifyWorkerPool({
+      size: 2,
+      createWorker: () => Object.assign(new FakeWorker(), { crashNext: true }),
+    });
+    try {
+      const { hlod } = await importHlod(root, data, { pool });
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(FakeWorker.instances.length).toBeGreaterThan(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('uses no worker when told not to or without Worker', async () => {
+    const { root, data } = await setup();
+    const pool = new SimplifyWorkerPool({ createWorker: () => new FakeWorker() });
+    try {
+      await importHlod(root, data, { pool, workers: false });
+      // Node has no Worker: no temporary pool either.
+      importTuning.minWorkerBytes = 0;
+      await importHlod(root, data);
+      expect(FakeWorker.instances).toHaveLength(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('cancels the decoding when aborted', async () => {
+    const { root, data } = await setup();
+    importTuning.chunkBytes = 2000;
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    try {
+      const controller = new AbortController();
+      const promise = importHlod(root, data, { pool, signal: controller.signal });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pool.pending).toBe(0);
+      // The pool still works afterwards.
+      const { hlod } = await importHlod(root, data, { pool });
+      expect(hlod.nodes.length).toBeGreaterThan(1);
+    } finally {
+      pool.dispose();
+    }
   });
 });
 

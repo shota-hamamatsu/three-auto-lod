@@ -1,3 +1,4 @@
+import { decodeArrays, decoderReady } from '../io/decodeCore.js';
 import { borderPositions, mergeArrays } from '../simplify/mergeCore.js';
 import {
   compactVertices,
@@ -31,6 +32,14 @@ type Handled = { response: SimplifyResponse; transfer: ArrayBuffer[] };
  */
 export async function handleSimplifyRequest(request: SimplifyRequest): Promise<Handled> {
   try {
+    if (request.kind === 'decode') {
+      await decoderReady();
+      const result = decodeArrays(request.data, request.arrays);
+      return {
+        response: { id: request.id, ok: true, result },
+        transfer: result.map((a) => a.buffer as ArrayBuffer),
+      };
+    }
     await initSimplifier();
     switch (request.kind) {
       case 'simplify':

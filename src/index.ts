@@ -34,7 +34,12 @@ export {
   type HlodBuildResult,
   type HlodBuildStats,
 } from './hlod/buildHlod.js';
-export { exportHlod, importHlod, type HlodDataOptions } from './hlod/hlodData.js';
+export {
+  exportHlod,
+  importHlod,
+  type HlodDataOptions,
+  type ImportHlodOptions,
+} from './hlod/hlodData.js';
 
 // Simplification
 export { initSimplifier, type CoreSimplifyOptions } from './simplify/simplifyCore.js';
