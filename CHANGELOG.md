@@ -12,6 +12,27 @@
   decoded on the main thread instead of waited for (100x100 city while the same pool builds it:
   1.13–1.29 s, against 1.34–1.52 s on the main thread only).
 
+- HLOD proxies keep `uv`, `uv1` and `normal` when any merged mesh has them. They were dropped
+  for the whole proxy when one mesh lacked them (e.g. an untextured backdrop), so every textured
+  material left in the proxy sampled a single texel; `uv1` was always dropped. Missing UVs are
+  zero (what three.js reads for a missing attribute) and missing normals are computed.
+- HLOD: a node whose simplification removes everything (every object smaller than the node's
+  error budget) gets no proxy (`proxy: null`), and neither do its ancestors; selection goes down
+  to its children. The generated 200x200 city had an empty root proxy, so the city vanished from
+  far away. Saved data round-trips such nodes.
+- `Hlod` no longer recomputes the world matrices of its originals and proxies in every frame;
+  they are updated only when the `Hlod`'s own world matrix changes. 200x200 city (234,042
+  meshes): 49 → 2.3 ms per frame (frames 65–69 → 11.6–14.6 ms); 100x100 city: 16.5 ms saved.
+  A child moved with `updateMatrix()` (which flags `matrixWorldNeedsUpdate`) is still updated.
+- `buildHlod` and `importHlod` collect the input meshes in slices (200x200 city: a 178 ms Long
+  Task → 53–67 ms).
+- `InstancedLod` skips the selection while the camera position (in its local space), the
+  instances and the thresholds do not change, and nothing fades. 1,000,000 instances: 10 ms →
+  0 per `update` while the camera is still or rotates.
+- Examples: load KTX2 (Basis Universal) textures.
+- Docs: measurements of materials that cannot be baked, a 200x200 city and 1,000,000
+  instances; limitations updated.
+
 ## 0.2.0
 
 - **Breaking:** `exportLod`, `importLod`, `exportHlod` and `importHlod` are asynchronous and

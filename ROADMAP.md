@@ -44,6 +44,15 @@ cluster LoD) are not required for 1.0.
 - Done: decompress saved HLOD data in workers (100x100 city: 0.9–1.0 s → 0.5–0.65 s, main
   thread about 0.9 → 0.45 s). What remains on the main thread is mostly cloning the original
   meshes (about 0.2 s for 35,299 meshes).
+- Done: tried models with materials that cannot be baked (texture transforms, second UV,
+  unlit, emissive, transmission, alpha test and blend, KTX2), a 200x200 city (141,200 meshes)
+  and 1,000,000 instances. Fixed: proxies losing `uv` / `uv1` / `normal`, an empty root proxy,
+  per-frame world-matrix updates of still meshes (49 ms in the 200x200 city), a 178 ms Long
+  Task when collecting meshes, and `InstancedLod` selecting every instance while the camera is
+  still. Results in the performance page.
+- Open: the JSON header of saved data (47 MB for the 200x200 city, Long Tasks of 170–270 ms)
+  needs a format change; proxy memory (2.0 GB for the 200x200 city); `InstancedLod` selection
+  while the camera moves is proportional to the instance count (35 ms for 1,000,000).
 - Act on feedback from the first releases.
 
 ### 0.9: Preparing to freeze the API
