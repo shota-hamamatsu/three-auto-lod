@@ -8,7 +8,7 @@ LoD（Level of Detail）を自動生成して表示するライブラリです�
 - 描画は `WebGLRenderer` と `WebGPURenderer` に対応します（WebGPU の注意は [WebGPU](./webgpu)）。
 
 ::: warning 0.x
-API はマイナーバージョンで変わることがあります。
+API はマイナーバージョンで変わることがあります。0.2 からの更新は [0.3 への移行](./migration) を参照してください。
 :::
 
 ## インストール
@@ -55,7 +55,10 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera));
 
 ## 次に読むもの
 
-- [メッシュ LoD](./mesh-lod) / [HLOD](./hlod) の詳しい使い方とオプション
+- [メッシュ LoD](./mesh-lod) / [HLOD](./hlod) の詳しい使い方とオプション（`InstancedMesh` / `BatchedMesh` も）
 - [クロスフェード](./cross-fade): 切り替えの見た目、影、事前コンパイル
+- [保存と中断](./saving): ビルド結果を保存し、次回は簡略化せずに読み込む
+- [WebGPU](./webgpu): `WebGPURenderer` で使う（`enableWebGPU()`）
 - [バンドラと Worker](./bundlers): Vite / webpack 以外の環境
-- [ロジック解説](/ja/logic/overview): 内部で何をしているか
+- [Examples](/ja/examples): ブラウザで動くデモ
+- [API リファレンス](/ja/api) / [ロジック解説](/ja/logic/overview): 公開 API と内部で何をしているか

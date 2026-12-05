@@ -67,7 +67,7 @@ HLOD（[HLOD](/ja/guide/hlod)）のデモです。
 ## ローカルで動かす
 
 ```sh
-git clone <repository>
+git clone https://github.com/shota-hamamatsu/three-auto-lod.git
 cd three-auto-lod
 npm install
 npm run dev   # http://localhost:5173/gltf/ , /hlod/
