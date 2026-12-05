@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **Breaking:** `exportLod`, `importLod`, `exportHlod` and `importHlod` are asynchronous and
   return a `Promise` (`await` them). They accept `{ signal }` (an `AbortSignal`) to cancel them
