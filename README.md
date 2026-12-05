@@ -179,17 +179,24 @@ explicit time.
   `pixelError` of 1–2 px.
 - HLOD border locking only matches vertices at exactly the same position; surfaces that touch
   slightly apart can still show cracks between proxies.
-- Transparent, transmissive, double-sided, emissive, unlit and compressed-texture materials are not
-  baked and keep one draw call per material in a proxy (Phong / Lambert materials are baked); textures with a transform, a second UV set or a non-sRGB
-  color space are not put in the atlas. Baked proxies lose per-material roughness / metalness and
-  texture detail (controlled by `textureDetailTolerance`).
+- Transparent, transmissive, double-sided, alpha-tested, emissive, unlit and compressed-texture
+  materials are not baked and keep one draw call per material in a proxy (Phong / Lambert materials
+  are baked); textures with a transform, a second UV set or a non-sRGB color space are not put in
+  the atlas. Baked proxies lose per-material roughness / metalness and texture detail (controlled by
+  `textureDetailTolerance`).
+- The HLOD error is geometric: the holes of alpha-tested materials move with the simplified surface,
+  and many objects that are each smaller than the error (a far-away city) are removed although
+  together they are visible. Proxies have their own buffers (2.0 GB for a 141,200-mesh city).
 - On WebGPU, `precompileFade` does not handle shadow materials.
 - Saved HLOD data stores proxy positions and UVs with less precision than when built (far below
-  the proxy error), and importing a very large HLOD takes about 1 s in total (35,000 meshes, in
-  short tasks).
+  the proxy error). Importing a very large HLOD takes 0.5–0.65 s (35,000 meshes, decompressed in
+  workers); with 141,000 meshes it takes about 3 s and its JSON header is parsed in one 170–270 ms
+  task.
 - `BatchedLod` switches without a cross-fade; `InstancedMesh` / `BatchedMesh` are not part of HLOD.
 - `InstancedLod` draws off-screen instances unless `frustumCulling` is on, and with it on they
-  cast no shadows (culling uses the rendering camera).
+  cast no shadows (culling uses the rendering camera). It keeps a matrix buffer per level, and
+  while the camera moves its selection is proportional to the instance count (about 35 ms per
+  frame for 1,000,000 instances).
 - Saved LoD / HLOD data must be imported with the same model, and the data format may change
   between 0.x versions (build again in that case).
 - With `VSMShadowMap`, a fading shadow caster with nothing behind it in the shadow map loses most

@@ -137,6 +137,42 @@ describe('buildHlod', () => {
     const { stats } = await build(root);
     expect(stats.skippedMeshes).toBe(1);
   });
+
+  it('leaves no proxy where everything was pruned, and none above it', async () => {
+    // Tiny spheres far apart: the error budget of the upper nodes exceeds every object.
+    const root = new Group();
+    const geometry = new SphereGeometry(0.05, 16, 8);
+    for (let i = 0; i < 8; i++) {
+      for (let j = 0; j < 8; j++) {
+        const mesh = new Mesh(geometry, materials[0]);
+        mesh.position.set(i * 100, 0, j * 100);
+        root.add(mesh);
+      }
+    }
+    const { hlod, stats } = await build(root);
+    const lost = hlod.nodes.filter((n) => n.proxy === null);
+    expect(lost).toContain(hlod.root);
+    // Every proxy that exists has triangles (an empty one would make its content vanish).
+    for (const node of hlod.nodes) {
+      if (node.proxy) expect(node.proxy.geometry.getIndex()!.count).toBeGreaterThan(0);
+    }
+    // A node without a proxy has none above it either (its parent would have a hole).
+    const parentOf = new Map(hlod.nodes.flatMap((n) => n.children.map((c) => [c, n])));
+    for (const node of lost) {
+      const parent = parentOf.get(node);
+      if (parent) expect(parent.proxy).toBeNull();
+    }
+    expect(stats.trianglesPerDepth[0]).toBe(0);
+    // From far away the deepest proxies that exist are drawn instead of nothing.
+    const camera = new PerspectiveCamera(50, 1, 0.1, 1e7);
+    camera.position.set(350, 1e5, 350);
+    camera.lookAt(350, 0, 350);
+    camera.updateMatrixWorld();
+    hlod.update(camera, 800, 0);
+    const drawn = hlod.selection.originals + hlod.selection.proxiesPerDepth.reduce((a, b) => a + b);
+    expect(drawn).toBeGreaterThan(0);
+    expect(hlod.selection.proxiesPerDepth[0] ?? 0).toBe(0);
+  });
 });
 
 describe('Hlod.update', () => {

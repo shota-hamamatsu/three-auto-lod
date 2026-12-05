@@ -14,7 +14,10 @@ inner node) are merged and simplified in a worker. Levels are built from the bot
 depth are built in parallel.
 
 1. **Merge** (worker): transforms positions and normals with the matrices (flipping the winding for mirroring
-   transforms), and keeps `normal` / `uv` / `color` only when every input has them. The main thread only builds
+   transforms). `normal`, `uv` and `uv1` are kept when any input has them: an input without UVs gets zeros (what
+   three.js reads for a missing attribute, so its materials look the same), one without normals gets normals
+   computed from its triangles. (Dropping them for the whole proxy made every textured material in it sample one
+   texel.) `color` is kept when every input has it, and always when baking. The main thread only builds
    and sends the list of inputs (the geometry arrays, plus matrices, material indices and baked colors).
    In the generated city, merging on the main thread went from 400–440 ms to 18 ms (preparation only), with no Long Task.
 2. **Simplify** (same worker): simplifies down to the error budget (next section). Vertices on node borders are
@@ -33,6 +36,11 @@ Simplifying by ratio alone without `maxError` sometimes let meshoptimizer's `Pru
 mild targets, making the error jump (measured: error 2.26 at ratio 0.5 → 0.11 with the budget).
 
 A node's error is "maximum error of its children + error of its own simplification", so it increases monotonically toward the root.
+
+When every object of a node is smaller than its budget (the buildings of a large city seen from the root), `Prune`
+removes all of them: together they are visible, but each is below the error. An empty proxy would make that region
+vanish, so such a node gets no proxy (`proxy: null`), and neither do its ancestors (their merge would leave a hole):
+selection goes down to the children instead. The generated 200x200 city loses its root proxy this way.
 
 ### Locking node borders
 
@@ -131,9 +139,14 @@ projection), the HLOD's transform, the viewport height and `pixelError` / `enabl
 last time and no mesh is fading. Fade bookkeeping also only visits meshes whose visibility can change (fading or newly
 selected ones). Meshes whose selection changes switch with a [cross-fade](./cross-fade).
 
+The originals and proxies never move relative to the `Hlod`, so their world matrices are only recomputed when the
+`Hlod`'s own world matrix changes (three.js would otherwise recompute all of them in every frame: 49 ms per frame for
+the 234,042 meshes of the generated 200x200 city).
+
 ## Known limitations
 
 - Border locking matches positions exactly, so it does not close gaps between surfaces that touch slightly apart.
-- Translucent, double-sided, emissive and compressed-texture materials cannot be baked and are not put in the atlas.
+- Translucent, double-sided, alpha-tested, emissive (color or map) and compressed-texture (KTX2) materials cannot be
+  baked and are not put in the atlas.
   Textures with a transform or a second UV set, and non-sRGB textures, are not put in the atlas either.
 - The texture detail error is approximate (the UV scale is an average area ratio, contrast is an RMS in linear space).

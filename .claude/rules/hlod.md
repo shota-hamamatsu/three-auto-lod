@@ -20,7 +20,8 @@ paths:
 - 大規模シーン（100x100 の街, 35,299 メッシュ）では分割 163 ms・元メッシュの clone 227 ms・境界の固定 307 ms が
   メインスレッドで続き、最長 435 ms の Long Task になった。`createSlicer`（8 ms ごとに yield、中断も確認）で
   `partition`（async。ノード番号は深さ優先のままにするため子を順に await）・clone のループ・`nodeBorderLocks` の
-  ループを区切り、50 ms 以下にした。残りは `collectItems`（約 30 ms）。`createSlicer` は `src/utils/slicer.ts`（保存データの読み書きと共有）。
+  ループを区切り、50 ms 以下にした。`collectItems` も async で、`traverse` で集めてからメッシュごとのループを区切る
+  （200x200 の街で 178 ms の Long Task だった）。`createSlicer` は `src/utils/slicer.ts`（保存データの読み書きと共有）。
 - proxy: 各ノードで子の表現（葉 = 元メッシュ、内部 = 子の proxy）を Worker で結合して簡略化する
   （`pool.mergeAndSimplify`）。メインスレッドは `createMergeJob` で入力（生ジオメトリは 1 回だけ列挙し、
   行列・マテリアル番号・rank・焼き込み色・アトラスのタイルを range ごとに）を作るだけ。`mergeTimeMs` はこの準備時間。
@@ -38,6 +39,10 @@ paths:
   `maxError` を与えないと meshoptimizer の `Prune` が軽い目標でもオブジェクトを丸ごと消して誤差が跳ね上がる
   （実測: 比率 0.5 で誤差 2.26 → 予算方式で 0.11）。
 - ノードの誤差 = 子の誤差の最大 + 自分の簡略化誤差（根に向かって単調増加）。
+- **proxy なしのノード**（`lost`）: どの物体も予算より小さいと `Prune` が全部消す（200x200 の街のルート。
+  空の proxy が選ばれて遠くから街が消えていた）。入力に三角形があるのに結果が空なら proxy を作らず、
+  誤差は子の誤差の最大（= 子へ降りる）にする。子が `lost` のノードも結合せず `lost`（結合すると穴が開く）。
+  保存データでは proxy が null のノードとしてそのまま往復する（テストあり）。
 - 元メッシュは clone（geometry / material 共有）を HLOD ルートからの相対行列で配置する。**入力は変更しない**。
   Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
   階層は平らになるので、入力の内側の `ClippingGroup`（WebGPU のクリップ）は効かない（docs/limitations.md）。
@@ -96,7 +101,11 @@ paths:
 ## mergeMeshes.ts / mergeCore.ts（結合）
 
 - `mergeMeshes` は three 側の薄い層（`createMergeJob` → `mergeArrays`）。本体は three 非依存の `mergeCore.mergeArrays`
-  （Worker でも同期でも同じコード）。行列で座標と法線を変換（鏡映変換では巻き順を反転）、`normal` / `uv` / `color` は全入力が持つときだけ残す。
+  （Worker でも同期でも同じコード）。行列で座標と法線を変換（鏡映変換では巻き順を反転）。`normal` / `uv` / `uv1` はどれかの入力が持てば残し、
+  欠けた UV は 0（three が属性なしで読む値）、欠けた法線は結合後の位置から面積加重の面法線（`writeFaceNormals`,
+  鏡映は符号反転）。`color` は全入力が持つか焼き込むときだけ。以前は「全入力が持つときだけ」で、テクスチャなしの
+  背景と結合した proxy から `uv` が消え、テクスチャ付きマテリアルが 1 texel だけを読んでいた
+  （TextureTransformMultiTest）。`uv1` は常に落ちていた。
   三角形をマテリアル順に並べ、`MaterialTable`（HLOD 全体で共有するマテリアル配列）の番号で group を作る。
 - **頂点カラーへの焼き込み**（`proxyVertexColors`、既定 true）: `bakedColorOf`（`bakeMaterial.ts`）が
   色を返すマテリアル（不透明・FrontSide の MeshStandard/Physical で、発光・alphaMap・alphaTest・
@@ -173,11 +182,21 @@ paths:
 - **選択の省略**（`sameView`）: カメラの matrixWorld・射影、HLOD の matrixWorld、ビューポートの高さ、pixelError、
   enabled、frustumCulling（Float64Array(52)）が前回と同じで、フェード中のものもなければ選択せず
   `fader.idle(time)` だけ呼ぶ。カメラが動いている間は全ノードを辿る（ノード数に比例）。
+- **ワールド行列**: `originalsGroup` / `proxiesGroup` は `StaticGroup`。自分のワールド行列が前回と同じで子の追加も
+  なければ子の `updateMatrixWorld` を呼ばない（`matrixAutoUpdate` / `matrixWorldNeedsUpdate` の子だけは呼ぶ）。
+  three は `matrixAutoUpdate` の親の下を毎フレーム全部計算し直すので、200x200 の街（234,042 メッシュ）で 49 ms、
+  100x100 で 16.5 ms / フレームかかっていた。`force` も無視する（自分の行列が変わらなければ子も変わらない）ので、
+  旧挙動の計測は子ごとに `updateMatrixWorld(true)` を呼んで再現する。元メッシュ・proxy はもともと
+  `matrixAutoUpdate` off なので、利用者が動かすなら `updateMatrix()`（`matrixWorldNeedsUpdate` が立つ）が必要で、
+  その子は更新される。
 
 ## 既知の制限（利用者向けは docs/limitations.md）
 
 - 境界の固定は位置の完全一致なので、わずかにずれて接する面の隙間は防げない。
 - 焼けないマテリアル、アトラスに入らないテクスチャ（変換・uv1・非 sRGB・読めない）は draw call が残る。
+- アルファテストのマテリアルは簡略化で穴の模様が動く（TransmissionTest の球で画素差 43〜47%）。幾何誤差では測れない。
+- 200x200 の街: 保存データの JSON ヘッダが 47 MB（`JSON.stringify` / `parse` で 170〜270 ms の Long Task）、
+  proxy のバッファ 2.0 GB。ヘッダを縮めるには形式の変更が要る。
 - テクスチャ細部の誤差は近似（UV スケールは面積比の平均で、縦横で伸び方が違う面では過小評価しうる。
   contrast は linear の RMS で sRGB の暗部は考慮しない）。tol 0.02 でも上空で 3.5% の画素差が残る。
 - アトラスのタイルは保存データに入るので、Sponza の保存データは 4.9 → 11.3 MB になった（形式 3 の圧縮で 4.3 MB）。

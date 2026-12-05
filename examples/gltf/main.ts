@@ -18,10 +18,7 @@ import type { Material, Object3D } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import Stats from 'three/addons/libs/stats.module.js';
 import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
 import {
@@ -45,6 +42,7 @@ import {
 } from '../../src/index.js';
 import * as lib from '../../src/index.js';
 import { clearData, loadData, saveData } from '../shared/dataCache.js';
+import { createGltfLoader } from '../shared/gltfLoader.js';
 import { createInstancedGrid, type GridMode } from './instancedGrid.js';
 import { createSampleGlb } from './sampleModel.js';
 
@@ -108,10 +106,7 @@ controls.enableDamping = true;
 const stats = new Stats();
 document.body.appendChild(stats.dom);
 
-const dracoLoader = new DRACOLoader().setDecoderPath(
-  'https://www.gstatic.com/draco/versioned/decoders/1.5.7/',
-);
-const loader = new GLTFLoader().setDRACOLoader(dracoLoader).setMeshoptDecoder(MeshoptDecoder);
+const loader = createGltfLoader(renderer);
 
 const originalGrid = new Group();
 const lodGrid = new Group();

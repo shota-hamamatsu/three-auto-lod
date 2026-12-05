@@ -105,6 +105,9 @@ export class InstancedLod extends Object3D {
   /** Local-to-clip matrix of the last culling check (skipped while it is unchanged). */
   private readonly cullingView = new Matrix4().makeScale(0, 0, 0);
   private needsCulling = true;
+  /** What the last selection depended on (see `sameSelection`). */
+  private selectionKey: number[] = [];
+  private nextSelectionKey: number[] = [];
 
   /**
    * @param source The instanced mesh (its geometry is level 0). Not modified, except that it
@@ -247,6 +250,13 @@ export class InstancedLod extends Object3D {
     const distanceScale = this.matrixWorld.getMaxScaleOnAxis() / (camera.zoom ?? 1);
 
     let changed = this.updateCulling(camera, cx, cy, cz) || this.needsRebuild;
+    // Nothing that the levels depend on changed and nothing is fading: skip the loop over all
+    // instances (about 10 ms per frame for 1,000,000 instances).
+    const same = this.sameSelection(cx, cy, cz, distanceScale);
+    if (same && !changed && this.fadingInstances === 0) {
+      for (const level of levels) setLevelMaterials(level, this.source, false);
+      return;
+    }
 
     const { selected, previous, progress, positions, scales, culled } = this;
     let fading = 0;
@@ -347,6 +357,22 @@ export class InstancedLod extends Object3D {
       }
     }
     return this;
+  }
+
+  /**
+   * Whether the level selection would see the same inputs as last time (camera position in
+   * local space, distance scale, instance count, level thresholds); remembers them if not.
+   */
+  private sameSelection(cx: number, cy: number, cz: number, distanceScale: number): boolean {
+    const key = this.nextSelectionKey;
+    key.length = 0;
+    key.push(cx, cy, cz, distanceScale, this.source.count);
+    for (const level of this.levels) key.push(level.distance, level.hysteresis);
+    const last = this.selectionKey;
+    if (key.length === last.length && key.every((v, i) => v === last[i])) return true;
+    this.nextSelectionKey = last;
+    this.selectionKey = key;
+    return false;
   }
 
   /**

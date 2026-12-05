@@ -197,6 +197,42 @@ describe('InstancedLod', () => {
     expect(lod.getLevelAt(4)).toBe(0);
   });
 
+  it('skips the selection while nothing changes, and redoes it when something does', () => {
+    const { lod } = build();
+    lod.fadeDuration = 0;
+    const camera = createCamera(0);
+    lod.update(camera, 0);
+    const levels = [0, 1, 2, 3, 4].map((i) => lod.getLevelAt(i));
+    expect(levels).toEqual([0, 0, 1, 1, 2]);
+
+    // Same view: the per-instance loop is skipped (it would read the positions).
+    const positions = (lod as unknown as { positions: Float32Array }).positions;
+    const read = new Proxy(positions, {
+      get: (target, key) => {
+        if (typeof key === 'string' && /^\d+$/.test(key)) throw new Error('selection ran');
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    (lod as unknown as { positions: Float32Array }).positions = read;
+    expect(() => lod.update(camera, 1)).not.toThrow();
+    (lod as unknown as { positions: Float32Array }).positions = positions;
+
+    // New thresholds (e.g. another pixelError) with the same camera.
+    lod.levels[1]!.distance = 1;
+    lod.levels[2]!.distance = 2;
+    lod.update(camera, 2);
+    expect([0, 1, 2, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([2, 2, 2, 2, 2]);
+
+    // The camera moves.
+    lod.levels[1]!.distance = 15;
+    lod.levels[2]!.distance = 35;
+    lod.update(camera, 3);
+    expect([0, 1, 2, 3, 4].map((i) => lod.getLevelAt(i))).toEqual(levels);
+    lod.update(createCamera(40), 4);
+    expect(lod.getLevelAt(4)).toBe(0);
+    expect(lod.getLevelAt(0)).toBe(2);
+  });
+
   it('takes the instance scale into account', () => {
     const { lod } = build(1);
     lod.fadeDuration = 0;

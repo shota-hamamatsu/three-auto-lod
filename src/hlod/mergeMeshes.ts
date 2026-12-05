@@ -88,7 +88,7 @@ export function materialRank(
 }
 
 /** Attributes a merge reads. */
-const MERGE_ATTRIBUTES = ['position', 'normal', 'uv', 'color', ATLAS_TILE];
+const MERGE_ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color', ATLAS_TILE];
 
 /** Plain-data form of a merge, as run by `mergeArrays` (in a worker or in place). */
 export interface MergeJob {
@@ -160,7 +160,9 @@ export function createMergeJob(
  *
  * - Positions are transformed by each item's matrix, normals by its normal matrix.
  *   Triangle winding is flipped for mirroring transforms.
- * - `normal`, `uv` and `color` are kept only when every item has them.
+ * - `normal`, `uv` and `uv1` are kept when any item has them (items without UVs get zeros,
+ *   what three.js reads for a missing attribute; items without normals get smooth normals
+ *   from their triangles). `color` is kept when every item has it.
  * - Triangles are sorted by material: the result has one group per material, whose
  *   `materialIndex` refers to `table` (so all merged geometries share one material array).
  * - Non-indexed inputs are welded first (bit-identical vertices).

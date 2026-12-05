@@ -209,13 +209,13 @@ export async function buildHlod(
   const minRatio = options.minProxyRatio ?? 0;
   const minProxyTriangles = options.minProxyTriangles ?? 64;
 
-  const { items, skippedMeshes, originalTriangles } = collectItems(root);
+  // Large scenes (tens of thousands of meshes) take hundreds of milliseconds to collect,
+  // split and clone: yield to the event loop now and then.
+  const slice = createSlicer(signal);
+  const { items, skippedMeshes, originalTriangles } = await collectItems(root, slice);
 
   const nodes: HlodNode[] = [];
   const nodeItems = new Map<HlodNode, Item[]>();
-  // Large scenes (tens of thousands of meshes) take hundreds of milliseconds to split and
-  // clone: yield to the event loop now and then.
-  const slice = createSlicer(signal);
   const rootNode = await partition(items, 0, maxPerLeaf, nodes, nodeItems, slice);
   const itemIndex = new Map(items.map((item, i) => [item, i]));
   for (const [node, list] of nodeItems) {
@@ -251,6 +251,8 @@ export async function buildHlod(
   let mergeTimeMs = 0;
   let lockedBorderVertices = 0;
   let done = 0;
+  /** Nodes left without a proxy although they have content (see below). */
+  const lost = new Set<HlodNode>();
 
   try {
     const locks =
@@ -265,6 +267,14 @@ export async function buildHlod(
       for (const node of nodes.filter((n) => n.depth === d)) {
         await yieldToEventLoop();
         signal?.throwIfAborted();
+        const childError = Math.max(0, ...node.children.map((c) => c.error));
+        if (node.children.some((c) => lost.has(c))) {
+          // A merge without that child would leave a hole where its content is.
+          lost.add(node);
+          node.error = node.bakedError = node.atlasError = childError;
+          options.onProgress?.(++done, nodes.length);
+          continue;
+        }
         const mergeStart = performance.now();
         const inputs: MergeItem[] =
           node.children.length === 0
@@ -295,7 +305,6 @@ export async function buildHlod(
         const budget = node.sphere.radius * errorRatio;
         mergeTimeMs += performance.now() - mergeStart;
 
-        const childError = Math.max(0, ...node.children.map((c) => c.error));
         const leaf = node.children.length === 0;
         node.textureError = !leaf
           ? Math.max(0, ...node.children.map((c) => c.textureError))
@@ -323,6 +332,15 @@ export async function buildHlod(
             signal,
           )
           .then((result) => {
+            if (inputTriangles > 0 && (result.levels[0]?.indices.length ?? 0) === 0) {
+              // Everything was pruned (only objects smaller than the error budget, e.g. the
+              // root of a large city of small buildings). An empty proxy would make the
+              // content vanish: leave the node without one, so its children are drawn.
+              lost.add(node);
+              node.error = node.bakedError = node.atlasError = childError;
+              options.onProgress?.(++done, nodes.length);
+              return;
+            }
             node.proxy = createProxy(result, node, table.list);
             const variants = bake
               ? applyBakeLayouts(node.proxy, bake.bake, table, atlas?.material ?? null)
@@ -381,22 +399,29 @@ export async function buildHlod(
  * `root`, in traversal order.
  * @internal
  */
-export function collectItems(root: Object3D): {
+export async function collectItems(
+  root: Object3D,
+  slice: () => Promise<void> = () => Promise.resolve(),
+): Promise<{
   items: Item[];
   skippedMeshes: number;
   originalTriangles: number;
-} {
+}> {
   root.updateMatrixWorld(true);
   const inverseRoot = new Matrix4().copy(root.matrixWorld).invert();
+  const meshes: Mesh[] = [];
+  root.traverse((object) => {
+    if (object instanceof Mesh) meshes.push(object as Mesh);
+  });
   const items: Item[] = [];
   let skippedMeshes = 0;
   let originalTriangles = 0;
-  root.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const mesh = object as Mesh;
+  // 141,200 meshes (generated 200x200 city) took 113-178 ms in one task.
+  for (const mesh of meshes) {
+    await slice();
     if (!isSupported(mesh)) {
       skippedMeshes++;
-      return;
+      continue;
     }
     const geometry = mesh.geometry;
     if (!geometry.boundingBox) geometry.computeBoundingBox();
@@ -404,7 +429,7 @@ export function collectItems(root: Object3D): {
     const box = (geometry.boundingBox as Box3).clone().applyMatrix4(matrix);
     items.push({ mesh, matrix, box, center: box.getCenter(new Vector3()) });
     originalTriangles += countGeometryTriangles(geometry);
-  });
+  }
   return { items, skippedMeshes, originalTriangles };
 }
 

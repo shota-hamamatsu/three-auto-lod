@@ -208,6 +208,23 @@ Materials that cannot be baked or put in the atlas.
 
 Mesh LoD on ABeautifulGame (3 x 3 copies): 8 geometries in 329 ms (4 workers), no Long Task.
 
+### Materials that cannot be baked (0.3)
+
+`examples/hlod` with `?url=` (glTF Sample Assets). "Root" is the root proxy, compared with the originals at the distance
+where it is selected (pixels differing by more than 30 in RGB, relative to the pixels the model covers).
+
+| Model                     | Contents                                                                                                        | Findings                                                                                                                                                                                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TextureTransformMultiTest | 29 meshes: texture transforms, a second UV set, unlit, emissive and clearcoat materials, an untextured backdrop | **Bug**: the backdrop has no `uv`, so the proxies of its nodes had no `uv` at all (and never `uv1`): every textured material kept in them sampled one texel (labels and check marks went flat gray). Fixed: missing UVs are filled with 0 instead. The atlas proxy now exists (12 → 11 calls) |
+| CarConcept                | 109 meshes, 213 K triangles, 23 materials: glass, double-sided clearcoat paint, emissive maps                   | As expected: 8 materials baked, the others keep their calls (root 16 calls instead of 109). Root pixel difference 0.7% of the screen near the car. Precompiling the fades: 2,190 materials (73 variants), 1.4 s the first time (asynchronous, no Long Task)                                   |
+| TransmissionTest          | 22 meshes, 129 K triangles, 12 glass materials (some alpha-tested and textured)                                 | Root 14 calls (one per material, 46 → 30 with the transmission pass). The alpha-tested spheres differ in 43–47% of their pixels (the hole pattern moves with the simplified surface; 43% also without transmission), the rest about 5%: a limitation of the geometric error                   |
+| AlphaBlendModeTest        | 9 meshes: opaque, blended and alpha-tested double-sided materials                                               | As expected: one leaf, 6 calls, 0.2% difference                                                                                                                                                                                                                                               |
+| StainedGlassLamp (KTX2)   | 8 meshes, 35 K triangles, Basis Universal (KTX2) textures, emissive maps, glass                                 | The examples could not load KTX2: they now register a `KTX2Loader`. The proxy draws the compressed textures like the originals (8 calls, only the untextured steel is baked)                                                                                                                  |
+
+Proxies merged meshes with and without `uv` / `normal` by dropping the attribute; they now keep `uv`, `uv1` and `normal`
+when any merged mesh has them (zeros for missing UVs, which three.js reads for a missing attribute; normals computed
+from the triangles for missing normals).
+
 ## Very large scene (generated 100x100 city: 35,299 meshes, 11.5 M triangles)
 
 | Item                               | Result                                                                                                 |
@@ -226,6 +243,37 @@ Rendering (one frame of update + render + GPU sync, median, measured alternately
 | Oblique     | 70.7 ms / 28,788 calls / 9.3 M  | 17.9 ms / 275 calls / 0.84 M | 9.9 → 3.0 ms                |
 | Near ground | 42.4 ms / 14,176 calls / 4.6 M  | 13.4 ms / 500 calls / 0.50 M | 6.2 → 3.1 ms                |
 
+## Larger scene (generated 200x200 city: 141,200 meshes, 45.8 M triangles) (0.3)
+
+`examples/hlod` with `params.citySize = 200`, 4 workers, render loop paused while measuring.
+
+| Item                            | Result                                                                                                                                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build                           | 32,767 nodes, depth 14, in 29–31 s. JS heap about 2.8 GB                                                                                                                                                              |
+| Longest Long Task of the build  | 178 ms → 53–67 ms (collecting the meshes now yields to the event loop). A last task of 61–155 ms (the `Hlod` and its statistics) varies between runs                                                                  |
+| Root proxy                      | Was empty: every building is smaller than its error budget, so the simplification removed all of them and the city vanished from far away. Now the root has no proxy and depth 1 is drawn (57,732 triangles, 2 calls) |
+| Proxies                         | 35.7 M triangles, 55.7 M vertices: 2.0 GB of buffers (the originals share 5 geometries)                                                                                                                               |
+| `exportHlod`                    | 435 MB in 19.3 s; Long Tasks of 274 and 93 ms (the JSON header is 47 MB: 32,767 nodes, 196,598 arrays)                                                                                                                |
+| `importHlod`                    | 2.9–3.6 s with a shared pool, 5.0–6.6 s on the main thread only; Long Tasks of 125–460 ms (`JSON.parse` of the header takes about 170 ms; the rest is mostly garbage collection with a heap of several GB)            |
+| `update` while the camera moves | 0–0.3 ms                                                                                                                                                                                                              |
+
+Rendering (one frame of update + render + GPU sync, median; canvas 2048 x 1536):
+
+| View        | Without HLOD                    | HLOD before the fix below | HLOD                         |
+| ----------- | ------------------------------- | ------------------------- | ---------------------------- |
+| Top-down    | 416 ms / 141,201 calls / 45.8 M | 65.5 ms                   | 14.6 ms / 97 calls / 1.64 M  |
+| Oblique     | 373 ms / 141,197 calls / 45.8 M | 67.5 ms                   | 11.6 ms / 140 calls / 2.03 M |
+| Near ground | 274 ms / 104,662 calls / 34.0 M | 69.0 ms                   | 11.6 ms / 481 calls / 2.50 M |
+
+### World matrices of still meshes (0.3)
+
+The `Hlod` has `matrixAutoUpdate` on (like any `Object3D`), so three.js recomputed the world matrix of every original
+and proxy below it in every frame, even though none of them move. `scene.updateMatrixWorld()` took 49 ms per frame for
+the 234,042 meshes of the 200x200 city, most of its HLOD frame. The containers of the originals and proxies now update
+their children only when their own world matrix changes: 2.3 ms. For the 100x100 city (35,299 originals + 24,573
+proxies) it was 16.5 ms per frame: HLOD frames now take 3–11 ms against 20–25 ms with the old update, measured
+alternately (the table of the 100x100 city above includes that cost).
+
 ## Many instances (`InstancedLod`)
 
 An `InstancedMesh` of a sphere (16 K triangles) on a grid, built with `buildLodAsync` (default ratios), camera near
@@ -238,6 +286,23 @@ the ground inside the grid, pixelError 2.
 
 Almost all instances use the coarsest level (482 triangles), and instances outside the view are drawn too
 (`frustumCulling` off), so with 100,000 instances the coarsest level dominates the frame.
+
+### 1,000,000 instances (0.3)
+
+Spheres (64 × 32 segments, 4 levels) on a 1,000 × 1,000 grid 4 units apart, camera inside the field, 2048 x 1536,
+`fadeDuration` 0. The same field with 316 × 316 instances for comparison.
+
+| Instances | Build                                | `update`: still / rotating / translating | Frame without culling | Frame with `frustumCulling` |
+| --------- | ------------------------------------ | ---------------------------------------- | --------------------- | --------------------------- |
+| 99,856    | 17 ms, no Long Task, +35 MB          | 0 / 0 (0–1.8 with culling) / 2.2–3.7 ms  | 39 ms / 39.5 M        | 3.7 ms / 9.5 M              |
+| 1,000,000 | 72 ms, 1 Long Task of 55 ms, +345 MB | 0 / 0 (8.6 with culling) / 35–36 ms      | 125 ms / 395 M        | 30 ms / 95 M                |
+
+The selection used to visit every instance in every frame: 10 ms per frame for 1,000,000 instances (1.3 ms for
+99,856) even with a still camera. It is now skipped while the camera position (in the object's space), the instances,
+the thresholds and the culled set stay the same and nothing fades; the level of an instance depends only on its
+distance, so rotating the camera does not redo it either. While the camera translates, the selection and the rewriting
+of the level buffers remain proportional to the instance count. Memory: each level keeps a matrix buffer of the full
+instance count (4 levels × 64 MB for 1,000,000 instances, plus the source).
 
 ## Per-instance frustum culling (`InstancedLod`)
 

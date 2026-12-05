@@ -56,19 +56,66 @@ describe('mergeMeshes', () => {
     expect(table.list).toEqual([blue, red]);
   });
 
-  it('keeps attributes only when every input has them', () => {
+  it('keeps UVs when some inputs lack them, filling zeros (as three.js reads them)', () => {
     const table = new MaterialTable();
     const noUv = new BoxGeometry();
     noUv.deleteAttribute('uv');
+    const box = new BoxGeometry();
     const merged = mergeMeshes(
       [
-        { geometry: new BoxGeometry(), matrix: null, material: red },
+        { geometry: box, matrix: null, material: red },
         { geometry: noUv, matrix: null, material: red },
       ],
       table,
     );
+    const uv = merged.getAttribute('uv');
+    const n = box.getAttribute('uv').count;
+    expect(uv).toBeDefined();
+    expect(Array.from(uv.array.slice(0, n * 2))).toEqual(Array.from(box.getAttribute('uv').array));
+    expect(Array.from(uv.array.slice(n * 2)).every((v) => v === 0)).toBe(true);
     expect(merged.getAttribute('normal')).toBeDefined();
-    expect(merged.getAttribute('uv')).toBeUndefined();
+    expect(merged.getAttribute('uv1')).toBeUndefined();
+  });
+
+  it('keeps a second UV set (uv1)', () => {
+    const table = new MaterialTable();
+    const withUv1 = new BoxGeometry();
+    withUv1.setAttribute('uv1', withUv1.getAttribute('uv').clone());
+    const merged = mergeMeshes(
+      [
+        { geometry: withUv1, matrix: null, material: red },
+        { geometry: new BoxGeometry(), matrix: null, material: red },
+      ],
+      table,
+    );
+    const uv1 = merged.getAttribute('uv1');
+    const n = withUv1.getAttribute('uv').count;
+    expect(uv1.count).toBe(n * 2);
+    expect(Array.from(uv1.array.slice(0, n * 2))).toEqual(
+      Array.from(withUv1.getAttribute('uv').array),
+    );
+  });
+
+  it('computes normals for inputs without them instead of dropping all normals', () => {
+    const table = new MaterialTable();
+    const noNormal = new PlaneGeometry(1, 1); // faces +Z
+    noNormal.deleteAttribute('normal');
+    const merged = mergeMeshes(
+      [
+        { geometry: new PlaneGeometry(1, 1), matrix: null, material: red },
+        { geometry: noNormal, matrix: new Matrix4().makeTranslation(5, 0, 0), material: red },
+        // Mirrored: the merged triangles still face +Z after the winding flip.
+        { geometry: noNormal, matrix: new Matrix4().makeScale(-1, 1, 1), material: red },
+      ],
+      table,
+    );
+    const normal = merged.getAttribute('normal');
+    expect(normal).toBeDefined();
+    for (let i = 0; i < normal.count; i++) {
+      expect(normal.getX(i)).toBeCloseTo(0);
+      expect(normal.getY(i)).toBeCloseTo(0);
+      expect(normal.getZ(i)).toBeCloseTo(1);
+    }
   });
 
   it('flips winding and normals consistently for mirroring transforms', () => {

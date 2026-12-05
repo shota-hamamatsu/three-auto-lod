@@ -16,10 +16,7 @@ import {
 import type { Material, Object3D } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import Stats from 'three/addons/libs/stats.module.js';
 import * as lib from '../../src/index.js';
 import {
@@ -33,6 +30,7 @@ import {
   type HlodBuildStats,
 } from '../../src/index.js';
 import { clearData, loadData, saveData } from '../shared/dataCache.js';
+import { createGltfLoader } from '../shared/gltfLoader.js';
 import { createCity } from './cityScene.js';
 
 // ---------------------------------------------------------------------------
@@ -123,11 +121,7 @@ controls.enableDamping = true;
 const stats = new Stats();
 document.body.appendChild(stats.dom);
 
-const loader = new GLTFLoader()
-  .setDRACOLoader(
-    new DRACOLoader().setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/'),
-  )
-  .setMeshoptDecoder(MeshoptDecoder);
+const loader = createGltfLoader(renderer);
 
 const pool = new SimplifyWorkerPool();
 let source: Object3D | null = null;
