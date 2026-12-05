@@ -12,7 +12,7 @@ import {
   type Object3D,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { distanceFactor, updateLodThresholds } from '../../src/lod/AutoLod.js';
 import type { BatchedLod } from '../../src/lod/BatchedLod.js';
 import {
   compactGeometry,
@@ -122,6 +122,15 @@ describe('BatchedLod', () => {
     expect(lod.geometries[0]!.ids[0]).toBe(0);
   });
 
+  it('uses default thresholds and hysteresis before updateLodThresholds', () => {
+    const lod = buildLod(new Group().add(createBatched()), { ratios: [0.25, 0.05] })
+      .batchedLods[0]!;
+    const k = distanceFactor({ fov: 50, viewportHeight: 1080, pixelError: 2 });
+    const g = lod.geometries[0]!;
+    expect(g.distances).toEqual(g.errors.map((e) => e * k));
+    expect(lod.hysteresis).toBe(0.1);
+  });
+
   it('switches the geometry of each instance by distance', () => {
     const { lod } = build();
     lod.update(createCamera(0));
@@ -164,6 +173,6 @@ describe('BatchedLod', () => {
       countGeometryTriangles(knot) +
       countGeometryTriangles(box);
     expect(sync.stats.originalTriangles).toBe(original);
-    expect(sync.stats.levelTriangles[1]).toBeLessThan(original);
+    expect(sync.stats.levels[1]!.triangles).toBeLessThan(original);
   });
 });

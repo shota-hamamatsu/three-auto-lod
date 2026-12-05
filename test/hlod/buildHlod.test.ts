@@ -14,7 +14,7 @@ import {
   buildHlod,
   cloneOriginal,
   collectItems,
-  type HlodBuildResult,
+  type BuildHlodResult,
 } from '../../src/hlod/buildHlod.js';
 import type { HlodNode } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
@@ -42,7 +42,7 @@ function createCity(): Group {
   return root;
 }
 
-async function build(root = createCity()): Promise<HlodBuildResult> {
+async function build(root = createCity()): Promise<BuildHlodResult> {
   const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
   try {
     return await buildHlod(root, { pool, maxMeshesPerLeaf: 4 });
@@ -69,11 +69,11 @@ describe('buildHlod', () => {
   it('reduces triangles and draw calls towards the root', async () => {
     const { stats } = await build();
     for (let d = 1; d <= stats.depth; d++) {
-      expect(stats.trianglesPerDepth[d - 1]).toBeLessThan(stats.trianglesPerDepth[d]!);
+      expect(stats.depths[d - 1]!.triangles).toBeLessThan(stats.depths[d]!.triangles);
     }
-    expect(stats.trianglesPerDepth[stats.depth]).toBeLessThan(stats.originalTriangles);
+    expect(stats.depths[stats.depth]!.triangles).toBeLessThan(stats.originalTriangles);
     // Two materials: at most two draw calls per proxy.
-    expect(stats.drawCallsPerDepth[0]).toBeLessThanOrEqual(2);
+    expect(stats.depths[0]!.drawCalls.baked).toBeLessThanOrEqual(2);
   });
 
   it('accumulates errors so that a parent never has a smaller error than its children', async () => {
@@ -117,10 +117,10 @@ describe('buildHlod', () => {
     const grouped = await buildHlod(root, { pool, maxMeshesPerLeaf: 4, proxyVertexColors: false });
     pool.dispose();
 
-    expect(baked.stats.bakedMaterials).toBe(4);
-    expect(baked.stats.drawCallsPerDepth.every((calls, d) => calls === 2 ** d)).toBe(true);
-    expect(grouped.stats.drawCallsPerDepth.at(-1)).toBeGreaterThan(
-      baked.stats.drawCallsPerDepth.at(-1)!,
+    expect(baked.stats.bake.materials).toBe(4);
+    expect(baked.stats.depths.every((s, d) => s.drawCalls.baked === 2 ** d)).toBe(true);
+    expect(grouped.stats.depths.at(-1)!.drawCalls.baked).toBeGreaterThan(
+      baked.stats.depths.at(-1)!.drawCalls.baked,
     );
     // Untextured materials are already in one group of the proxy: no separate baked variant.
     expect(baked.hlod.root.bakedProxy).toBeNull();
@@ -138,9 +138,16 @@ describe('buildHlod', () => {
 
   it('skips unsupported meshes', async () => {
     const root = createCity();
+    const placed = root.children.length;
     root.add(new InstancedMesh(new SphereGeometry(), materials[0], 3));
+    const hidden = new Mesh(new SphereGeometry(), materials[0]);
+    hidden.visible = false;
+    root.add(hidden);
     const { stats } = await build(root);
-    expect(stats.skippedMeshes).toBe(1);
+    expect(stats.skipped.instanced).toBe(1);
+    expect(stats.skipped.invisible).toBe(1);
+    expect(stats.meshes).toBe(stats.hlodMeshes + 2);
+    expect(stats.hlodMeshes).toBe(placed);
   });
 
   it('leaves no proxy where everything was pruned, and none above it', async () => {
@@ -167,16 +174,17 @@ describe('buildHlod', () => {
       const parent = parentOf.get(node);
       if (parent) expect(parent.proxy).toBeNull();
     }
-    expect(stats.trianglesPerDepth[0]).toBe(0);
+    expect(stats.depths[0]!.triangles).toBe(0);
     // From far away the deepest proxies that exist are drawn instead of nothing.
     const camera = new PerspectiveCamera(50, 1, 0.1, 1e7);
     camera.position.set(350, 1e5, 350);
     camera.lookAt(350, 0, 350);
     camera.updateMatrixWorld();
     hlod.update(camera, 800, 0);
-    const drawn = hlod.selection.originals + hlod.selection.proxiesPerDepth.reduce((a, b) => a + b);
+    const drawn =
+      hlod.selection.originals + hlod.selection.depths.reduce((n, d) => n + d.proxies, 0);
     expect(drawn).toBeGreaterThan(0);
-    expect(hlod.selection.proxiesPerDepth[0] ?? 0).toBe(0);
+    expect(hlod.selection.depths[0]?.proxies ?? 0).toBe(0);
   });
 });
 
@@ -268,7 +276,7 @@ describe('Hlod.update', () => {
     const { hlod } = await build();
     look([35, 5000, 35], [35, 0, 35]);
     hlod.update(camera, 800);
-    expect(hlod.selection.proxiesPerDepth).toEqual([1]);
+    expect(hlod.selection.depths.map((d) => d.proxies)).toEqual([1]);
     expect(hlod.selection.originals).toBe(0);
     expect(hlod.root.proxy!.visible).toBe(true);
   });
@@ -278,7 +286,7 @@ describe('Hlod.update', () => {
     look([-5, 3, -5], [35, 0, 35]);
     hlod.update(camera, 800);
     expect(hlod.selection.originals).toBeGreaterThan(0);
-    expect(hlod.selection.proxiesPerDepth.reduce((a, b) => a + (b ?? 0), 0)).toBeGreaterThan(0);
+    expect(hlod.selection.depths.reduce((n, d) => n + d.proxies, 0)).toBeGreaterThan(0);
     expectExclusive(hlod.root);
   });
 
@@ -303,11 +311,11 @@ describe('Hlod.update', () => {
     const { hlod } = await build();
     look([35, 400, 35], [35, 0, 35]);
     hlod.update(camera, 800);
-    const before = hlod.selection.proxiesPerDepth.length;
+    const before = hlod.selection.depths.length;
     hlod.scale.setScalar(20);
     look([700, 8000, 700], [700, 0, 700]); // same view, scaled scene
     hlod.update(camera, 800);
-    expect(hlod.selection.proxiesPerDepth.length).toBe(before);
+    expect(hlod.selection.depths.length).toBe(before);
   });
 });
 
@@ -334,7 +342,7 @@ describe('buildHlod borders and proxy storage', () => {
     return root;
   }
 
-  async function buildTerrain(lockNodeBorders: boolean): Promise<HlodBuildResult> {
+  async function buildTerrain(lockNodeBorders: boolean): Promise<BuildHlodResult> {
     const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
     try {
       return await buildHlod(createTerrain(), {

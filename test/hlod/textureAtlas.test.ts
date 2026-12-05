@@ -10,7 +10,7 @@ import {
   SRGBColorSpace,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildHlod, type HlodBuildResult } from '../../src/hlod/buildHlod.js';
+import { buildHlod, type BuildHlodResult } from '../../src/hlod/buildHlod.js';
 import {
   atlasLayout,
   atlasTileSize,
@@ -115,7 +115,7 @@ describe('buildHlod with a texture atlas', () => {
     return root;
   }
 
-  async function build(textureAtlas: boolean): Promise<HlodBuildResult> {
+  async function build(textureAtlas: boolean): Promise<BuildHlodResult> {
     const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
     try {
       return await buildHlod(createScene(), {
@@ -132,12 +132,12 @@ describe('buildHlod with a texture atlas', () => {
   it('draws atlased textures and untextured materials in one call', async () => {
     const { hlod, stats } = await build(true);
     const node = hlod.root;
-    expect(stats.atlasTextures).toBe(2);
-    expect(stats.atlasTileSize).toBe(64);
+    expect(stats.atlas.textures).toBe(2);
+    expect(stats.atlas.tileSize).toBe(64);
     expect(node.proxy?.geometry.groups).toHaveLength(3); // plain (vertex colors) + 2 maps
     expect(node.atlasProxy?.geometry.groups).toHaveLength(1);
     expect(node.bakedProxy?.geometry.groups).toHaveLength(1);
-    expect(stats.atlasDrawCallsPerDepth).toEqual([1]);
+    expect(stats.depths.map((s) => s.drawCalls.atlas)).toEqual([1]);
     expect(node.atlasProxy?.geometry.getAttribute('atlasTile')).toBeDefined();
     // Shares the buffers of the textured proxy.
     expect(node.atlasProxy?.geometry.getIndex()).toBe(node.proxy?.geometry.getIndex());
@@ -185,12 +185,12 @@ describe('buildHlod with a texture atlas', () => {
     };
     expect(select(k * 200)).toMatch(/-baked$/);
     expect(select(k * 10)).toMatch(/-atlas$/);
-    expect(hlod.selection.atlasProxies).toBe(1);
+    expect(hlod.selection.depths.reduce((n, d) => n + d.atlas, 0)).toBe(1);
   });
 
   it('can be turned off', async () => {
     const { hlod, stats } = await build(false);
-    expect(stats.atlasTextures).toBe(0);
+    expect(stats.atlas.textures).toBe(0);
     expect(hlod.root.atlasProxy).toBeNull();
     expect(hlod.materials.some((m) => m.name === 'hlod-atlas')).toBe(false);
   });

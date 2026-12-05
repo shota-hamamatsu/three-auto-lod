@@ -48,14 +48,23 @@ export interface HlodNode {
   originals: Mesh[];
 }
 
+/** Proxies selected at one node depth by {@link Hlod.update}. */
+export interface HlodSelectionDepth {
+  /** Visible proxies (any variant). */
+  proxies: number;
+  /** Of those, how many are baked (one-draw-call) variants. */
+  baked: number;
+  /** Of those, how many are atlas variants. */
+  atlas: number;
+}
+
 /** What the last {@link Hlod.update} selected. */
 export interface HlodSelection {
-  /** Visible proxies (either variant) per node depth. */
-  proxiesPerDepth: number[];
-  /** Of those, how many are baked (one-draw-call) variants. */
-  bakedProxies: number;
-  /** Of those, how many are atlas variants. */
-  atlasProxies: number;
+  /**
+   * Selected proxies per node depth (`depths[0]` = the root), up to the deepest depth with a
+   * selected proxy (empty when only originals are shown).
+   */
+  depths: HlodSelectionDepth[];
   /** Number of visible original meshes. */
   originals: number;
   /** Nodes skipped because they are outside the frustum. */
@@ -152,9 +161,7 @@ export class Hlod extends Object3D {
     this.fader.duration = value;
   }
   readonly selection: HlodSelection = {
-    proxiesPerDepth: [],
-    bakedProxies: 0,
-    atlasProxies: 0,
+    depths: [],
     originals: 0,
     culledNodes: 0,
     fading: 0,
@@ -220,9 +227,7 @@ export class Hlod extends Object3D {
     }
     const selected = new Set<Mesh>();
     const selection = this.selection;
-    selection.proxiesPerDepth = [];
-    selection.bakedProxies = 0;
-    selection.atlasProxies = 0;
+    selection.depths = [];
     selection.originals = 0;
     selection.culledNodes = 0;
     if (this.enabled) this.select(camera, viewportHeight, selected);
@@ -322,9 +327,12 @@ export class Hlod extends Object3D {
               : null;
       if (proxy) {
         selected.add(proxy);
-        if (proxy === node.bakedProxy) selection.bakedProxies++;
-        if (proxy === node.atlasProxy) selection.atlasProxies++;
-        selection.proxiesPerDepth[node.depth] = (selection.proxiesPerDepth[node.depth] ?? 0) + 1;
+        const depths = selection.depths;
+        while (depths.length <= node.depth) depths.push({ proxies: 0, baked: 0, atlas: 0 });
+        const counts = depths[node.depth] as HlodSelectionDepth;
+        counts.proxies++;
+        if (proxy === node.bakedProxy) counts.baked++;
+        if (proxy === node.atlasProxy) counts.atlas++;
         return;
       }
       if (node.children.length === 0) {

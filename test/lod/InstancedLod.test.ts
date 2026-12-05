@@ -12,7 +12,7 @@ import {
   type Object3D,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { distanceFactor, updateLodThresholds } from '../../src/lod/AutoLod.js';
 import { buildLod, buildLodAsync } from '../../src/lod/buildLod.js';
 import { InstancedLod, isInstancedLod } from '../../src/lod/InstancedLod.js';
 import { exportLod, importLod } from '../../src/lod/lodData.js';
@@ -389,5 +389,16 @@ describe('InstancedLod', () => {
     expect(indexOf(async.instancedLods[0]!)).toEqual(indexOf(sync.instancedLods[0]!));
     expect(indexOf(imported.instancedLods[0]!)).toEqual(indexOf(sync.instancedLods[0]!));
     expect(sync.stats.originalTriangles).toBe(5 * 64 * 32 * 2 - 2 * 64 * 5);
+  });
+});
+
+describe('InstancedLod defaults', () => {
+  it('uses default thresholds and hysteresis before updateLodThresholds', () => {
+    const source = new InstancedMesh(new SphereGeometry(), new MeshStandardMaterial(), 2);
+    const lod = new InstancedLod(source, [{ geometry: new SphereGeometry(1, 8, 4), error: 0.1 }]);
+    const k = distanceFactor({ fov: 50, viewportHeight: 1080, pixelError: 2 });
+    expect(lod.levels.map((l) => l.distance)).toEqual([0, 0.1 * k]);
+    expect(lod.levels.map((l) => l.hysteresis)).toEqual([0.1, 0.1]);
+    lod.dispose();
   });
 });

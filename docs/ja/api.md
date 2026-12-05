@@ -5,20 +5,20 @@
 
 ## メッシュ LoD
 
-| 名前                                                    | 説明                                                                                                              |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `buildLodAsync(root, options?)`                         | Worker で簡略化し、メッシュを `AutoLod` に置き換える。`Promise<BuildLodResult>`                                   |
-| `buildLod(root, options?)`                              | 同期版（`await initSimplifier()` の後に呼ぶ）                                                                     |
-| `updateLodThresholds(root, camera, height, pixelError)` | `root` 以下の全 `AutoLod` / `InstancedLod` / `BatchedLod` の切り替え距離を設定                                    |
-| `class AutoLod extends THREE.LOD`                       | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`                                             |
-| `isAutoLod(object)`                                     | 型ガード                                                                                                          |
-| `class InstancedLod extends Object3D`                   | `InstancedMesh` のインスタンスごとの LoD。`source`, `levels`, `getLevelAt(i)`, `setMatrixAt`, `frustumCulling` 等 |
-| `isInstancedLod(object)`                                | 型ガード                                                                                                          |
-| `class BatchedLod extends Object3D`                     | `BatchedMesh` のインスタンスごとの LoD。`mesh`, `geometries`, `getLevelAt(id)`                                    |
-| `isBatchedLod(object)`                                  | 型ガード                                                                                                          |
-| `distanceFactor({ fov, viewportHeight, pixelError })`   | 誤差（ワールド単位）→ 切り替え距離の係数                                                                          |
-| `exportLod(result, options?)`                           | ビルド結果（生成したレベル）を圧縮して保存。`Promise<ArrayBuffer>`                                                |
-| `importLod(root, data, options?)`                       | 保存したデータから簡略化せずに LoD を作り直す。`Promise<BuildLodResult>`                                          |
+| 名前                                                     | 説明                                                                                                              |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `buildLodAsync(root, options?)`                          | Worker で簡略化し、メッシュを `AutoLod` に置き換える。`Promise<BuildLodResult>`                                   |
+| `buildLod(root, options?)`                               | 同期版（`await initSimplifier()` の後に呼ぶ）                                                                     |
+| `updateLodThresholds(root, camera, height, pixelError?)` | `root` 以下の全 `AutoLod` / `InstancedLod` / `BatchedLod` の切り替え距離を設定（`pixelError` の既定値は 2）       |
+| `class AutoLod extends THREE.LOD`                        | `levelErrors`, `fadeDuration`, `isFading`, `updateThresholds(params)`                                             |
+| `isAutoLod(object)`                                      | 型ガード                                                                                                          |
+| `class InstancedLod extends Object3D`                    | `InstancedMesh` のインスタンスごとの LoD。`source`, `levels`, `getLevelAt(i)`, `setMatrixAt`, `frustumCulling` 等 |
+| `isInstancedLod(object)`                                 | 型ガード                                                                                                          |
+| `class BatchedLod extends Object3D`                      | `BatchedMesh` のインスタンスごとの LoD。`mesh`, `geometries`, `getLevelAt(id)`                                    |
+| `isBatchedLod(object)`                                   | 型ガード                                                                                                          |
+| `distanceFactor({ fov, viewportHeight, pixelError })`    | 誤差（ワールド単位）→ 切り替え距離の係数                                                                          |
+| `exportLod(result, options?)`                            | ビルド結果（生成したレベル）を圧縮して保存。`Promise<ArrayBuffer>`                                                |
+| `importLod(root, data, options?)`                        | 保存したデータから簡略化せずに LoD を作り直す。`Promise<BuildLodResult>`                                          |
 
 型: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult`（`root`, `lods`, `instancedLods`, `batchedLods`, `stats`）,
 `BuildLodStats`, `SkipReason`, `ScreenSpaceErrorParams`, `ExportLodOptions`（`signal`）, `ImportLodOptions`（`inPlace`, `hysteresis`, `signal`）,
@@ -28,13 +28,13 @@
 
 | 名前                               | 説明                                                                                                                                          |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buildHlod(root, options?)`        | HLOD を構築。`Promise<HlodBuildResult>`（`hlod`, `stats`）                                                                                    |
+| `buildHlod(root, options?)`        | HLOD を構築。`Promise<BuildHlodResult>`（`hlod`, `stats`）                                                                                    |
 | `class Hlod extends Object3D`      | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
 | `isHlod(object)`                   | 型ガード                                                                                                                                      |
 | `exportHlod(hlod, options?)`       | 階層・誤差・proxy を圧縮して保存。`Promise<ArrayBuffer>`                                                                                      |
-| `importHlod(root, data, options?)` | 保存したデータから結合・簡略化せずに HLOD を作り直す（proxy は Worker で展開）。`Promise<HlodBuildResult>`                                    |
+| `importHlod(root, data, options?)` | 保存したデータから結合・簡略化せずに HLOD を作り直す（proxy は Worker で展開）。`Promise<BuildHlodResult>`                                    |
 
-型: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`, `HlodDataOptions`（`signal`）、`ImportHlodOptions`（`signal`, `workers`, `pool`）
+型: `BuildHlodOptions`, `BuildHlodResult`, `BuildHlodStats`, `HlodDepthStats`, `HlodNode`, `HlodSelection`, `HlodSelectionDepth`, `ExportHlodOptions`（`signal`）、`ImportHlodOptions`（`signal`, `workers`, `pool`）
 
 ## 簡略化
 
@@ -46,7 +46,7 @@
 | `class SimplifyWorkerPool`                     | Worker プール（`size`, `createWorker`, `parallelLevelsMinTriangles`）。`dispose()` |
 | `createSimplifyWorker()`                       | 既定の Worker 生成関数                                                             |
 
-型: `SimplifyOptions`, `CoreSimplifyOptions`, `PrepareOptions`, `SimplifiedLevel`,
+型: `SimplifyOptions`, `SimplifiedLevel`,
 `SimplifyWorkerPoolOptions`, `WorkerLike`
 
 ## クロスフェード
@@ -55,12 +55,11 @@
 | --------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `precompileFade(renderer, scene, camera, sources?)` | フェード用マテリアル（影用を含む）を事前コンパイル。`Promise<PrecompileFadeResult>` |
 | `fadeMaterialCache`                                 | 共有のフェード用クローンのキャッシュ。マテリアルを変えたら `dispose()`              |
-| `class FadeMaterialCache`                           | キャッシュのクラス                                                                  |
 | `class FadeController`                              | オブジェクトごとの不透明度を管理（独自のオブジェクトをフェードさせる場合）          |
 | `fadeClock`                                         | `now()` が現在時刻（秒）を返す。差し替え可能                                        |
 | `isFadeSource(object)`                              | `fadeObjects()` を持つか                                                            |
 
-型: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`, `FadeMode`, `FadeSpec`, `NodeFadeApplier`
+型: `FadeSource`, `FadeShaderCompiler`, `PrecompileFadeResult`, `FadeMaterialCache`（`fadeMaterialCache` の型）
 
 ## ユーティリティ
 
@@ -71,7 +70,7 @@
 
 ## サブパス
 
-| パス                    | 内容                                                                                                                                                                          |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合）                                                                                                                          |
-| `three-auto-lod/webgpu` | `enableWebGPU(cache?)`: `WebGPURenderer` でクロスフェードと HLOD のアトラス版 proxy を有効にする（TSL）。`enableWebGPUFade(cache?)`: クロスフェードだけ。`fadeMaskNode(spec)` |
+| パス                    | 内容                                                                                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合）                                                                                                                                           |
+| `three-auto-lod/webgpu` | `enableWebGPU(cache?)`: `WebGPURenderer` でクロスフェードと HLOD のアトラス版 proxy を有効にする（TSL）。`enableWebGPUFade(cache?)`: クロスフェードだけ。`fadeMaskNode(spec)`（型 `FadeSpec`） |

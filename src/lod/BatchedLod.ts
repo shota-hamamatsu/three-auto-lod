@@ -8,7 +8,12 @@ import {
   Vector3,
 } from 'three';
 import type { Camera } from 'three';
-import { distanceFactor, type ScreenSpaceErrorParams } from './AutoLod.js';
+import {
+  DEFAULT_HYSTERESIS,
+  defaultDistance,
+  distanceFactor,
+  type ScreenSpaceErrorParams,
+} from './AutoLod.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** The internals of `BatchedMesh` read here (present in three r170 – r187). */
@@ -59,17 +64,27 @@ export class BatchedLod extends Object3D {
   autoUpdate = true;
   /** Hysteresis of every level (as in `THREE.LOD`). */
   hysteresis: number;
-  /** The batched mesh with all levels; draws the instances. */
+  /**
+   * The batched mesh that draws the instances: a new `BatchedMesh` holding the original
+   * geometries (same geometry ids) and their levels, with the instances of the original (same
+   * instance ids). Unlike {@link InstancedLod.source}, the original mesh is not kept.
+   */
   readonly mesh: BatchedMesh;
   /** Levels per original geometry id. */
   readonly geometries: BatchedLodGeometry[];
   /** Original geometry id and level of each geometry id of {@link mesh}. */
   private readonly owners: { base: number; level: number }[] = [];
 
+  /**
+   * Usually created by `buildLod` / `buildLodAsync`.
+   * @param mesh The batched mesh with all levels (see {@link mesh}).
+   * @param geometries Levels per original geometry id.
+   * @param hysteresis Hysteresis of every level (as in `THREE.LOD`). Default 0.1.
+   */
   constructor(
     mesh: BatchedMesh = new BatchedMesh(0, 0),
     geometries: BatchedLodGeometry[] = [],
-    hysteresis = 0,
+    hysteresis = DEFAULT_HYSTERESIS,
   ) {
     super();
     this.mesh = mesh;
@@ -227,7 +242,7 @@ export function createBatchedLod(
   });
   const geometries: BatchedLodGeometry[] = ids.map((levelIds, i) => {
     const errors = [0, ...(levels[i] ?? []).map((l) => l.error)];
-    return { ids: levelIds, errors, distances: [...errors] };
+    return { ids: levelIds, errors, distances: errors.map(defaultDistance) };
   });
 
   // Same instance ids: deleted instances are added and deleted again afterwards.

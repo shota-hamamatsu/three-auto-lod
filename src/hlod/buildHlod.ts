@@ -12,6 +12,7 @@ import type { Color, Material, Object3D, Texture } from 'three';
 import { toBufferAttribute } from '../io/attributes.js';
 import { transformPoint } from '../simplify/mergeCore.js';
 import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
+import { emptySkipCounts, type SkipReason } from '../utils/skipReason.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { PreparedLevels } from '../worker/protocol.js';
@@ -41,7 +42,15 @@ import {
   type VertexColorBake,
 } from './mergeMeshes.js';
 
-export interface BuildHlodOptions extends SimplifyOptions {
+/**
+ * Options of {@link buildHlod}. Of the simplification options, only the attribute weights and
+ * `prune` apply: the error bound of each proxy comes from `proxyErrorRatio`, and borders are
+ * locked where nodes meet (`lockNodeBorders`).
+ */
+export interface BuildHlodOptions extends Pick<
+  SimplifyOptions,
+  'normalWeight' | 'colorWeight' | 'prune'
+> {
   /**
    * Maximum number of meshes in a leaf node.
    * @default 16
@@ -130,50 +139,73 @@ export interface BuildHlodOptions extends SimplifyOptions {
   signal?: AbortSignal;
 }
 
-export interface HlodBuildStats {
-  /** Meshes placed in the hierarchy. */
+/** Proxy statistics of one depth of the HLOD hierarchy (all proxies at that depth). */
+export interface HlodDepthStats {
+  /** Total proxy triangles (the whole scene drawn with the proxies of this depth). */
+  triangles: number;
+  /** Total proxy draw calls, per variant. */
+  drawCalls: {
+    /** With the baked variant where there is one (otherwise the textured one). */
+    baked: number;
+    /** With the atlas variant where there is one (otherwise the textured one). */
+    atlas: number;
+    /** With the textured (per-material) variant. */
+    textured: number;
+  };
+}
+
+/** Statistics of {@link buildHlod} and {@link importHlod}. */
+export interface BuildHlodStats {
+  /** Number of `Mesh` objects found (including skipped ones). */
   meshes: number;
-  /** Meshes ignored (skinned, instanced, batched, morph targets, invisible). */
-  skippedMeshes: number;
+  /** Number of meshes placed in the hierarchy. */
+  hlodMeshes: number;
+  /**
+   * Number of skipped meshes per reason (`skinned`, `instanced`, `batched`, `morph`,
+   * `invisible`, `unsupported`; `small` and `noReduction` are always 0).
+   */
+  skipped: Record<SkipReason, number>;
   nodes: number;
   leaves: number;
   /** Depth of the deepest node (root = 0). */
   depth: number;
+  /** Triangle count of the placed meshes. */
   originalTriangles: number;
-  /** Total proxy triangles per depth (the whole scene at that depth). */
-  trianglesPerDepth: number[];
-  /** Total proxy draw calls per depth, using the baked variant where there is one. */
-  drawCallsPerDepth: number[];
-  /** Total draw calls per depth of the textured (per-material) proxy variants. */
-  texturedDrawCallsPerDepth: number[];
-  /** Total draw calls per depth of the atlas variants (textured variant where there is none). */
-  atlasDrawCallsPerDepth: number[];
-  /**
-   * Time spent on the main thread preparing merges (collecting the inputs; the merging
-   * itself runs in workers), in milliseconds.
-   */
-  mergeTimeMs: number;
+  /** Proxy statistics per depth (`depths[0]` = the root). */
+  depths: HlodDepthStats[];
   /** Positions kept fixed in proxies because meshes of different nodes meet there. */
   lockedBorderVertices: number;
-  /** Distinct materials folded into proxy vertex colors. */
-  bakedMaterials: number;
-  /** Of those, materials with a color map baked as its average color. */
-  bakedTexturedMaterials: number;
-  /** Color maps in the texture atlas (0 without an atlas). */
-  atlasTextures: number;
-  /** Tile side of the texture atlas in texels (0 without an atlas). */
-  atlasTileSize: number;
+  /** Folding of materials into proxy vertex colors (`proxyVertexColors`, `bakeTextures`). */
+  bake: {
+    /** Distinct materials folded into proxy vertex colors. */
+    materials: number;
+    /** Of those, materials with a color map baked as its average color. */
+    texturedMaterials: number;
+    /**
+     * Nodes whose baked proxy has a larger error than the textured one because of lost
+     * texture detail (the baked proxy switches in farther away).
+     */
+    textureLimitedNodes: number;
+  };
+  /** The texture atlas (`textureAtlas`); zeros without an atlas. */
+  atlas: {
+    /** Color maps in the atlas. */
+    textures: number;
+    /** Tile side in texels. */
+    tileSize: number;
+  };
   /**
-   * Nodes whose baked proxy has a larger error than the textured one because of lost
-   * texture detail (the baked proxy switches in farther away).
+   * Time spent on the main thread preparing merges (collecting the inputs; the merging
+   * itself runs in workers), in milliseconds. 0 for {@link importHlod}.
    */
-  textureLimitedNodes: number;
+  mergeTimeMs: number;
+  /** Wall-clock time of the build (or import), in milliseconds. */
   buildTimeMs: number;
 }
 
-export interface HlodBuildResult {
+export interface BuildHlodResult {
   hlod: Hlod;
-  stats: HlodBuildStats;
+  stats: BuildHlodStats;
 }
 
 /** @internal */
@@ -200,7 +232,7 @@ export interface Item {
 export async function buildHlod(
   root: Object3D,
   options: BuildHlodOptions = {},
-): Promise<HlodBuildResult> {
+): Promise<BuildHlodResult> {
   const startTime = performance.now();
   const signal = options.signal;
   signal?.throwIfAborted();
@@ -212,7 +244,7 @@ export async function buildHlod(
   // Large scenes (tens of thousands of meshes) take hundreds of milliseconds to collect,
   // split and clone: yield to the event loop now and then.
   const slice = createSlicer(signal);
-  const { items, skippedMeshes, originalTriangles } = await collectItems(root, slice);
+  const { items, meshes, skipped, originalTriangles } = await collectItems(root, slice);
 
   const nodes: HlodNode[] = [];
   const nodeItems = new Map<HlodNode, Item[]>();
@@ -321,7 +353,9 @@ export async function buildHlod(
             merge,
             Math.min(1, target / Math.max(1, inputTriangles)),
             {
-              ...options,
+              ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
+              ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
+              ...(options.prune !== undefined && { prune: options.prune }),
               // An unbounded error lets Prune drop whole objects even for mild targets.
               maxError: budget,
               bake: bake !== undefined,
@@ -380,15 +414,14 @@ export async function buildHlod(
   return {
     hlod,
     stats: hlodStats(nodes, {
-      meshes: items.length,
-      skippedMeshes,
+      meshes,
+      hlodMeshes: items.length,
+      skipped,
       originalTriangles,
-      mergeTimeMs,
       lockedBorderVertices,
-      bakedMaterials,
-      bakedTexturedMaterials,
-      atlasTextures: atlas?.atlas.tiles.size ?? 0,
-      atlasTileSize: atlas?.atlas.tileSize ?? 0,
+      bake: { materials: bakedMaterials, texturedMaterials: bakedTexturedMaterials },
+      atlas: { textures: atlas?.atlas.tiles.size ?? 0, tileSize: atlas?.atlas.tileSize ?? 0 },
+      mergeTimeMs,
       buildTimeMs: performance.now() - startTime,
     }),
   };
@@ -404,7 +437,8 @@ export async function collectItems(
   slice: () => Promise<void> = () => Promise.resolve(),
 ): Promise<{
   items: Item[];
-  skippedMeshes: number;
+  meshes: number;
+  skipped: Record<SkipReason, number>;
   originalTriangles: number;
 }> {
   root.updateMatrixWorld(true);
@@ -414,13 +448,14 @@ export async function collectItems(
     if (object instanceof Mesh) meshes.push(object as Mesh);
   });
   const items: Item[] = [];
-  let skippedMeshes = 0;
+  const skipped = emptySkipCounts();
   let originalTriangles = 0;
   // 141,200 meshes (generated 200x200 city) took 113-178 ms in one task.
   for (const mesh of meshes) {
     await slice();
-    if (!isSupported(mesh)) {
-      skippedMeshes++;
+    const reason = skipReasonOf(mesh);
+    if (reason) {
+      skipped[reason]++;
       continue;
     }
     const geometry = mesh.geometry;
@@ -430,7 +465,7 @@ export async function collectItems(
     items.push({ mesh, matrix, box, center: box.getCenter(new Vector3()) });
     originalTriangles += countGeometryTriangles(geometry);
   }
-  return { items, skippedMeshes, originalTriangles };
+  return { items, meshes: meshes.length, skipped, originalTriangles };
 }
 
 /**
@@ -469,58 +504,47 @@ export function cloneOriginal(item: Item, index: number): Mesh {
 /** @internal */
 export function hlodStats(
   nodes: readonly HlodNode[],
-  base: Omit<
-    HlodBuildStats,
-    | 'nodes'
-    | 'leaves'
-    | 'depth'
-    | 'trianglesPerDepth'
-    | 'drawCallsPerDepth'
-    | 'texturedDrawCallsPerDepth'
-    | 'atlasDrawCallsPerDepth'
-    | 'textureLimitedNodes'
-  >,
-): HlodBuildStats {
+  base: Omit<BuildHlodStats, 'nodes' | 'leaves' | 'depth' | 'depths' | 'bake'> & {
+    bake: Omit<BuildHlodStats['bake'], 'textureLimitedNodes'>;
+  },
+): BuildHlodStats {
   const depth = nodes.reduce((max, n) => Math.max(max, n.depth), 0);
-  const trianglesPerDepth = new Array<number>(depth + 1).fill(0);
-  const drawCallsPerDepth = new Array<number>(depth + 1).fill(0);
-  const texturedDrawCallsPerDepth = new Array<number>(depth + 1).fill(0);
-  const atlasDrawCallsPerDepth = new Array<number>(depth + 1).fill(0);
+  const depths = Array.from({ length: depth + 1 }, (): HlodDepthStats => ({
+    triangles: 0,
+    drawCalls: { baked: 0, atlas: 0, textured: 0 },
+  }));
   for (const node of nodes) {
-    if (!node.proxy) continue;
-    const cheapest = node.bakedProxy ?? node.proxy;
-    trianglesPerDepth[node.depth] =
-      (trianglesPerDepth[node.depth] ?? 0) + countGeometryTriangles(node.proxy.geometry);
-    drawCallsPerDepth[node.depth] =
-      (drawCallsPerDepth[node.depth] ?? 0) + cheapest.geometry.groups.length;
-    texturedDrawCallsPerDepth[node.depth] =
-      (texturedDrawCallsPerDepth[node.depth] ?? 0) + node.proxy.geometry.groups.length;
-    atlasDrawCallsPerDepth[node.depth] =
-      (atlasDrawCallsPerDepth[node.depth] ?? 0) +
-      (node.atlasProxy ?? node.proxy).geometry.groups.length;
+    const stats = depths[node.depth];
+    if (!node.proxy || !stats) continue;
+    stats.triangles += countGeometryTriangles(node.proxy.geometry);
+    stats.drawCalls.baked += (node.bakedProxy ?? node.proxy).geometry.groups.length;
+    stats.drawCalls.atlas += (node.atlasProxy ?? node.proxy).geometry.groups.length;
+    stats.drawCalls.textured += node.proxy.geometry.groups.length;
   }
   return {
     ...base,
     nodes: nodes.length,
     leaves: nodes.filter((n) => n.children.length === 0).length,
     depth,
-    trianglesPerDepth,
-    drawCallsPerDepth,
-    texturedDrawCallsPerDepth,
-    atlasDrawCallsPerDepth,
-    textureLimitedNodes: nodes.filter((n) => n.bakedProxy && n.textureError > n.error).length,
+    depths,
+    bake: {
+      ...base.bake,
+      textureLimitedNodes: nodes.filter((n) => n.bakedProxy && n.textureError > n.error).length,
+    },
   };
 }
 
-function isSupported(mesh: Mesh): boolean {
+function skipReasonOf(mesh: Mesh): SkipReason | null {
   const flags = mesh as Partial<
     Record<'isSkinnedMesh' | 'isInstancedMesh' | 'isBatchedMesh', boolean>
   >;
-  if (flags.isSkinnedMesh || flags.isInstancedMesh || flags.isBatchedMesh) return false;
-  if (!mesh.visible) return false;
+  if (flags.isSkinnedMesh) return 'skinned';
+  if (flags.isInstancedMesh) return 'instanced';
+  if (flags.isBatchedMesh) return 'batched';
+  if (!mesh.visible) return 'invisible';
   const geometry = mesh.geometry;
-  if (Object.keys(geometry.morphAttributes).length > 0) return false;
-  return geometry.getAttribute('position') !== undefined;
+  if (Object.keys(geometry.morphAttributes).length > 0) return 'morph';
+  return geometry.getAttribute('position') !== undefined ? null : 'unsupported';
 }
 
 /** Median split along the longest axis of the item centers. */

@@ -2,13 +2,8 @@ import { BufferGeometry, DataTexture, Material, Mesh, MeshStandardMaterial } fro
 import { describe, expect, it } from 'vitest';
 import { createAtlasMaterial } from '../src/hlod/textureAtlas.js';
 import { FadeMaterialCache } from '../src/render/crossFade.js';
-import {
-  enableWebGPU,
-  enableWebGPUFade,
-  FADE_PROPERTY,
-  fadeMaskNode,
-  fadeSourceOf,
-} from '../src/webgpu.js';
+import { FADE_PROPERTY, fadeSourceOf } from '../src/render/webgpuFadeSource.js';
+import { enableWebGPU, enableWebGPUFade, fadeMaskNode } from '../src/webgpu.js';
 
 type Masked = {
   maskNode?: { isNode?: boolean } | null;

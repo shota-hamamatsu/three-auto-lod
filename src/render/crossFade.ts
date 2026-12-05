@@ -34,12 +34,12 @@ const MAIN = /void\s+main\s*\(\s*\)\s*\{/;
  * With the same progress, an object fading in and one fading out keep complementary pixel
  * sets, so every pixel shows exactly one of them (opaque, depth-correct, no sorting).
  */
-export const FADE_UNIFORM = 'hlodFade';
+export const FADE_UNIFORM = 'uLodFade';
 const FADE_DECLARATION = `uniform vec2 ${FADE_UNIFORM};\n`;
 const FADE_CODE = `
   {
-    float hlodNoise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    if (${FADE_UNIFORM}.y > 0.5 ? hlodNoise >= ${FADE_UNIFORM}.x : hlodNoise < 1.0 - ${FADE_UNIFORM}.x) discard;
+    float lodNoise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    if (${FADE_UNIFORM}.y > 0.5 ? lodNoise >= ${FADE_UNIFORM}.x : lodNoise < 1.0 - ${FADE_UNIFORM}.x) discard;
   }
 `;
 

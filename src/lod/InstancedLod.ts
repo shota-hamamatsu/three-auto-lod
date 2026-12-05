@@ -11,7 +11,12 @@ import {
 import type { Camera, Intersection, Material, Raycaster } from 'three';
 import { fadeMaterialCache, INSTANCED_FADE_ATTRIBUTE } from '../render/crossFade.js';
 import { fadeClock } from '../render/FadeController.js';
-import { distanceFactor, type ScreenSpaceErrorParams } from './AutoLod.js';
+import {
+  DEFAULT_HYSTERESIS,
+  defaultDistance,
+  distanceFactor,
+  type ScreenSpaceErrorParams,
+} from './AutoLod.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** One level of an {@link InstancedLod}. */
@@ -61,8 +66,12 @@ export class InstancedLod extends Object3D {
   readonly levels: InstancedLodLevel[] = [];
   /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
   fadeDuration = 0.25;
-  /** The original instanced mesh: instance data, material, geometry (level 0). */
-  source: InstancedMesh;
+  /**
+   * The original instanced mesh: instance data, material, geometry (level 0). It is not in the
+   * scene; the levels draw its instances. Edit instances through it (or {@link setMatrixAt} /
+   * {@link setColorAt}).
+   */
+  readonly source: InstancedMesh;
   /**
    * Draws only the instances in the view of the camera passed to {@link update} (tested with the
    * source geometry's bounding sphere scaled by the instance). Off by default: shadow passes do
@@ -113,11 +122,12 @@ export class InstancedLod extends Object3D {
    * @param source The instanced mesh (its geometry is level 0). Not modified, except that it
    *   is kept as {@link source}.
    * @param levels Further levels, from most to least detailed, with their geometric error.
+   * @param hysteresis Hysteresis of every level (as in `THREE.LOD`). Default 0.1.
    */
   constructor(
     source: InstancedMesh = new InstancedMesh(new BufferGeometry(), undefined, 0),
     levels: readonly { geometry: BufferGeometry; error: number }[] = [],
-    hysteresis = 0,
+    hysteresis = DEFAULT_HYSTERESIS,
   ) {
     super();
     this.source = source;
@@ -176,9 +186,15 @@ export class InstancedLod extends Object3D {
 
   /**
    * Adds a level (its `InstancedMesh` is created here). Levels must be added from most to
-   * least detailed (non-decreasing error); the first one is the source geometry.
+   * least detailed (non-decreasing error); the first one is the source geometry. The switch
+   * distance assumes a 50° fov, a 1080 px high viewport and a 2 px error until
+   * {@link updateThresholds} is called.
    */
-  addInstancedLevel(geometry: BufferGeometry, error: number, hysteresis = 0): this {
+  addInstancedLevel(
+    geometry: BufferGeometry,
+    error: number,
+    hysteresis = DEFAULT_HYSTERESIS,
+  ): this {
     const source = this.source;
     const capacity = source.instanceMatrix.count;
     // A geometry of its own (sharing all buffers) to hold the per-instance fade attribute.
@@ -210,7 +226,12 @@ export class InstancedLod extends Object3D {
     mesh.raycast = () => undefined;
     this.add(mesh);
 
-    this.levels.push({ object: mesh, distance: error, hysteresis, material: source.material });
+    this.levels.push({
+      object: mesh,
+      distance: defaultDistance(error),
+      hysteresis,
+      material: source.material,
+    });
     this.levelErrors.push(error);
     this.needsRebuild = true;
     return this;
@@ -337,7 +358,7 @@ export class InstancedLod extends Object3D {
 
   override copy(source: this, recursive = true): this {
     super.copy(source, false);
-    this.source = source.source.clone();
+    (this as { source: InstancedMesh }).source = source.source.clone();
     this.levels.length = 0;
     this.levelErrors = [];
     this.fadeDuration = source.fadeDuration;

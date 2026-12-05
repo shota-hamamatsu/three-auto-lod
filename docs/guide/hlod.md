@@ -36,7 +36,7 @@ hlod.dispose();
 - The input is not modified. `Hlod` holds clones of the original meshes (sharing geometries and materials) and
   the proxies. Do not add the input `cityRoot` to the scene (it would be drawn twice).
 - Objects other than meshes, such as lights and cameras, are not carried over.
-- Skinned / instanced / batched / morph / invisible meshes are excluded (`stats.skippedMeshes`).
+- Skinned / instanced / batched / morph / invisible meshes are excluded (`stats.skipped`, counted by reason like [mesh LoD](./mesh-lod#skipped-meshes), plus `invisible`).
 
 ## Options (`BuildHlodOptions`)
 
@@ -56,7 +56,9 @@ hlod.dispose();
 | `pool` / `onProgress`    | -       | Worker pool / progress after each proxy                                                                        |
 | `signal`                 | -       | An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build))                    |
 
-Simplification options such as `maxError` / `normalWeight` work too ([Mesh LoD](./mesh-lod#options-buildlodoptions)).
+Of the simplification options of [mesh LoD](./mesh-lod#options-buildlodoptions), `normalWeight`, `colorWeight` and `prune`
+work too. `maxError` and `lockBorder` are not accepted: the error of each proxy comes from `proxyErrorRatio`, and
+borders are locked where nodes meet (`lockNodeBorders`).
 
 ## Runtime properties
 
@@ -67,19 +69,35 @@ hlod.frustumCulling = true; // skip whole nodes outside the frustum
 hlod.enabled = false; // false always shows the original meshes (for comparison)
 
 hlod.selection; // result of the last selection
-// { proxiesPerDepth, bakedProxies, atlasProxies, originals, culledNodes, fading }
+// { depths: [{ proxies, baked, atlas }, ...] (per depth), originals, culledNodes, fading }
 hlod.nodes; // all nodes (HlodNode)
 ```
 
 Raycasting an `Hlod` tests the original meshes whatever is shown, and reports each hit once with `object` set to an original mesh (a clone of the input mesh, sharing its geometry and material). Proxies are never hit.
 
-## Statistics (`HlodBuildStats`)
+## Statistics (`BuildHlodStats`)
 
-`meshes`, `nodes`, `leaves`, `depth`, `originalTriangles`, per-depth `trianglesPerDepth` /
-`drawCallsPerDepth`, `atlasDrawCallsPerDepth` for the atlas proxies, baked material counts `bakedMaterials` /
-`bakedTexturedMaterials`, the number of textures in the atlas `atlasTextures` and their size `atlasTileSize`, the
-number of vertices locked at node borders `lockedBorderVertices`, the main-thread merge preparation time
-`mergeTimeMs`, `buildTimeMs`, and so on.
+```ts
+interface BuildHlodStats {
+  meshes: number; // meshes found
+  hlodMeshes: number; // meshes placed in the hierarchy
+  skipped: Record<SkipReason, number>; // skinned, instanced, batched, morph, invisible, unsupported
+  nodes: number;
+  leaves: number;
+  depth: number;
+  originalTriangles: number;
+  depths: { triangles: number; drawCalls: { baked: number; atlas: number; textured: number } }[]; // per depth, 0 = root
+  lockedBorderVertices: number; // vertices locked where nodes meet
+  bake: { materials: number; texturedMaterials: number; textureLimitedNodes: number };
+  atlas: { textures: number; tileSize: number }; // zeros without an atlas
+  mergeTimeMs: number; // main-thread merge preparation (ms)
+  buildTimeMs: number;
+}
+```
+
+`depths[d].drawCalls` counts the draw calls of the whole scene drawn with the proxies of depth `d`: `baked` with
+the baked variant where there is one, `atlas` with the atlas variant, `textured` with the per-material variant
+(each falls back to the textured variant where a node has no such variant).
 
 ## Bakeable materials
 

@@ -184,11 +184,11 @@ describe('texture baking in proxies', () => {
     const without = await buildHlod(root, { pool, maxMeshesPerLeaf: 4, bakeTextures: false });
     pool.dispose();
 
-    expect(withTextures.stats.bakedMaterials).toBe(2);
-    expect(withTextures.stats.bakedTexturedMaterials).toBe(1);
-    expect(withTextures.stats.drawCallsPerDepth.every((c, d) => c === 2 ** d)).toBe(true);
-    expect(without.stats.bakedMaterials).toBe(1);
-    expect(without.stats.drawCallsPerDepth.at(-1)).toBe(2 * 2 ** without.stats.depth);
+    expect(withTextures.stats.bake.materials).toBe(2);
+    expect(withTextures.stats.bake.texturedMaterials).toBe(1);
+    expect(withTextures.stats.depths.every((s, d) => s.drawCalls.baked === 2 ** d)).toBe(true);
+    expect(without.stats.bake.materials).toBe(1);
+    expect(without.stats.depths.at(-1)?.drawCalls.baked).toBe(2 * 2 ** without.stats.depth);
   });
 });
 
@@ -284,7 +284,7 @@ describe('texture detail in HLOD errors', () => {
     }
     // Flat planes simplify with (almost) no geometric error, so texture detail is what
     // limits every baked proxy.
-    expect(stats.textureLimitedNodes).toBe(stats.nodes);
+    expect(stats.bake.textureLimitedNodes).toBe(stats.nodes);
   });
 
   it('ignores texture detail when disabled or when textures are not baked', async () => {
@@ -330,7 +330,7 @@ describe('Hlod.update with baked and textured proxies', () => {
     expect(showAt(node.bakedError * k * 1.1)).toBe('baked');
     expect(showAt((node.error * k + node.bakedError * k) / 2)).toBe('textured');
     expect(showAt(node.error * k * 0.5)).toBe('originals');
-    expect(hlod.selection.bakedProxies).toBe(0);
+    expect(hlod.selection.depths.every((d) => d.baked === 0)).toBe(true);
   });
 });
 
@@ -364,7 +364,7 @@ describe('proxy draw layouts', () => {
     // Baked proxy: one group, sharing the index buffer.
     expect(bakedProxy!.geometry.groups.map((g) => nameOf(g.materialIndex))).toEqual(['hlod-baked']);
     expect(bakedProxy!.geometry.getIndex()).toBe(proxy!.geometry.getIndex());
-    expect(stats.drawCallsPerDepth).toEqual([1]);
-    expect(stats.texturedDrawCallsPerDepth).toEqual([3]);
+    expect(stats.depths.map((s) => s.drawCalls.baked)).toEqual([1]);
+    expect(stats.depths.map((s) => s.drawCalls.textured)).toEqual([3]);
   });
 });

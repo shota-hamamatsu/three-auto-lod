@@ -62,7 +62,8 @@ paths:
     影用マテリアルを参照し `lodFade` が undefined になって `NodeUniformsGroup.updateVector2` で落ちた
     （影あり・`autoUpdate` のままフェードすると再現）。`fadeReference` は `updateReference` を差し替え、
     `state.material` に `lodFade` がなければ `state.object.material`（フェード用クローン。配列なら `lodFade` を
-    持つもの。同じメッシュのクローンは同じ値）から読む（`fadeSourceOf`）。
+    持つもの。同じメッシュのクローンは同じ値）から読む（`fadeSourceOf`）。`fadeSourceOf` と `FADE_PROPERTY` は
+    `src/render/webgpuFadeSource.ts`（`three-auto-lod/webgpu` の公開 export にしないため `src/webgpu.ts` の外に置く）。
   - 確認方法: 手動で `render` を呼ぶだけではシャドウマップが更新されない（`nodeFrame.frameId` は
     アニメーションループでしか進まない）。各フレームの前に `renderer._nodes.nodeFrame.update()` を呼ぶ。
     片方のレベルを見えない大きさにして影の中の地面の明るさを測ると、フェードに対して線形（78→129）。

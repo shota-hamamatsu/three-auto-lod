@@ -25,7 +25,7 @@ import {
   hlodAtlases,
   hlodStats,
   originalIndices,
-  type HlodBuildResult,
+  type BuildHlodResult,
 } from './buildHlod.js';
 import { Hlod, type HlodNode } from './Hlod.js';
 import {
@@ -45,16 +45,20 @@ const POSITION_GRID = 1 / 32;
 /** Grid step of proxy UVs (at most; a fraction of a texture repeat). */
 const UV_GRID = 2 ** -12;
 
-/** Options of {@link exportHlod} and {@link importHlod}. */
-export interface HlodDataOptions {
+/** Options of {@link exportHlod}. */
+export interface ExportHlodOptions {
   /**
-   * Aborts the export / import: the promise rejects with `signal.reason`.
+   * Aborts the export: the promise rejects with `signal.reason`.
    */
   signal?: AbortSignal;
 }
 
 /** Options of {@link importHlod}. */
-export interface ImportHlodOptions extends HlodDataOptions {
+export interface ImportHlodOptions {
+  /**
+   * Aborts the import: the promise rejects with `signal.reason`.
+   */
+  signal?: AbortSignal;
   /**
    * Decompress the proxies in Web Workers, so that the main thread only builds the objects:
    * in `pool` when given, otherwise in a temporary pool where `Worker` exists. `false`
@@ -144,7 +148,10 @@ interface NodeData {
  * and UVs are quantized to a grid finer than the proxy error (lossy); everything else is
  * stored losslessly. The work is split into short tasks on the main thread.
  */
-export async function exportHlod(hlod: Hlod, options: HlodDataOptions = {}): Promise<ArrayBuffer> {
+export async function exportHlod(
+  hlod: Hlod,
+  options: ExportHlodOptions = {},
+): Promise<ArrayBuffer> {
   const signal = options.signal;
   signal?.throwIfAborted();
   const slice = createSlicer(signal);
@@ -275,7 +282,7 @@ export async function importHlod(
   root: Object3D,
   data: ArrayBuffer | ArrayBufferView,
   options: ImportHlodOptions = {},
-): Promise<HlodBuildResult> {
+): Promise<BuildHlodResult> {
   const startTime = performance.now();
   const signal = options.signal;
   signal?.throwIfAborted();
@@ -302,13 +309,13 @@ async function importHlodData(
   slice: () => Promise<void>,
   decodingSignal: AbortSignal,
   used: { pool: SimplifyWorkerPool | null },
-): Promise<HlodBuildResult> {
+): Promise<BuildHlodResult> {
   const signal = options.signal;
   const reader = await ContainerReader.open<HlodBody>(data, KIND);
   await slice();
   signal?.throwIfAborted();
   const body = reader.body;
-  const { items, skippedMeshes, originalTriangles } = await collectItems(root, slice);
+  const { items, meshes, skipped, originalTriangles } = await collectItems(root, slice);
   await slice();
 
   const itemTriangles = reader.get(body.itemTriangles);
@@ -431,18 +438,24 @@ async function importHlodData(
     hlod.name = body.name;
     if (atlas) hlodAtlases.set(hlod, atlas);
     const stats = hlodStats(nodes, {
-      meshes: items.length,
-      skippedMeshes,
+      meshes,
+      hlodMeshes: items.length,
+      skipped,
       originalTriangles,
-      mergeTimeMs: 0,
       lockedBorderVertices: body.lockedBorderVertices ?? 0,
-      bakedMaterials: body.bakedMaterials,
-      bakedTexturedMaterials: body.bakedTexturedMaterials,
-      atlasTextures: atlas ? atlas.pixels.length / (atlas.tileSize * atlas.tileSize * 4) : 0,
-      atlasTileSize: atlas?.tileSize ?? 0,
+      bake: { materials: body.bakedMaterials, texturedMaterials: body.bakedTexturedMaterials },
+      atlas: {
+        textures: atlas ? atlas.pixels.length / (atlas.tileSize * atlas.tileSize * 4) : 0,
+        tileSize: atlas?.tileSize ?? 0,
+      },
+      mergeTimeMs: 0,
       buildTimeMs: performance.now() - startTime,
     });
-    buildCounts.set(hlod, stats);
+    buildCounts.set(hlod, {
+      bakedMaterials: body.bakedMaterials,
+      bakedTexturedMaterials: body.bakedTexturedMaterials,
+      lockedBorderVertices: stats.lockedBorderVertices,
+    });
     return { hlod, stats };
   } catch (error) {
     // Nothing was uploaded yet, but dispose anyway in case a renderer saw the objects.
