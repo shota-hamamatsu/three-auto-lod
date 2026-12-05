@@ -47,12 +47,19 @@ export interface MergeArraysOptions {
 /** Name of the per-vertex atlas tile attribute. */
 export const ATLAS_TILE = 'atlasTile';
 
-/** Attributes carried over into merged geometries (when every input has them). */
-const MERGED_ATTRIBUTES = ['normal', 'uv', 'color'] as const;
+/** Attributes carried over into merged geometries (see {@link mergeArrays}). */
+const MERGED_ATTRIBUTES = ['normal', 'uv', 'uv1', 'color'] as const;
 
 /**
- * Merges meshes into one indexed geometry with Float32 attributes (`position`, plus
- * `normal`, `uv` and `color` when every input has them; `color` always with `bake`).
+ * Merges meshes into one indexed geometry with Float32 attributes: `position`, plus
+ * `normal`, `uv` and `uv1` when any input has them, and `color` when every input has it
+ * (always with `bake`).
+ *
+ * - An input without `uv` / `uv1` gets zeros, which is what three.js reads for a missing
+ *   attribute (so its textured materials look the same). Dropping the attribute instead made
+ *   every textured material of the merged result sample one texel.
+ * - An input without `normal` gets smooth normals computed from its triangles (dropping
+ *   them broke the lighting of every material of the merged result).
  *
  * - Positions are transformed by each input's matrix (see {@link transformPoint}), normals by
  *   its normal matrix; triangle winding is flipped for mirroring transforms.
@@ -68,10 +75,12 @@ export function mergeArrays(
 ): RawGeometry {
   const sources = geometries.map(indexedSource);
   const used = inputs.map((input) => sources[input.geometry] as IndexedSource);
-  const names = MERGED_ATTRIBUTES.filter(
-    (name) => (options.bake && name === 'color') || used.every((s) => s.attributes[name]),
+  const names = MERGED_ATTRIBUTES.filter((name) =>
+    name === 'color'
+      ? options.bake || used.every((s) => s.attributes[name])
+      : used.some((s) => s.attributes[name]),
   );
-  const sizes: Record<string, number> = { normal: 3, uv: 2, color: 3 };
+  const sizes: Record<string, number> = { normal: 3, uv: 2, uv1: 2, color: 3 };
 
   const vertexCounts = used.map((s) => (s.attributes.position as RawAttribute).count);
   const totalVertices = vertexCounts.reduce((a, b) => a + b, 0);
@@ -88,10 +97,22 @@ export function mergeArrays(
     bases.push(base);
     const decoded = decodedOf(source);
     writePositions(decoded.position, input.matrix, position, base);
-    if (extra.normal) {
-      writeNormals(decoded.normal as Float32Array, normalMatrix(input.matrix), extra.normal, base);
+    if (extra.normal && decoded.normal) {
+      writeNormals(decoded.normal, normalMatrix(input.matrix), extra.normal, base);
+    } else if (extra.normal) {
+      const mirrored = input.matrix !== null && determinant(input.matrix) < 0;
+      writeFaceNormals(
+        source.index,
+        position,
+        extra.normal,
+        base,
+        vertexCounts[i] as number,
+        mirrored,
+      );
     }
-    if (extra.uv) extra.uv.set(decoded.uv as Float32Array, base * 2);
+    // Inputs without them keep zeros.
+    if (extra.uv && decoded.uv) extra.uv.set(decoded.uv, base * 2);
+    if (extra.uv1 && decoded.uv1) extra.uv1.set(decoded.uv1, base * 2);
     if (extra.color && options.bake) {
       const count = vertexCounts[i] as number;
       writeBakedColors(source.index, input, decoded.color, extra.color, base, count);
@@ -255,6 +276,7 @@ interface Decoded {
   position: Float32Array;
   normal: Float32Array | undefined;
   uv: Float32Array | undefined;
+  uv1: Float32Array | undefined;
   color: Float32Array | undefined;
 }
 
@@ -268,6 +290,7 @@ function decodedOf(source: IndexedSource): Decoded {
       position: decode(a.position as RawAttribute, 3),
       normal: a.normal ? decode(a.normal, 3) : undefined,
       uv: a.uv ? decode(a.uv, 2) : undefined,
+      uv1: a.uv1 ? decode(a.uv1, 2) : undefined,
       color: a.color ? decodeColor(a.color) : undefined,
     };
     decodedCache.set(source, decoded);
@@ -390,6 +413,47 @@ function writeNormals(
     out[o] = nx / length;
     out[o + 1] = ny / length;
     out[o + 2] = nz / length;
+  }
+}
+
+/**
+ * Smooth normals of an input without normals: the sum of the (area-weighted) normals of the
+ * triangles using each vertex, from the positions already written in merged space.
+ */
+function writeFaceNormals(
+  index: ArrayLike<number>,
+  position: Float32Array,
+  out: Float32Array,
+  base: number,
+  count: number,
+  mirrored: boolean,
+): void {
+  // Mirroring transforms flip the winding (the merged index is flipped back).
+  const sign = mirrored ? -1 : 1;
+  for (let k = 0; k + 2 < index.length; k += 3) {
+    const a = ((index[k] as number) + base) * 3;
+    const b = ((index[k + 1] as number) + base) * 3;
+    const c = ((index[k + 2] as number) + base) * 3;
+    const ux = (position[b] as number) - (position[a] as number);
+    const uy = (position[b + 1] as number) - (position[a + 1] as number);
+    const uz = (position[b + 2] as number) - (position[a + 2] as number);
+    const vx = (position[c] as number) - (position[a] as number);
+    const vy = (position[c + 1] as number) - (position[a + 1] as number);
+    const vz = (position[c + 2] as number) - (position[a + 2] as number);
+    const nx = (uy * vz - uz * vy) * sign;
+    const ny = (uz * vx - ux * vz) * sign;
+    const nz = (ux * vy - uy * vx) * sign;
+    for (const v of [a, b, c]) {
+      out[v] = (out[v] as number) + nx;
+      out[v + 1] = (out[v + 1] as number) + ny;
+      out[v + 2] = (out[v + 2] as number) + nz;
+    }
+  }
+  for (let v = base * 3; v < (base + count) * 3; v += 3) {
+    const length = Math.hypot(out[v] as number, out[v + 1] as number, out[v + 2] as number) || 1;
+    out[v] = (out[v] as number) / length;
+    out[v + 1] = (out[v + 1] as number) / length;
+    out[v + 2] = (out[v + 2] as number) / length;
   }
 }
 
