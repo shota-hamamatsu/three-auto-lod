@@ -44,7 +44,13 @@ paths:
   Vite の HTML 出力が失敗するので、長いパスで cd してからビルドする。
   **公開 API や Worker の読み込み、package.json の exports / files を変えたときはこの確認をやり直す**
   （examples は src を直接 import するので、パッケージとしての問題は examples では見つからない）。
-- リリース手順: CHANGELOG と version を更新 → `npm publish`（`prepublishOnly` で check + build）。
+- リリース手順: CHANGELOG と version を更新 → `npm publish`（`prepublishOnly` で check + build）→
+  publish したコミットに注釈付きタグを付けて push（`git tag -a vX.Y.Z -m vX.Y.Z <commit>` → `git push origin vX.Y.Z`）→
+  GitHub Release を作る（`gh release create vX.Y.Z --verify-tag --title vX.Y.Z --latest --notes-file <notes>`）。
+  - タグのコミットは npm の `gitHead`（`npm view three-auto-lod@X.Y.Z gitHead`）と一致させる。
+  - Release の本文は CHANGELOG の該当節。相対リンク（`docs/...`）は Release では切れるので、
+    `https://shota-hamamatsu.github.io/three-auto-lod/...` の URL に置き換える。
+  - 0.3.0 ではタグと Release を作り忘れ、Releases の Latest が 0.2.0 のままになっていた（後から作成）。
 - CI は `.github/workflows/ci.yml`（check / build / build:examples / docs:build / pack --dry-run）。
   ジョブ `three` は three の対応範囲の両端（`0.170.0` と `latest`）を `npm install --no-save` で入れて test と build を回す
   （型は固定の @types/three のまま。古い型では `override dispose` などが通らないが、出力の .d.ts には影響しない）。
