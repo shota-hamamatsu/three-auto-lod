@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+See [Migrating to 0.3](docs/guide/migration.md) for the breaking changes, with before / after code.
 
 - **Breaking:** public API names made consistent:
   - `HlodBuildResult` → `BuildHlodResult`, `HlodBuildStats` → `BuildHlodStats` (like `BuildLodResult` /
