@@ -13,6 +13,8 @@ export default tseslint.config(
       'node_modules/',
       'docs/.vitepress/dist/',
       'docs/.vitepress/cache/',
+      // Git worktrees of other Claude Code sessions (each with its own build output)
+      '.claude/worktrees/',
     ],
   },
   eslint.configs.recommended,
