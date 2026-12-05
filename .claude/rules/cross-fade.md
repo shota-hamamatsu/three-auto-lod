@@ -116,6 +116,16 @@ paths:
   点光源は distance、VSM では distance なし）を、シャドウパスと同じ条件でコンパイルする:
   1x1 のレンダーターゲットを bind、scene のライトは使うが霧・環境は一時的に外す（シャドウパスは scene なしで描く）。
   一時メッシュには `copyShadowState` で three と同じ状態を写す。
+- 一時メッシュには元マテリアル（`base`）も付ける。まだ描かれていないレベル・proxy（焼き込み・アトラス版）の
+  プログラムが最初のフェードで 1 つ増えていた（結果の `baseMaterials`）。
+- 影は、ディザ用クローンに加えて three がフェードしていない影に使う素の depth / distance も、
+  `plainShadowMaterial` でコンパイルする。three の共有 `_depthMaterial` と variant の分け方に合わせ、
+  (kind, side, alpha test, map / alphaMap / displacementMap の有無, displacementScale, clipShadows の面数,
+  clipIntersection) をキーにモジュールのキャッシュ（`plainShadowCache`）で使い回し、コンパイル後にテクスチャと
+  clippingPlanes を外す（ユーザーのテクスチャを握らない）。結果の `baseShadowMaterials`。
+- **three の `_depthMaterial` は r170〜r181 が `RGBADepthPacking`、r182 以降が既定（Basic）**。
+  `createShadowMaterial(kind)`（crossFade.ts）が `REVISION` で合わせ、ディザ用の影クローンもこれで作る。
+  合わせないと r170 で depth プログラムが 1 つ漏れた（`npm pack three@0.x` で r181 / r182 の境を確認）。
 - 頂点レイアウトの判定（`layoutKey`: 属性名・color の要素数・morph・メッシュ種別）は近似。
 
 ## 経緯（プログラムの漏れ）
@@ -123,6 +133,9 @@ paths:
 - 影の一時メッシュを空の Scene でコンパイルしていた → ライトなしでシャドウ関連の define が違い 1 つ漏れた。
 - 共有セットに map を写していた → uv ありのプログラムが 1 つ漏れた（`pinNull` で解決）。
 - VSM で side を反転していた → depth プログラムが 1 つ漏れた（16→17、修正後 16→16）。
+- 0.3 より前はクローンだけをコンパイルしていた → 描いていないレベル / proxy の元マテリアルと、フェードしていない
+  影の素の depth が漏れた（確認用シーンで LoD 12→13、HLOD 16→17。修正後 13→13、17→17。r170 / r187 とも）。
+  examples ではレベルがすでに描かれているので再現しない（確認は、最初に一部のレベルだけを描いたシーンで行う）。
 - 一時メッシュを 1x1 のシザーで実際に描いてドライバ側の準備まで済ませる案は、メインスレッドで 70〜450 ms かかり
   最初のフレームはほとんど速くならなかったので採用しない。
 - 実装中のバグ: 目標に達したメッシュの不透明度を「目標 > 現在なら増やす、そうでなければ減らす」で更新したため、

@@ -104,6 +104,19 @@ Precompiling itself takes about 0.3 s for 17 variants × 30 = 510 materials in t
 4 variants / 120 materials in the glTF viewer (asynchronous, since it uses `compileAsync`). With shadows, the city
 adds 60 shadow materials.
 
+Programs added on the first fade of a test scene (an `AutoLod` and an `Hlod` with shadows, levels and proxies
+not drawn before), counted with `renderer.info.programs` before / during / after the fade:
+
+| three | Precompile compiled             | LoD     | HLOD         |
+| ----- | ------------------------------- | ------- | ------------ |
+| r170  | Fade clones only (before 0.3)   | 12 → 13 | 16 → 16 → 17 |
+| r170  | Also own and plain shadow (0.3) | 13 → 13 | 17 → 17 → 17 |
+| r187  | Fade clones only (before 0.3)   | 12 → 13 | 16 → 16 → 17 |
+| r187  | Also own and plain shadow (0.3) | 13 → 13 | 17 → 17 → 17 |
+
+In the examples (glTF viewer 12 → 12, HLOD viewer 15 → 15, with shadows) no program was added either way, because
+the levels and proxies had already been drawn.
+
 ## Loading saved data
 
 Data saved with `exportLod` / `exportHlod`, loaded with `importLod` / `importHlod` ([Saving and cancelling](/guide/saving)).
