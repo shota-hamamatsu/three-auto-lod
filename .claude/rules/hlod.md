@@ -44,6 +44,9 @@ paths:
   誤差は子の誤差の最大（= 子へ降りる）にする。子が `lost` のノードも結合せず `lost`（結合すると穴が開く）。
   保存データでは proxy が null のノードとしてそのまま往復する（テストあり）。
 - 元メッシュは clone（geometry / material 共有）を HLOD ルートからの相対行列で配置する。**入力は変更しない**。
+  `cloneOriginal` は `Mesh.clone()` ではなく `new Mesh(geometry, material).copy(source)`（`clone()` は既定引数で
+  捨てるジオメトリとマテリアルを作る。35,299 個で 137 → 105 ms）。サブクラスは `clone()` のまま。残りは `Object3D` の
+  コンストラクタ自体（defineProperties・uuid）で、three を変えずには縮まない。
   Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
   階層は平らになるので、入力の内側の `ClippingGroup`（WebGPU のクリップ）は効かない（docs/limitations.md）。
 - proxy の `castShadow` / `receiveShadow` は、その下の元メッシュのどれかが持っていれば true（`applyShadowFlags`）。

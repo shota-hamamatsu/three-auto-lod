@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `buildHlod` and `importHlod` clone the original meshes about 25% faster: the clones are
+  constructed with the original's geometry and material instead of a throwaway default pair
+  (35,299 meshes: 134–159 → 98–116 ms; 141,200 meshes: 522–605 → 385–562 ms). Importing the
+  generated 200x200 city with a shared pool: 2.32–2.35 → 1.94–2.11 s.
 - `importHlod` decompresses the proxies in Web Workers (`ImportHlodOptions`: `pool` to reuse a
   `SimplifyWorkerPool`, `workers: false` to stay on the main thread). Without `Worker`, or when a
   worker fails, it decompresses on the main thread as before. Without `pool`, a temporary pool is

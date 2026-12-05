@@ -147,6 +147,14 @@ now the largest part. No Long Task with the main thread only or a shared pool; t
 (51–76 ms) in two of the three runs, while its workers started. The imported HLOD exports to the same bytes as the
 saved data in all three ways.
 
+Cloning the originals (0.3): `Mesh.clone()` constructs each mesh with a default geometry and material, which `copy`
+then replaces. The clones are now constructed with the original's geometry and material (the same mesh otherwise;
+build and import share this code). The clone loop alone, the two ways alternated, 6 runs each: 35,299 meshes
+134–159 → 98–116 ms, 141,200 meshes (200x200 city) 522–605 → 385–562 ms. Most of what is left is the `Object3D`
+constructor itself (35,299 empty `Object3D`s take 71–91 ms). The whole import with a shared pool, same session:
+100x100 city 522–649 → 456–675 ms (median 569 → 500 ms, within the run-to-run spread), 200x200 city 2.32–2.35 →
+1.94–2.11 s. The Long Tasks did not change.
+
 A pool shared with a build: the import used to wait behind the build's jobs. Now at most two chunks per worker are in
 flight (instead of all of them, about 100 MB of copies for the 100x100 city). Chunks are only sent while no other job
 waits in the pool's queue or holds all of its workers (sending resumes when the pool is free again), and chunks still

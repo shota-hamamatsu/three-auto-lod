@@ -10,7 +10,12 @@ import {
   Vector3,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildHlod, type HlodBuildResult } from '../../src/hlod/buildHlod.js';
+import {
+  buildHlod,
+  cloneOriginal,
+  collectItems,
+  type HlodBuildResult,
+} from '../../src/hlod/buildHlod.js';
 import type { HlodNode } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
@@ -172,6 +177,72 @@ describe('buildHlod', () => {
     const drawn = hlod.selection.originals + hlod.selection.proxiesPerDepth.reduce((a, b) => a + b);
     expect(drawn).toBeGreaterThan(0);
     expect(hlod.selection.proxiesPerDepth[0] ?? 0).toBe(0);
+  });
+});
+
+describe('cloneOriginal', () => {
+  it('makes the same mesh as clone(), sharing geometry and materials', async () => {
+    const root = new Group();
+    root.position.set(5, 0, 0);
+    const mesh = new Mesh(new SphereGeometry(1, 8, 4), [
+      new MeshBasicMaterial(),
+      new MeshBasicMaterial(),
+    ]);
+    mesh.name = 'tower';
+    mesh.position.set(1, 2, 3);
+    mesh.rotation.set(0.1, 0.2, 0.3);
+    mesh.scale.set(2, 2, 2);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 4;
+    mesh.frustumCulled = false;
+    mesh.layers.set(3);
+    mesh.userData = { id: 7, tags: ['a'] };
+    root.add(mesh);
+    const [item] = (await collectItems(root)).items;
+    if (!item) throw new Error('no item');
+
+    const clone = cloneOriginal(item, 0);
+    const reference = mesh.clone(false);
+    expect(clone.constructor).toBe(Mesh);
+    expect(clone.geometry).toBe(mesh.geometry);
+    expect(clone.material).toEqual(mesh.material);
+    expect(clone.material).not.toBe(mesh.material); // the array is copied, as clone() does
+    for (const key of [
+      'name',
+      'castShadow',
+      'receiveShadow',
+      'renderOrder',
+      'frustumCulled',
+      'visible',
+    ] as const) {
+      expect(clone[key]).toBe(reference[key]);
+    }
+    expect(clone.layers.mask).toBe(reference.layers.mask);
+    expect(clone.userData).toEqual(mesh.userData);
+    expect(clone.userData).not.toBe(mesh.userData);
+    expect(clone.position.toArray()).toEqual(reference.position.toArray());
+    expect(clone.quaternion.toArray()).toEqual(reference.quaternion.toArray());
+    expect(clone.scale.toArray()).toEqual(reference.scale.toArray());
+    expect(clone.matrixAutoUpdate).toBe(false);
+    expect(clone.matrix.equals(item.matrix)).toBe(true);
+    expect(clone.parent).toBeNull();
+    expect(mesh.parent).toBe(root);
+  });
+
+  it('clones subclasses with their own clone()', async () => {
+    class Tagged extends Mesh {
+      tag = 'x';
+    }
+    const root = new Group();
+    const mesh = new Tagged(new SphereGeometry(1, 8, 4), new MeshBasicMaterial());
+    mesh.tag = 'y';
+    root.add(mesh);
+    const [item] = (await collectItems(root)).items;
+    if (!item) throw new Error('no item');
+    const clone = cloneOriginal(item, 0);
+    expect(clone).toBeInstanceOf(Tagged);
+    expect(clone.geometry).toBe(mesh.geometry);
   });
 });
 
