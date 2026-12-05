@@ -41,8 +41,9 @@ cluster LoD) are not required for 1.0.
 
 - Keep testing on real models (materials that cannot be baked or put in the atlas, very large
   scenes, many instances), fix what they find and add the results to the measurements.
-- Decompress saved HLOD data in a worker (the 100x100 city takes 1.1 s on the main thread in
-  short tasks).
+- Done: decompress saved HLOD data in workers (100x100 city: 0.9–1.0 s → 0.5–0.65 s, main
+  thread about 0.9 → 0.45 s). What remains on the main thread is mostly cloning the original
+  meshes (about 0.2 s for 35,299 meshes).
 - Act on feedback from the first releases.
 
 ### 0.9: Preparing to freeze the API

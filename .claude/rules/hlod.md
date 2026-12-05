@@ -58,6 +58,21 @@ paths:
   `cloneOriginal` が設定）で入力と対応付ける。マテリアルは入力メッシュの初出順の番号か、焼き込みマテリアル
   （roughness / metalness）として保存する。
 - `importHlod` は `collectItems` で入力を同じ順に集め、メッシュ数と各メッシュの三角形数で照合する。
+  照合の後、proxy の配列を連続するノードごとに約 4 MB のチャンクにして Worker（`decode` リクエスト）で展開する
+  （`decodeInWorkers`）。チャンクは `reader.buffer.slice` のコピー（利用者の `data` を detach しない）。配列は 8 バイト
+  境界に並ぶので、先頭の配列の位置から切れば raw 配列の view も揃う。`take` は reject しない
+  （失敗したチャンクは `decoded` に入らず、`readAttributes` / `readIndex` が `reader.get` でメインスレッドで展開する）。
+  送るのは `pool.size × importTuning.chunksPerWorker`（2）チャンクまで（コピーのピークメモリを抑える）。
+  `take(node)` はチャンクが `waiting`（未送信）/ `queued`（`decodeArrays` の `onStart` がまだ = Worker 未着手）なら
+  取り戻して（queued は job を abort → プールのキューから除かれる）メインスレッドで展開し、`running` のときだけ待つ。
+  共有プールがビルド中でも import がメインスレッド版より遅くならないため（「busy な Worker を待たない」）。
+  送るのは `poolBusy()` でないときだけ: ほかのジョブがキューにいる（`pool.pending` > 自分の queued 数）か、ほかのジョブが
+  全 Worker を使っている（`pool.busyWorkers` − 自分の running 数 ≥ size）。取り戻しただけでは送信を止めない
+  （d767080 では止めていた。FIFO なので空いたプールで自分のチャンクを取り戻すことはまずないが、ビルドが一時的に
+  いただけで以後ずっと Worker を使わなくなった）。`take` のたびに `pump` するので、プールが空けば送信を再開する。
+  中断用の signal は全ジョブで 1 つのリスナーにまとめる（ジョブごとに付けると Node で MaxListeners の警告）。
+  `pool` なしでは proxy が `importTuning.minWorkerBytes`（2 MB）以上のときだけ一時プールを作る（テストで値を変える）。
+  展開（meshopt + 格子 → Float32）は `src/io/decodeCore.ts` で、three を import しない（Worker に入る）。
   球はビルドと同じく箱から求める。影のフラグは `applyShadowFlags` でやり直す。
 - 焼き込みマテリアル数・アトラス・境界の固定数の統計は `buildCounts`（WeakMap）に持ち、保存データにも入れる。
 - アトラスは `{ tileSize, tiles }`（タイルの texel 列）として保存し、読み込みでテクスチャとマテリアルを作り直す。

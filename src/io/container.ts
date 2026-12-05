@@ -6,26 +6,21 @@
 // The JSON refers to arrays by their position in `arrays` (see ArrayRef). Since version 3,
 // arrays may be compressed with the meshoptimizer vertex / index codecs (see ArrayEntry).
 
-import { MeshoptDecoder } from 'meshoptimizer/decoder';
 import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import type { TypedArray } from '../simplify/prepareCore.js';
+import {
+  ARRAY_TYPES,
+  decodeArray,
+  decoderReady,
+  storedByteLength,
+  type ArrayEntry,
+  type ArrayTypeName,
+  type Codec,
+} from './decodeCore.js';
 
 const MAGIC = 0x444c4154; // "TALD"
 /** Bumped on incompatible changes; older data is rejected with a clear error. */
 export const FORMAT_VERSION = 3;
-
-const ARRAY_TYPES = {
-  Int8Array,
-  Uint8Array,
-  Uint8ClampedArray,
-  Int16Array,
-  Uint16Array,
-  Int32Array,
-  Uint32Array,
-  Float32Array,
-  Float64Array,
-} as const;
-type ArrayTypeName = keyof typeof ARRAY_TYPES;
 
 /** Index of an array in the container. */
 export type ArrayRef = number;
@@ -43,19 +38,6 @@ export type ArrayRef = number;
  * An encoded array that would not be smaller is stored raw.
  */
 export type ArrayEncoding = 'raw' | 'index' | 'triangles' | { vertex: number };
-
-type Codec = 'vertex' | 'index' | 'triangles';
-
-interface ArrayEntry {
-  type: ArrayTypeName;
-  /** Element count of the (decoded) array. */
-  length: number;
-  /** Stored byte length (absent for raw arrays: `length` times the element size). */
-  byteLength?: number;
-  codec?: Codec;
-  /** Element size in bytes of the vertex codec. */
-  stride?: number;
-}
 
 interface Header<T> {
   kind: string;
@@ -129,7 +111,8 @@ export class ContainerWriter {
  */
 export class ContainerReader<T> {
   readonly body: T;
-  private readonly buffer: ArrayBuffer;
+  /** The whole container (do not modify). */
+  readonly buffer: ArrayBuffer;
   private readonly dataStart: number;
   private readonly entries: ArrayEntry[];
   /** Byte offset of each array from the start of the array data. */
@@ -143,7 +126,7 @@ export class ContainerReader<T> {
     kind: string,
   ): Promise<ContainerReader<T>> {
     const reader = new ContainerReader<T>(data, kind);
-    await MeshoptDecoder.ready;
+    await decoderReady();
     return reader;
   }
 
@@ -175,8 +158,7 @@ export class ContainerReader<T> {
     let offset = 0;
     for (const entry of this.entries) {
       this.offsets.push(offset);
-      const Ctor = ARRAY_TYPES[entry.type] as (typeof ARRAY_TYPES)[ArrayTypeName] | undefined;
-      offset = align8(offset + (entry.byteLength ?? entry.length * (Ctor?.BYTES_PER_ELEMENT ?? 0)));
+      offset = align8(offset + storedByteLength(entry));
     }
     if (this.dataStart + offset > buffer.byteLength) {
       throw new Error('Corrupt three-auto-lod data (truncated).');
@@ -189,39 +171,27 @@ export class ContainerReader<T> {
    * reader reuses: the result is only valid until the next temporary `get`.
    */
   get(ref: ArrayRef, temporary = false): TypedArray {
-    const entry = this.entries[ref];
-    const Ctor = entry && ARRAY_TYPES[entry.type];
-    if (!entry || !Ctor) throw new Error(`Corrupt three-auto-lod data (missing array ${ref}).`);
-    const start = this.dataStart + (this.offsets[ref] as number);
-    if (!entry.codec) return new Ctor(this.buffer, start, entry.length);
+    const { entry, byteOffset, byteLength } = this.stored(ref);
+    const source = new Uint8Array(this.buffer, byteOffset, byteLength);
+    if (!temporary || !entry.codec) return decodeArray(entry, source, ref);
+    const size = entry.length * ARRAY_TYPES[entry.type].BYTES_PER_ELEMENT;
+    if (this.scratch.byteLength < size) {
+      this.scratch = new ArrayBuffer(Math.max(size, this.scratch.byteLength * 2));
+    }
+    return decodeArray(entry, source, ref, { target: this.scratch });
+  }
 
-    const byteLength = entry.length * Ctor.BYTES_PER_ELEMENT;
-    let target: TypedArray;
-    if (temporary) {
-      if (this.scratch.byteLength < byteLength) {
-        this.scratch = new ArrayBuffer(Math.max(byteLength, this.scratch.byteLength * 2));
-      }
-      target = new Ctor(this.scratch, 0, entry.length);
-    } else {
-      target = new Ctor(entry.length);
+  /** How the array `ref` is stored, and where (byte offset in {@link buffer}). */
+  stored(ref: ArrayRef): { entry: ArrayEntry; byteOffset: number; byteLength: number } {
+    const entry = this.entries[ref];
+    if (!entry || !(entry.type in ARRAY_TYPES)) {
+      throw new Error(`Corrupt three-auto-lod data (missing array ${ref}).`);
     }
-    const bytes = new Uint8Array(target.buffer, 0, byteLength);
-    const source = new Uint8Array(this.buffer, start, entry.byteLength ?? 0);
-    try {
-      if (entry.codec === 'index') {
-        MeshoptDecoder.decodeIndexSequence(bytes, entry.length, Ctor.BYTES_PER_ELEMENT, source);
-      } else if (entry.codec === 'triangles') {
-        MeshoptDecoder.decodeIndexBuffer(bytes, entry.length, Ctor.BYTES_PER_ELEMENT, source);
-      } else {
-        const stride = entry.stride ?? 0;
-        MeshoptDecoder.decodeVertexBuffer(bytes, bytes.byteLength / stride, stride, source);
-      }
-    } catch (error) {
-      throw new Error(`Corrupt three-auto-lod data (array ${ref} cannot be decoded).`, {
-        cause: error,
-      });
-    }
-    return target;
+    return {
+      entry,
+      byteOffset: this.dataStart + (this.offsets[ref] as number),
+      byteLength: storedByteLength(entry),
+    };
   }
 }
 

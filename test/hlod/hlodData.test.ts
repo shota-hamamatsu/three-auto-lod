@@ -8,12 +8,15 @@ import {
   SphereGeometry,
   SRGBColorSpace,
 } from 'three';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildHlod, type HlodBuildResult } from '../../src/hlod/buildHlod.js';
-import { exportHlod, importHlod } from '../../src/hlod/hlodData.js';
+import { exportHlod, importHlod, importTuning } from '../../src/hlod/hlodData.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
+import { ContainerReader } from '../../src/io/container.js';
+import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
+import type { SimplifyRequest } from '../../src/worker/protocol.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
 
 function checker(): DataTexture {
@@ -285,6 +288,287 @@ describe('exportHlod / importHlod', () => {
     }
     // The input is untouched.
     expect(root.children).toHaveLength(65);
+  });
+});
+
+/** Proxy buffers of every node, as plain arrays (position, index, ...). */
+function proxyData(hlod: Hlod): unknown[] {
+  return hlod.nodes.map((node) => {
+    const geometry = node.proxy?.geometry;
+    if (!geometry) return null;
+    return [
+      geometry.getIndex()!.array,
+      ...Object.entries(geometry.attributes).map(([name, a]) => [name, a.itemSize, a.array]),
+      geometry.groups,
+    ];
+  });
+}
+
+describe('importHlod in workers', () => {
+  const tuning = { ...importTuning };
+  afterEach(() => {
+    Object.assign(importTuning, tuning);
+    FakeWorker.reset();
+  });
+
+  async function setup(): Promise<{ root: Group; data: ArrayBuffer; expected: unknown[] }> {
+    const root = createCity();
+    const data = await exportHlod((await build(root)).hlod);
+    const expected = proxyData((await importHlod(root, data, { workers: false })).hlod);
+    FakeWorker.reset();
+    return { root, data, expected };
+  }
+
+  it('decodes the proxies in the pool, in chunks, like the main thread', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    const pool = new SimplifyWorkerPool({ size: 3, createWorker: () => new FakeWorker() });
+    // Count the chunks sent and not settled yet (their copies exist at the same time).
+    const decodeArrays = pool.decodeArrays.bind(pool);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let sent = 0;
+    pool.decodeArrays = (...args) => {
+      sent++;
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      return decodeArrays(...args).finally(() => inFlight--);
+    };
+    try {
+      const { hlod } = await importHlod(root, data, { pool });
+      expect(proxyData(hlod)).toEqual(expected);
+      const decodes = FakeWorker.instances.flatMap((w) => w.kinds).filter((k) => k === 'decode');
+      expect(decodes.length).toBeGreaterThanOrEqual(3);
+      expect(sent).toBeGreaterThan(6);
+      expect(maxInFlight).toBe(3 * importTuning.chunksPerWorker);
+      // The data is copied, not transferred.
+      expect(data.byteLength).toBeGreaterThan(0);
+      expect(new Uint8Array(await exportHlod(hlod))).toEqual(new Uint8Array(data));
+      // The pool is the caller's: still usable.
+      expect(pool.workerCount).toBeGreaterThan(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('falls back to the main thread when workers fail', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    const pool = new SimplifyWorkerPool({
+      size: 2,
+      createWorker: () => Object.assign(new FakeWorker(), { crashNext: true }),
+    });
+    try {
+      const { hlod } = await importHlod(root, data, { pool });
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(FakeWorker.instances.length).toBeGreaterThan(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('does not wait for a pool that is busy with other jobs', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    // The only worker holds its first job (like a long build) until released.
+    let release = (): void => {};
+    class HoldingWorker extends FakeWorker {
+      private held = true;
+      override postMessage(message: unknown, transfer: Transferable[]): void {
+        if (!this.held) {
+          super.postMessage(message, transfer);
+          return;
+        }
+        this.held = false;
+        this.kinds.push((message as { kind: SimplifyRequest['kind'] }).kind);
+        release = () => super.postMessage(message, transfer);
+      }
+    }
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new HoldingWorker() });
+    try {
+      const { raw } = toRawGeometry(new SphereGeometry(1, 8, 4));
+      const busy = pool.borderPositions(raw);
+      const decodeArrays = pool.decodeArrays.bind(pool);
+      let sent = 0;
+      pool.decodeArrays = (...args) => {
+        sent++;
+        return decodeArrays(...args);
+      };
+      const { hlod } = await importHlod(root, data, { pool });
+      // Its only worker is taken by another job: no chunk was copied to wait behind it.
+      expect(sent).toBe(0);
+      expect(proxyData(hlod)).toEqual(expected);
+      // Every chunk was taken back from the queue and decoded on the main thread.
+      expect(FakeWorker.instances).toHaveLength(1);
+      expect(FakeWorker.instances[0]!.kinds).toEqual(['borders']);
+      expect(pool.pending).toBe(0);
+      release();
+      await expect(busy).resolves.toBeInstanceOf(Float32Array);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('keeps using an idle pool, and resumes when a busy pool becomes free', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    // Slow workers: the main thread catches up with the chunks.
+    class SlowWorker extends FakeWorker {
+      override postMessage(message: unknown, transfer: Transferable[]): void {
+        const request = structuredClone(message, { transfer });
+        setTimeout(() => super.postMessage(request, []), 5);
+      }
+    }
+    /** Counts the chunks sent, and those taken back before a worker started them. */
+    const counted = (pool: SimplifyWorkerPool): { sent: number; takenBack: number } => {
+      const decodeArrays = pool.decodeArrays.bind(pool);
+      const count = { sent: 0, takenBack: 0 };
+      pool.decodeArrays = (data, arrays, signal, onStart) => {
+        count.sent++;
+        let started = false;
+        signal?.addEventListener('abort', () => {
+          if (!started) count.takenBack++;
+        });
+        return decodeArrays(data, arrays, signal, () => {
+          started = true;
+          onStart?.();
+        });
+      };
+      return count;
+    };
+    const decodes = (): number =>
+      FakeWorker.instances.flatMap((w) => w.kinds).filter((k) => k === 'decode').length;
+
+    // Idle pool: every chunk goes to the worker (none is decoded on the main thread).
+    const idle = new SimplifyWorkerPool({ size: 1, createWorker: () => new SlowWorker() });
+    const idleCount = counted(idle);
+    try {
+      const { hlod } = await importHlod(root, data, { pool: idle });
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(idleCount.sent).toBeGreaterThan(importTuning.chunksPerWorker);
+      expect(decodes()).toBe(idleCount.sent);
+      expect(idleCount.takenBack).toBe(0);
+    } finally {
+      idle.dispose();
+    }
+
+    // Busy at first (another job holds the only worker, released soon): the first chunks are
+    // decoded on the main thread, then the workers are used again.
+    FakeWorker.reset();
+    let release = (): void => {};
+    class HoldingWorker extends FakeWorker {
+      private held = true;
+      override postMessage(message: unknown, transfer: Transferable[]): void {
+        if (!this.held) {
+          super.postMessage(message, transfer);
+          return;
+        }
+        this.held = false;
+        release = () => super.postMessage(message, transfer);
+      }
+    }
+    const busy = new SimplifyWorkerPool({ size: 1, createWorker: () => new HoldingWorker() });
+    const busyCount = counted(busy);
+    // Every slice yields, so the other job can finish during the import; it is released once
+    // the main thread has decoded a few arrays itself.
+    let calls = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => ++calls * 100);
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with apply below
+    const get = ContainerReader.prototype.get;
+    let gets = 0;
+    const spy = vi.spyOn(ContainerReader.prototype, 'get').mockImplementation(function (
+      this: ContainerReader<unknown>,
+      ...args
+    ) {
+      if (++gets === 10) setTimeout(() => release(), 0);
+      return get.apply(this, args);
+    });
+    try {
+      const other = busy.borderPositions(toRawGeometry(new SphereGeometry(1, 8, 4)).raw);
+      const { hlod } = await importHlod(root, data, { pool: busy });
+      await other;
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(busyCount.sent).toBeGreaterThan(0);
+      expect(decodes()).toBe(busyCount.sent);
+      // No chunk was copied and sent only to be taken back.
+      expect(busyCount.takenBack).toBe(0);
+      // Not all: the chunks needed while the worker was busy were decoded on the main thread.
+      expect(busyCount.sent).toBeLessThan(idleCount.sent);
+    } finally {
+      now.mockRestore();
+      spy.mockRestore();
+      busy.dispose();
+    }
+  });
+
+  it('creates and disposes a temporary pool when Worker exists', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.minWorkerBytes = 0;
+    importTuning.chunkBytes = 2000;
+    class StubWorker extends FakeWorker {
+      constructor(_url: URL, _options: WorkerOptions) {
+        super();
+      }
+    }
+    vi.stubGlobal('Worker', StubWorker);
+    try {
+      const { hlod } = await importHlod(root, data);
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(FakeWorker.instances.length).toBeGreaterThan(0);
+      expect(FakeWorker.instances.flatMap((w) => w.kinds)).toContain('decode');
+      // Disposed after the import.
+      expect(FakeWorker.instances.every((w) => w.terminated)).toBe(true);
+
+      // Below the threshold, no pool is created.
+      FakeWorker.reset();
+      importTuning.minWorkerBytes = Infinity;
+      await importHlod(root, data);
+      expect(FakeWorker.instances).toHaveLength(0);
+
+      // A pool of the caller is used and not disposed.
+      const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+      try {
+        await importHlod(root, data, { pool });
+        expect(FakeWorker.instances.length).toBeGreaterThan(0);
+        expect(FakeWorker.instances.some((w) => !w.terminated)).toBe(true);
+      } finally {
+        pool.dispose();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('uses no worker when told not to or without Worker', async () => {
+    const { root, data } = await setup();
+    const pool = new SimplifyWorkerPool({ createWorker: () => new FakeWorker() });
+    try {
+      await importHlod(root, data, { pool, workers: false });
+      // Node has no Worker: no temporary pool either.
+      importTuning.minWorkerBytes = 0;
+      await importHlod(root, data);
+      expect(FakeWorker.instances).toHaveLength(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('cancels the decoding when aborted', async () => {
+    const { root, data } = await setup();
+    importTuning.chunkBytes = 2000;
+    const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
+    try {
+      const controller = new AbortController();
+      const promise = importHlod(root, data, { pool, signal: controller.signal });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pool.pending).toBe(0);
+      // The pool still works afterwards.
+      const { hlod } = await importHlod(root, data, { pool });
+      expect(hlod.nodes.length).toBeGreaterThan(1);
+    } finally {
+      pool.dispose();
+    }
   });
 });
 

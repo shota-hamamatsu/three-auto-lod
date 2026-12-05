@@ -2,6 +2,7 @@ import { BufferAttribute, Float16BufferAttribute } from 'three';
 import type { BufferGeometry, InterleavedBufferAttribute } from 'three';
 import type { TypedArray, WeldedAttribute } from '../simplify/prepareCore.js';
 import type { ArrayRef, ContainerReader, ContainerWriter } from './container.js';
+import { fromGrid } from './decodeCore.js';
 
 /** A vertex attribute in exported data. */
 export interface AttributeData {
@@ -106,23 +107,28 @@ export function gridStepFor(target: number, array: Float32Array): number {
   return 2 ** Math.floor(Math.log2(step));
 }
 
-/** Reads (and dequantizes) exported attributes as {@link WeldedAttribute}s (plain arrays). */
+/**
+ * Reads (and dequantizes) exported attributes as {@link WeldedAttribute}s (plain arrays).
+ * Arrays found in `decoded` (decoded and dequantized elsewhere, e.g. in a worker) are used
+ * as they are.
+ */
 export function readAttributes(
   reader: ContainerReader<unknown>,
   data: readonly AttributeData[],
+  decoded?: ReadonlyMap<ArrayRef, TypedArray>,
 ): Record<string, WeldedAttribute> {
   const attributes: Record<string, WeldedAttribute> = {};
   for (const a of data) {
-    let array: TypedArray;
+    let array = decoded?.get(a.array);
     if (a.grid) {
-      const q = reader.get(a.array, true);
-      if (!(q instanceof Uint32Array) || a.grid.origin.length !== a.itemSize) {
+      const grid = { itemSize: a.itemSize, origin: a.grid.origin, step: a.grid.step };
+      array ??= fromGrid(reader.get(a.array, true), grid);
+      if (!(array instanceof Float32Array)) {
         throw new Error('Corrupt three-auto-lod data (bad quantized attribute).');
       }
-      array = fromGrid(q, a.itemSize, a.grid.origin, a.grid.step);
       readGrids.set(array, a.grid.step);
     } else {
-      array = reader.get(a.array);
+      array ??= reader.get(a.array);
     }
     attributes[a.name] = {
       array,
@@ -132,29 +138,6 @@ export function readAttributes(
     };
   }
   return attributes;
-}
-
-/** Values of grid coordinates (see {@link quantizeToGrid}). */
-function fromGrid(q: Uint32Array, itemSize: number, origin: number[], step: number): Float32Array {
-  const values = new Float32Array(q.length);
-  const [o0 = 0, o1 = 0, o2 = 0] = origin;
-  if (itemSize === 3) {
-    for (let i = 0; i < q.length; i += 3) {
-      values[i] = (o0 + (q[i] as number)) * step;
-      values[i + 1] = (o1 + (q[i + 1] as number)) * step;
-      values[i + 2] = (o2 + (q[i + 2] as number)) * step;
-    }
-  } else if (itemSize === 2) {
-    for (let i = 0; i < q.length; i += 2) {
-      values[i] = (o0 + (q[i] as number)) * step;
-      values[i + 1] = (o1 + (q[i + 1] as number)) * step;
-    }
-  } else {
-    for (let i = 0; i < q.length; i++) {
-      values[i] = ((origin[i % itemSize] as number) + (q[i] as number)) * step;
-    }
-  }
-  return values;
 }
 
 /** Wraps a plain attribute in a `BufferAttribute` (no copy). */
@@ -168,8 +151,9 @@ export function toBufferAttribute(a: WeldedAttribute): BufferAttribute {
 export function readIndex(
   reader: ContainerReader<unknown>,
   ref: ArrayRef,
+  decoded?: ReadonlyMap<ArrayRef, TypedArray>,
 ): Uint16Array | Uint32Array {
-  const array = reader.get(ref);
+  const array = decoded?.get(ref) ?? reader.get(ref);
   if (!(array instanceof Uint16Array || array instanceof Uint32Array)) {
     throw new Error('Corrupt three-auto-lod data (index is not Uint16 / Uint32).');
   }

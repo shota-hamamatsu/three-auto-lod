@@ -6,8 +6,11 @@ import {
   type SimplifyInput,
 } from '../simplify/simplifyCore.js';
 import type { MergeInput } from '../simplify/mergeCore.js';
+import type { EncodedArray } from '../io/decodeCore.js';
+import type { TypedArray } from '../simplify/prepareCore.js';
 import type {
   BorderPositionsRequest,
+  DecodeArraysRequest,
   MergeAndSimplifyRequest,
   PrepareAndSimplifyRequest,
   PreparedLevels,
@@ -21,7 +24,8 @@ type RequestBody =
   | Omit<PrepareAndSimplifyRequest, 'id'>
   | Omit<SimplifyFromPortRequest, 'id'>
   | Omit<MergeAndSimplifyRequest, 'id'>
-  | Omit<BorderPositionsRequest, 'id'>;
+  | Omit<BorderPositionsRequest, 'id'>
+  | Omit<DecodeArraysRequest, 'id'>;
 
 /** The subset of the `Worker` API used by the pool (allows fakes in tests). */
 export interface WorkerLike {
@@ -66,6 +70,8 @@ interface Job {
   split(workers: number): PartSpec[];
   /** Combines the results of all parts (same order as `split`). */
   assemble(results: unknown[]): unknown;
+  /** Called when the job is given to workers (it leaves the queue). */
+  onStart?: () => void;
   resolve: (result: unknown) => void;
   reject: (error: Error) => void;
   parts: Part[];
@@ -286,9 +292,37 @@ export class SimplifyWorkerPool {
     );
   }
 
+  /**
+   * Decodes arrays of saved data (see `decodeArrays`) in one worker. `data` is transferred
+   * (it becomes unusable on the calling side). `onStart` is called when a worker takes the
+   * job (until then, aborting `signal` just removes it from the queue).
+   * @internal
+   */
+  decodeArrays(
+    data: ArrayBuffer,
+    arrays: EncodedArray[],
+    signal?: AbortSignal,
+    onStart?: () => void,
+  ): Promise<TypedArray[]> {
+    return this.submit<TypedArray[]>(
+      {
+        desiredWorkers: 1,
+        split: () => [{ body: { kind: 'decode', data, arrays }, transfer: [data] }],
+        assemble: (results) => results[0],
+        ...(onStart && { onStart }),
+      },
+      signal,
+    );
+  }
+
   /** Number of jobs waiting for a worker. */
   get pending(): number {
     return this.queue.length;
+  }
+
+  /** Number of workers running a job. @internal */
+  get busyWorkers(): number {
+    return this.slots.filter((s) => s.part !== null).length;
   }
 
   /** Number of workers currently alive. */
@@ -315,7 +349,7 @@ export class SimplifyWorkerPool {
   }
 
   private submit<T>(
-    spec: Pick<Job, 'desiredWorkers' | 'split' | 'assemble'>,
+    spec: Pick<Job, 'desiredWorkers' | 'split' | 'assemble' | 'onStart'>,
     signal: AbortSignal | undefined,
   ): Promise<T> {
     if (this.disposed) return Promise.reject(new Error('SimplifyWorkerPool is disposed.'));
@@ -374,6 +408,7 @@ export class SimplifyWorkerPool {
         slot.part = part;
         slot.worker.postMessage({ ...spec.body, id: part.id }, spec.transfer);
       }
+      job.onStart?.();
     }
   }
 

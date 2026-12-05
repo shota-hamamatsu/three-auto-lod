@@ -129,6 +129,40 @@ takes longer in total (about half of it is decompressing). Exporting is slower b
 240 MB/s; it runs once after a build, in the background of the page. Earlier, storing proxy normals and vertex colors
 as 8-bit integers (`quantizeProxies`) had taken the city from 99 MB to 66 MB (75 MB with the atlas added later).
 
+### Decompressing in workers (0.3)
+
+`importHlod` decompresses the proxies in workers ([Saved data format](/logic/saved-data#asynchronous-import-and-export)).
+`examples/hlod`, render loop paused, the three ways alternated, 3 runs each (16 logical cores, pools of 4 workers).
+Main-thread time adds up the slices of the import (an upper bound: it includes short waits for the workers).
+
+| Data                                | Main thread only (`workers: false`) | Shared pool (`pool`)           | Temporary pool                 |
+| ----------------------------------- | ----------------------------------- | ------------------------------ | ------------------------------ |
+| 100x100 city (108 MB, 8,191 nodes)  | 0.90–1.01 s (main 0.85–0.90 s)      | 0.50–0.65 s (main 0.42–0.49 s) | 0.47–0.79 s (main 0.39–0.52 s) |
+| 40x40 city (15.5 MB, 1,023 nodes)   | 108–124 ms                          | 61–63 ms                       | 91–264 ms                      |
+| Sponza (4.3 MB, proxies under 2 MB) | 10–14 ms                            | 7–12 ms                        | 10–12 ms (no pool created)     |
+
+Main thread for the 100x100 city, by step (one run each): building the proxies 678 → 98 ms, copying the chunks for the
+workers 47 ms (new), checking the model and opening the data about 70 ms, and cloning the 35,299 originals 190–220 ms,
+now the largest part. No Long Task with the main thread only or a shared pool; the temporary pool had one or two
+(51–76 ms) in two of the three runs, while its workers started. The imported HLOD exports to the same bytes as the
+saved data in all three ways.
+
+A pool shared with a build: the import used to wait behind the build's jobs. Now at most two chunks per worker are in
+flight (instead of all of them, about 100 MB of copies for the 100x100 city). Chunks are only sent while no other job
+waits in the pool's queue or holds all of its workers (sending resumes when the pool is free again), and chunks still
+queued when their nodes are reached are decoded on the main thread. 100x100 city, 3 runs each, the modes alternated in
+one session:
+
+| Pool                                          | Main thread only | Shared pool (`pool`)        | Temporary pool |
+| --------------------------------------------- | ---------------- | --------------------------- | -------------- |
+| Idle                                          | 0.99–1.16 s      | 0.62–0.86 s (all 23 chunks) | 0.63–0.76 s    |
+| Building the same city (started 0.8 s before) | 1.34–1.52 s      | 1.13–1.29 s (no chunk sent) | —              |
+
+Before these changes the shared pool took 1.31–1.36 s while building, against 1.09–1.19 s for the main thread only
+(another session). The idle times are slower than in the first table on this page in every mode, including the main
+thread only, whose code did not change. Without the limit on chunks in flight, the shared pool took 0.54–0.75 s
+against 0.70–0.80 s with it (4 alternated runs; within the noise, so the limit stays).
+
 ## A real model (Sponza, glTF Sample Assets)
 
 103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).
@@ -176,13 +210,13 @@ Mesh LoD on ABeautifulGame (3 x 3 copies): 8 geometries in 329 ms (4 workers), n
 
 ## Very large scene (generated 100x100 city: 35,299 meshes, 11.5 M triangles)
 
-| Item                               | Result                                                                                             |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Build                              | 8,191 nodes in 6.1 s (4 workers)                                                                   |
-| Longest Long Task during the build | 435 ms → 50 ms (splitting, cloning the originals and border locking now yield to the event loop)   |
-| Saved data / `exportHlod`          | 511 MB → 108 MB (gzipped 44 MB) / 4.7 s in short tasks ([Loading saved data](#loading-saved-data)) |
-| `importHlod`                       | 0.42 s synchronous → 1.15 s in short tasks (longest Long Task 494 → ≤ 51 ms)                       |
-| `update` while the camera moves    | 0.2–0.3 ms (8,191 nodes; 40x40 city: 0.1 ms)                                                       |
+| Item                               | Result                                                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Build                              | 8,191 nodes in 6.1 s (4 workers)                                                                       |
+| Longest Long Task during the build | 435 ms → 50 ms (splitting, cloning the originals and border locking now yield to the event loop)       |
+| Saved data / `exportHlod`          | 511 MB → 108 MB (gzipped 44 MB) / 4.7 s in short tasks ([Loading saved data](#loading-saved-data))     |
+| `importHlod`                       | 0.42 s synchronous → 1.15 s in short tasks (longest Long Task 494 → ≤ 51 ms) → 0.5–0.65 s with workers |
+| `update` while the camera moves    | 0.2–0.3 ms (8,191 nodes; 40x40 city: 0.1 ms)                                                           |
 
 Rendering (one frame of update + render + GPU sync, median, measured alternately; canvas 2060 x 1674):
 

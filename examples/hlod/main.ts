@@ -183,7 +183,7 @@ async function rebuild(): Promise<void> {
   let imported = false;
   try {
     const saved = cached
-      ? await importHlod(source, cached, { signal: abort.signal }).catch((error: unknown) => {
+      ? await importHlod(source, cached, { pool, signal: abort.signal }).catch((error: unknown) => {
           if (abort.signal.aborted) throw error;
           // E.g. data saved by an older version of the library: build again.
           console.warn('Could not read the saved HLOD data; building again', error);

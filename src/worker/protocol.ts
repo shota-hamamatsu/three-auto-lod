@@ -4,7 +4,9 @@ import type {
   RawGeometry,
   WeldedAttribute,
 } from '../simplify/prepareCore.js';
+import type { EncodedArray } from '../io/decodeCore.js';
 import type { MergeInput } from '../simplify/mergeCore.js';
+import type { TypedArray } from '../simplify/prepareCore.js';
 import type { CoreSimplifyOptions, RawLevel, SimplifyInput } from '../simplify/simplifyCore.js';
 
 /** Simplify already prepared arrays. */
@@ -75,6 +77,18 @@ export interface BorderPositionsRequest {
   geometry: RawGeometry;
 }
 
+/**
+ * Decode arrays of saved data (`decodeArrays`); result: the decoded arrays in the same
+ * order (each with its own buffer).
+ */
+export interface DecodeArraysRequest {
+  id: number;
+  kind: 'decode';
+  /** Stored bytes of the arrays (transferred). */
+  data: ArrayBuffer;
+  arrays: EncodedArray[];
+}
+
 /** Message sent worker-to-worker through a `shareWith` port. */
 export type SharedInputMessage =
   { ok: true; input: SimplifyInput; vertexCount: number } | { ok: false; error: string };
@@ -85,7 +99,8 @@ export type SimplifyRequest =
   | PrepareAndSimplifyRequest
   | SimplifyFromPortRequest
   | MergeAndSimplifyRequest
-  | BorderPositionsRequest;
+  | BorderPositionsRequest
+  | DecodeArraysRequest;
 
 /** Result of a {@link PrepareAndSimplifyRequest}. */
 export interface PreparedLevels {
@@ -106,5 +121,5 @@ export interface PreparedLevels {
 
 /** Message sent back from a simplification worker. */
 export type SimplifyResponse =
-  | { id: number; ok: true; result: RawLevel[] | PreparedLevels | Float32Array }
+  | { id: number; ok: true; result: RawLevel[] | PreparedLevels | Float32Array | TypedArray[] }
   | { id: number; ok: false; error: string };
