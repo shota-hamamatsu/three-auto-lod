@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `precompileFade` also compiles each level's own material and the plain shadow materials three.js
+  draws non-fading shadows with, so levels and HLOD proxies that were not drawn yet no longer
+  compile a program on their first fade (test scene, r170 and r187: LoD 12 → 13 and HLOD 16 → 17
+  programs before, none added now). `PrecompileFadeResult` gains `baseMaterials` and
+  `baseShadowMaterials`. Dithered shadow materials use the same depth packing as three.js
+  (`RGBADepthPacking` before r182).
 - `buildHlod` and `importHlod` clone the original meshes about 25% faster: the clones are
   constructed with the original's geometry and material instead of a throwaway default pair
   (35,299 meshes: 134–159 → 98–116 ms; 141,200 meshes: 522–605 → 385–562 ms). Importing the

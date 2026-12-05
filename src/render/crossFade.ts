@@ -2,8 +2,11 @@ import {
   BackSide,
   DoubleSide,
   FrontSide,
+  BasicDepthPacking,
   MeshDepthMaterial,
   MeshDistanceMaterial,
+  REVISION,
+  RGBADepthPacking,
   Vector2,
 } from 'three';
 import type { Material, Mesh, Side, WebGLRenderer } from 'three';
@@ -168,7 +171,7 @@ export class FadeMaterialCache {
     if (!perKind) this.shadowClones.set(key, (perKind = new Map<Material | null, Material[]>()));
     const existing = perKind.get(variant);
     if (existing) return existing;
-    const base = kind === 'depth' ? new MeshDepthMaterial() : new MeshDistanceMaterial();
+    const base = createShadowMaterial(kind);
     base.name = `${kind}${variant ? ` ${variant.name || variant.uuid}` : ''}`;
     const clones = instanced
       ? [createFadeClone(base, 'instanced')]
@@ -264,6 +267,19 @@ export class FadeMaterialCache {
     }
   }
 }
+
+/**
+ * A depth (directional / spot light) or distance (point light) material like the ones
+ * three.js's `WebGLShadowMap` draws shadows with. Before r182 it packs depth into RGBA (and
+ * reads the shadow map that way), so a custom depth material must pack the same way; since
+ * r182 it uses the default packing.
+ */
+export function createShadowMaterial(kind: ShadowKind): MeshDepthMaterial | MeshDistanceMaterial {
+  if (kind === 'distance') return new MeshDistanceMaterial();
+  return new MeshDepthMaterial({ depthPacking: SHADOW_DEPTH_PACKING });
+}
+
+const SHADOW_DEPTH_PACKING = parseInt(REVISION, 10) < 182 ? RGBADepthPacking : BasicDepthPacking;
 
 /**
  * The material a mesh's shadow-pass material must be specific to, or null if a shared one

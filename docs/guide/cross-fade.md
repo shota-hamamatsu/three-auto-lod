@@ -44,11 +44,13 @@ import { precompileFade } from 'three-auto-lod';
 
 // After lights, fog and shadows are set up (they change the shaders)
 const result = await precompileFade(renderer, scene, camera);
-// { variants, materials, shadowMaterials }
+// { variants, materials, baseMaterials, shadowMaterials, baseShadowMaterials }
 ```
 
 - By default it looks for `AutoLod` / `Hlod` (objects with `fadeObjects()`) in `scene`.
   You can also pass the targets as the fourth argument.
+- It also compiles each level's own material (`baseMaterials`), so a level that has not been drawn yet does not
+  compile on its first fade either.
 - It uses `renderer.compileAsync` (`KHR_parallel_shader_compile`), so the main thread barely stalls.
 - Call it again after changing lights, shadows or materials.
 
@@ -79,7 +81,8 @@ Shadows (shadow maps) fade together with the meshes. A fading mesh gets dithered
 | `PCFShadowMap` etc. | Same (the filter blurs the boundary a little)                      |
 | `VSMShadowMap`      | Averaged by the blur, so the shadow intensity changes continuously |
 
-If `renderer.shadowMap.enabled` and a light casts shadows, `precompileFade` also compiles the shadow materials.
+If `renderer.shadowMap.enabled` and a light casts shadows, `precompileFade` also compiles the shadow materials,
+including the plain ones three.js draws non-fading shadows with (`baseShadowMaterials`).
 
 ::: tip VSM caveat
 With VSM, if nothing is drawn in the shadow map behind a shadow caster (as seen from the light), its shadow

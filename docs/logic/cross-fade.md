@@ -85,6 +85,13 @@ For the meshes that can fade, it creates one temporary mesh per (original materi
 attached (sharing the geometry), and compiles only those with `renderer.compileAsync(temporary mesh, camera, scene)`.
 It uses the scene's lights, fog and environment, but does not touch the scene itself.
 
+The temporary mesh also carries the original material. Levels that are not drawn yet (distant levels, HLOD proxies
+and their baked / atlas variants) would otherwise compile their own program on the first fade, together with
+the clones. For shadows, it also compiles the plain depth / distance material that three.js draws non-fading
+shadows with: one per combination of the state three copies from the mesh material (side, alpha test, maps,
+displacement, clipping). Before r182, three packs that depth into RGBA (`RGBADepthPacking`), so the plain material
+and the fade clones use the same packing as three for the installed version.
+
 Detecting the vertex layout (attribute names, color item size, morph, mesh type) is approximate, so a missed variant
 is compiled on its first fade.
 

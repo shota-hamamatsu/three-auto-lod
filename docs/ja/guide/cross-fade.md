@@ -44,11 +44,13 @@ import { precompileFade } from 'three-auto-lod';
 
 // ライト・霧・影の設定が終わった後に（これらでシェーダが変わるため）
 const result = await precompileFade(renderer, scene, camera);
-// { variants, materials, shadowMaterials }
+// { variants, materials, baseMaterials, shadowMaterials, baseShadowMaterials }
 ```
 
 - 既定では `scene` 内の `AutoLod` / `Hlod`（`fadeObjects()` を持つオブジェクト）を探します。
   第 4 引数で対象を指定することもできます。
+- 各レベル自身のマテリアルもコンパイルします（`baseMaterials`）。まだ描かれていないレベルも、最初のフェードで
+  コンパイルが起きません。
 - `renderer.compileAsync`（`KHR_parallel_shader_compile`）を使うので、メインスレッドはほとんど止まりません。
 - ライトや影の設定、マテリアルを変えた後は、もう一度呼んでください。
 
@@ -79,6 +81,7 @@ const result = await precompileFade(renderer, scene, camera);
 | `VSMShadowMap`    | ぼかしで平均されるため、影の濃さが連続的に変わる |
 
 `renderer.shadowMap.enabled` で影を落とすライトがあれば、`precompileFade` は影用のマテリアルもコンパイルします。
+フェードしていない影を three.js が描くときのマテリアルも含みます（`baseShadowMaterials`）。
 
 ::: tip VSM の注意
 VSM では、影を落とすメッシュの背後（光から見て）にシャドウマップ上で何も描かれていないと、フェード中の影が
