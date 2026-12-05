@@ -418,12 +418,20 @@ describe('importHlod in workers', () => {
         setTimeout(() => super.postMessage(request, []), 5);
       }
     }
-    const counted = (pool: SimplifyWorkerPool): { sent: number } => {
+    /** Counts the chunks sent, and those taken back before a worker started them. */
+    const counted = (pool: SimplifyWorkerPool): { sent: number; takenBack: number } => {
       const decodeArrays = pool.decodeArrays.bind(pool);
-      const count = { sent: 0 };
-      pool.decodeArrays = (...args) => {
+      const count = { sent: 0, takenBack: 0 };
+      pool.decodeArrays = (data, arrays, signal, onStart) => {
         count.sent++;
-        return decodeArrays(...args);
+        let started = false;
+        signal?.addEventListener('abort', () => {
+          if (!started) count.takenBack++;
+        });
+        return decodeArrays(data, arrays, signal, () => {
+          started = true;
+          onStart?.();
+        });
       };
       return count;
     };
@@ -438,6 +446,7 @@ describe('importHlod in workers', () => {
       expect(proxyData(hlod)).toEqual(expected);
       expect(idleCount.sent).toBeGreaterThan(importTuning.chunksPerWorker);
       expect(decodes()).toBe(idleCount.sent);
+      expect(idleCount.takenBack).toBe(0);
     } finally {
       idle.dispose();
     }
@@ -480,6 +489,8 @@ describe('importHlod in workers', () => {
       expect(proxyData(hlod)).toEqual(expected);
       expect(busyCount.sent).toBeGreaterThan(0);
       expect(decodes()).toBe(busyCount.sent);
+      // No chunk was copied and sent only to be taken back.
+      expect(busyCount.takenBack).toBe(0);
       // Not all: the chunks needed while the worker was busy were decoded on the main thread.
       expect(busyCount.sent).toBeLessThan(idleCount.sent);
     } finally {

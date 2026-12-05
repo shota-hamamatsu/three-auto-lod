@@ -602,19 +602,19 @@ function decodeInWorkers(
   pump();
 
   return async (node) => {
-    // Resumes sending when the pool has become free again (nothing else would).
-    pump();
     const c = nodeChunk[node];
-    if (!c) return;
-    if (c.state === 'waiting') {
+    // Decide about the chunk needed now before sending more, so that it is not sent only to
+    // be taken back.
+    if (c?.state === 'waiting') {
       c.state = 'main';
-    } else if (c.state === 'queued') {
+    } else if (c?.state === 'queued') {
       // Behind other jobs (or this import's own): do not wait for busy workers.
       c.state = 'main';
       c.job?.abort();
-    } else if (c.state === 'running') {
-      await c.settled;
     }
+    // Resumes sending (later chunks) when the pool has become free again (nothing else would).
+    pump();
+    if (c?.state === 'running') await c.settled;
   };
 }
 
