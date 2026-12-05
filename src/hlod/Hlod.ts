@@ -21,6 +21,8 @@ export interface HlodNode {
   /**
    * Merged and simplified stand-in for everything below this node. Textured materials keep
    * their textures (one draw call each); untextured bakeable materials share one draw call.
+   * `null` when the simplification removed everything (all objects below the node were
+   * smaller than its error budget), and then for its ancestors too: the children are drawn.
    */
   proxy: Mesh | null;
   /**

@@ -251,6 +251,8 @@ export async function buildHlod(
   let mergeTimeMs = 0;
   let lockedBorderVertices = 0;
   let done = 0;
+  /** Nodes left without a proxy although they have content (see below). */
+  const lost = new Set<HlodNode>();
 
   try {
     const locks =
@@ -265,6 +267,14 @@ export async function buildHlod(
       for (const node of nodes.filter((n) => n.depth === d)) {
         await yieldToEventLoop();
         signal?.throwIfAborted();
+        const childError = Math.max(0, ...node.children.map((c) => c.error));
+        if (node.children.some((c) => lost.has(c))) {
+          // A merge without that child would leave a hole where its content is.
+          lost.add(node);
+          node.error = node.bakedError = node.atlasError = childError;
+          options.onProgress?.(++done, nodes.length);
+          continue;
+        }
         const mergeStart = performance.now();
         const inputs: MergeItem[] =
           node.children.length === 0
@@ -295,7 +305,6 @@ export async function buildHlod(
         const budget = node.sphere.radius * errorRatio;
         mergeTimeMs += performance.now() - mergeStart;
 
-        const childError = Math.max(0, ...node.children.map((c) => c.error));
         const leaf = node.children.length === 0;
         node.textureError = !leaf
           ? Math.max(0, ...node.children.map((c) => c.textureError))
@@ -323,6 +332,15 @@ export async function buildHlod(
             signal,
           )
           .then((result) => {
+            if (inputTriangles > 0 && (result.levels[0]?.indices.length ?? 0) === 0) {
+              // Everything was pruned (only objects smaller than the error budget, e.g. the
+              // root of a large city of small buildings). An empty proxy would make the
+              // content vanish: leave the node without one, so its children are drawn.
+              lost.add(node);
+              node.error = node.bakedError = node.atlasError = childError;
+              options.onProgress?.(++done, nodes.length);
+              return;
+            }
             node.proxy = createProxy(result, node, table.list);
             const variants = bake
               ? applyBakeLayouts(node.proxy, bake.bake, table, atlas?.material ?? null)

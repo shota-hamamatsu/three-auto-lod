@@ -227,6 +227,29 @@ describe('exportHlod / importHlod', () => {
     expect(new Uint8Array(await exportHlod(imported))).toEqual(new Uint8Array(data));
   });
 
+  it('restores nodes left without a proxy', async () => {
+    // Tiny spheres far apart: the upper nodes prune everything and get no proxy.
+    const root = new Group();
+    const geometry = new SphereGeometry(0.05, 16, 8);
+    const material = new MeshStandardMaterial({ color: 'red' });
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        const mesh = new Mesh(geometry, material);
+        mesh.position.set(i * 100, 0, j * 100);
+        root.add(mesh);
+      }
+    }
+    const built = await build(root);
+    expect(built.hlod.root.proxy).toBeNull();
+    const data = await exportHlod(built.hlod);
+    const imported = (await importHlod(root, new Uint8Array(data))).hlod;
+    expect(imported.nodes.map((n) => n.proxy === null)).toEqual(
+      built.hlod.nodes.map((n) => n.proxy === null),
+    );
+    expect(imported.nodes.map((n) => n.error)).toEqual(built.hlod.nodes.map((n) => n.error));
+    expect(new Uint8Array(await exportHlod(imported))).toEqual(new Uint8Array(data));
+  });
+
   it('compresses the proxies', async () => {
     const built = await build(createCity());
     let raw = 0;
