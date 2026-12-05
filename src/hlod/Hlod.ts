@@ -71,6 +71,45 @@ const _cameraPosition = new Vector3();
 const noRaycast = (): void => undefined;
 
 /**
+ * A group whose children do not move relative to it (original clones and proxies, which have
+ * `matrixAutoUpdate` off): their world matrices are recomputed only when the group's own
+ * world matrix changes. three.js otherwise recomputes every descendant of an object with
+ * `matrixAutoUpdate` on (the `Hlod` by default) in every frame: 49 ms per frame for the
+ * 234,042 meshes of the generated 200x200 city. A child whose `matrixAutoUpdate` or
+ * `matrixWorldNeedsUpdate` is set is still updated.
+ */
+class StaticGroup extends Group {
+  private readonly lastWorld = new Matrix4();
+  private childrenValid = false;
+
+  override add(...objects: Object3D[]): this {
+    this.childrenValid = false;
+    return super.add(...objects);
+  }
+
+  override updateMatrixWorld(force?: boolean): void {
+    if (this.matrixAutoUpdate) this.updateMatrix();
+    if (this.matrixWorldNeedsUpdate || force) {
+      if (this.matrixWorldAutoUpdate) {
+        if (this.parent) this.matrixWorld.multiplyMatrices(this.parent.matrixWorld, this.matrix);
+        else this.matrixWorld.copy(this.matrix);
+      }
+      this.matrixWorldNeedsUpdate = false;
+    }
+    const moved = !this.childrenValid || !this.matrixWorld.equals(this.lastWorld);
+    if (moved) {
+      this.lastWorld.copy(this.matrixWorld);
+      this.childrenValid = true;
+    }
+    for (const child of this.children) {
+      if (moved || child.matrixAutoUpdate || child.matrixWorldNeedsUpdate) {
+        child.updateMatrixWorld(moved);
+      }
+    }
+  }
+}
+
+/**
  * Hierarchical LoD: shows, per region of the scene, either the original meshes or a merged
  * and simplified proxy, so that far-away regions cost one draw call per material.
  *
@@ -91,10 +130,13 @@ export class Hlod extends Object3D {
   readonly nodes: HlodNode[];
   /** Shared material array of all proxies (proxy groups index into it). */
   readonly materials: Material[];
-  /** Container of the original meshes. */
-  readonly originalsGroup = new Group();
-  /** Container of the proxy meshes. */
-  readonly proxiesGroup = new Group();
+  /**
+   * Container of the original meshes. Their world matrices are only recomputed when the
+   * `Hlod` moves (or when a mesh has `matrixWorldNeedsUpdate` set).
+   */
+  readonly originalsGroup: Group = new StaticGroup();
+  /** Container of the proxy meshes (world matrices updated like {@link originalsGroup}). */
+  readonly proxiesGroup: Group = new StaticGroup();
 
   /** Maximum allowed on-screen error of a proxy, in pixels. */
   pixelError = 2;

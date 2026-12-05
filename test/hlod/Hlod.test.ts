@@ -181,3 +181,64 @@ describe('Hlod raycast', () => {
     }
   });
 });
+
+describe('Hlod world matrices', () => {
+  async function buildRow(): Promise<Hlod> {
+    const root = new Group();
+    const material = new MeshStandardMaterial();
+    for (let i = 0; i < 8; i++) {
+      const mesh = new Mesh(new SphereGeometry(1, 8, 4), material);
+      mesh.position.set(i * 3, 0, 0);
+      root.add(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
+    const { hlod } = await buildHlod(root, { pool, maxMeshesPerLeaf: 2 });
+    pool.dispose();
+    return hlod;
+  }
+
+  const worldX = (mesh: Mesh): number => new Vector3().setFromMatrixPosition(mesh.matrixWorld).x;
+
+  it('updates the meshes when the Hlod moves, and only then', async () => {
+    const hlod = await buildRow();
+    const scene = new Group();
+    scene.add(hlod);
+    const original = hlod.nodes.find((n) => n.originals.length > 0)!.originals[0]!;
+    const proxy = hlod.root.proxy!;
+    const x = original.position.x;
+
+    scene.updateMatrixWorld();
+    expect(worldX(original)).toBeCloseTo(x);
+
+    // Nothing moved: the meshes are not visited (three.js would recompute all of them).
+    let calls = 0;
+    const update = original.updateMatrixWorld.bind(original);
+    original.updateMatrixWorld = (force?: boolean): void => {
+      calls++;
+      update(force);
+    };
+    scene.updateMatrixWorld();
+    hlod.updateMatrixWorld(true);
+    expect(calls).toBe(0);
+
+    hlod.position.x = 100;
+    scene.updateMatrixWorld();
+    expect(calls).toBe(1);
+    expect(worldX(original)).toBeCloseTo(x + 100);
+    expect(worldX(proxy)).toBeCloseTo(100);
+
+    scene.position.x = 10; // a moving ancestor too
+    scene.updateMatrixWorld();
+    expect(worldX(original)).toBeCloseTo(x + 110);
+  });
+
+  it('still updates a mesh flagged with matrixWorldNeedsUpdate', async () => {
+    const hlod = await buildRow();
+    hlod.updateMatrixWorld();
+    const original = hlod.nodes.find((n) => n.originals.length > 0)!.originals[0]!;
+    original.matrix.makeTranslation(-50, 0, 0);
+    original.matrixWorldNeedsUpdate = true;
+    hlod.updateMatrixWorld();
+    expect(worldX(original)).toBeCloseTo(-50);
+  });
+});
