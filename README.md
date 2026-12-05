@@ -35,8 +35,8 @@ so that the switches are visible on this sample._
 
 ## Documentation
 
-Guides, a walkthrough of the algorithms and live examples (in Japanese) are in [`docs/`](./docs),
-published to GitHub Pages by `.github/workflows/docs.yml`.
+Guides, an API reference, a walkthrough of the algorithms and live examples, in English and
+Japanese: **<https://shota-hamamatsu.github.io/three-auto-lod/>** (source in [`docs/`](./docs)).
 
 ## Install
 

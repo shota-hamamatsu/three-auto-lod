@@ -8,7 +8,7 @@ three.js (glTF / OBJ / FBX / STL and so on).
 - Renders with `WebGLRenderer` and `WebGPURenderer` (see [WebGPU](./webgpu) for notes).
 
 ::: warning 0.x
-The API may change in minor versions.
+The API may change in minor versions. Upgrading from 0.2: see [Migrating to 0.3](./migration).
 :::
 
 ## Install
@@ -55,7 +55,10 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera));
 
 ## What to read next
 
-- [Mesh LoD](./mesh-lod) / [HLOD](./hlod): usage and options in detail
+- [Mesh LoD](./mesh-lod) / [HLOD](./hlod): usage and options in detail (including `InstancedMesh` / `BatchedMesh`)
 - [Cross-fade](./cross-fade): how switches look, shadows, precompiling
+- [Saving and cancelling](./saving): save a build once and import it next time without simplifying
+- [WebGPU](./webgpu): using `WebGPURenderer` (`enableWebGPU()`)
 - [Bundlers and workers](./bundlers): environments other than Vite / webpack
-- [How it works](/logic/overview): what happens inside
+- [Examples](/examples): demos that run in the browser
+- [API reference](/api) / [How it works](/logic/overview): the public API and what happens inside

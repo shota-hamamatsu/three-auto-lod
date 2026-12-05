@@ -25,17 +25,23 @@ hero:
 
 features:
   - title: メッシュ単位の LoD
-    details: buildLodAsync でメッシュを AutoLod（THREE.LOD のサブクラス）に置き換えます。切り替え距離は「画面上で何 px ずれるか」から計算します。
+    details: buildLodAsync でメッシュを AutoLod（THREE.LOD のサブクラス）に置き換えます。切り替え距離は「画面上で何 px ずれるか」から計算します。InstancedMesh / BatchedMesh はインスタンスごとにレベルを選びます。
     link: /ja/guide/mesh-lod
   - title: HLOD
-    details: 小さなメッシュが大量にある街並みなどでは、遠くの領域を結合・簡略化した proxy 1 つで描き、draw call も減らします。単純なマテリアルは頂点カラーに焼き込みます。
+    details: 小さなメッシュが大量にある街並みなどでは、遠くの領域を結合・簡略化した proxy 1 つで描き、draw call も減らします。単純なマテリアルは頂点カラーに焼き込み、テクスチャはアトラスにまとめます。
     link: /ja/guide/hlod
   - title: ディザによるクロスフェード
     details: レベルの切り替えをスクリーンドア（ディザ）で相補的に混ぜます。不透明のままでソート不要、影も一緒にフェードします。シェーダは事前コンパイルできます。
     link: /ja/guide/cross-fade
   - title: メインスレッドを止めない
-    details: meshoptimizer による簡略化と属性の準備は Worker プールで行います。大きなジオメトリはレベルごとに複数の Worker に分けます。
+    details: meshoptimizer による簡略化、属性の準備、HLOD の結合は Worker プールで行います。大きなジオメトリはレベルごとに複数の Worker に分けます。
     link: /ja/logic/simplification
+  - title: ビルド結果の保存と再利用
+    details: exportLod / exportHlod で生成したレベルと proxy を meshoptimizer で圧縮して保存し、次回は importLod / importHlod で簡略化せずに復元します。ビルドは AbortSignal で中断できます。
+    link: /ja/guide/saving
+  - title: WebGL と WebGPU
+    details: WebGLRenderer と WebGPURenderer に対応します。enableWebGPU() でクロスフェードと HLOD のテクスチャアトラスを TSL ノードにします。three r170 以降。
+    link: /ja/guide/webgpu
 ---
 
 <script setup>
