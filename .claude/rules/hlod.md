@@ -22,6 +22,8 @@ paths:
   `partition`（async。ノード番号は深さ優先のままにするため子を順に await）・clone のループ・`nodeBorderLocks` の
   ループを区切り、50 ms 以下にした。`collectItems` も async で、`traverse` で集めてからメッシュごとのループを区切る
   （200x200 の街で 178 ms の Long Task だった）。`createSlicer` は `src/utils/slicer.ts`（保存データの読み書きと共有）。
+- `BuildHlodOptions` は簡略化のオプションのうち `normalWeight` / `colorWeight` / `prune` だけを受け付け、Worker へも
+  この 3 つだけを渡す（`maxError` と `lockPositions` はノードごとに上書きするため。0.2 までは受け付けて黙って無視していた）。
 - proxy: 各ノードで子の表現（葉 = 元メッシュ、内部 = 子の proxy）を Worker で結合して簡略化する
   （`pool.mergeAndSimplify`）。メインスレッドは `createMergeJob` で入力（生ジオメトリは 1 回だけ列挙し、
   行列・マテリアル番号・rank・焼き込み色・アトラスのタイルを range ごとに）を作るだけ。`mergeTimeMs` はこの準備時間。
@@ -47,7 +49,7 @@ paths:
   `cloneOriginal` は `Mesh.clone()` ではなく `new Mesh(geometry, material).copy(source)`（`clone()` は既定引数で
   捨てるジオメトリとマテリアルを作る。35,299 個で 137 → 105 ms）。サブクラスは `clone()` のまま。残りは `Object3D` の
   コンストラクタ自体（defineProperties・uuid）で、three を変えずには縮まない。
-  Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外。ライト等のメッシュ以外も持ち越さない。
+  Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外（`collectItems` の `skipReasonOf`、`stats.skipped` に理由ごと）。ライト等のメッシュ以外も持ち越さない。
   階層は平らになるので、入力の内側の `ClippingGroup`（WebGPU のクリップ）は効かない（docs/limitations.md）。
 - proxy の `castShadow` / `receiveShadow` は、その下の元メッシュのどれかが持っていれば true（`applyShadowFlags`）。
 
@@ -82,7 +84,8 @@ paths:
   `pool` なしでは proxy が `importTuning.minWorkerBytes`（2 MB）以上のときだけ一時プールを作る（テストで値を変える）。
   展開（meshopt + 格子 → Float32）は `src/io/decodeCore.ts` で、three を import しない（Worker に入る）。
   球はビルドと同じく箱から求める。影のフラグは `applyShadowFlags` でやり直す。
-- 焼き込みマテリアル数・アトラス・境界の固定数の統計は `buildCounts`（WeakMap）に持ち、保存データにも入れる。
+- 焼き込みマテリアル数・アトラス・境界の固定数の統計は `buildCounts`（WeakMap）に持ち、保存データにも入れる
+  （保存データ内の名前は `bakedMaterials` などの旧名のまま。stats の `bake.materials` などに対応する）。
 - アトラスは `{ tileSize, tiles }`（タイルの texel 列）として保存し、読み込みでテクスチャとマテリアルを作り直す。
   マテリアルは `{ atlas: { roughness, metalness } }`。ノードは `atlasGroups` / `atlasTextureError` / `atlasError`。
 - `collectItems` / 分割 / `applyBakeLayouts` の順序を変えると保存データとの対応が変わるので `FORMAT_VERSION` を上げる。

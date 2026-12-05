@@ -41,22 +41,22 @@ pool.dispose();
 
 ## Options (`BuildLodOptions`)
 
-| Option         | Default                  | Description                                                                                              |
-| -------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `ratios`       | `[0.5, 0.25, 0.1, 0.03]` | Target triangle ratio of each level (relative to the original, fine → coarse)                            |
-| `minTriangles` | `256`                    | Meshes with fewer triangles are skipped                                                                  |
-| `minReduction` | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less                                    |
-| `hysteresis`   | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)                                        |
-| `inPlace`      | `false`                  | Modify the input directly                                                                                |
-| `instances`    | `true`                   | Also turn `InstancedMesh` / `BatchedMesh` into per-instance LoD                                          |
-| `maxError`     | `Infinity`               | Upper limit of the simplification error (local units)                                                    |
-| `lockBorder`   | `false`                  | Do not move vertices on open borders                                                                     |
-| `prune`        | `true`                   | Remove small isolated parts below the error                                                              |
-| `normalWeight` | `0.5`                    | How much normal differences count toward the error                                                       |
-| `colorWeight`  | `1`                      | How much vertex color differences count toward the error                                                 |
-| `pool`         | temporary pool           | (async only) The `SimplifyWorkerPool` to use                                                             |
-| `onProgress`   | -                        | (async only) Called after each geometry is simplified                                                    |
-| `signal`       | -                        | (async only) An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build)) |
+| Option             | Default                  | Description                                                                                              |
+| ------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `ratios`           | `[0.5, 0.25, 0.1, 0.03]` | Target triangle ratio of each level (relative to the original, fine → coarse)                            |
+| `minTriangles`     | `256`                    | Meshes with fewer triangles are skipped                                                                  |
+| `minReduction`     | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less                                    |
+| `hysteresis`       | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)                                        |
+| `inPlace`          | `false`                  | Modify the input directly                                                                                |
+| `convertInstances` | `true`                   | Also turn `InstancedMesh` / `BatchedMesh` into per-instance LoD                                          |
+| `maxError`         | `Infinity`               | Upper limit of the simplification error (local units)                                                    |
+| `lockBorder`       | `false`                  | Do not move vertices on open borders                                                                     |
+| `prune`            | `true`                   | Remove small isolated parts below the error                                                              |
+| `normalWeight`     | `0.5`                    | How much normal differences count toward the error                                                       |
+| `colorWeight`      | `1`                      | How much vertex color differences count toward the error                                                 |
+| `pool`             | temporary pool           | (async only) The `SimplifyWorkerPool` to use                                                             |
+| `onProgress`       | -                        | (async only) Called after each geometry is simplified                                                    |
+| `signal`           | -                        | (async only) An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build)) |
 
 ## Skipped meshes
 
@@ -65,8 +65,8 @@ The following meshes are left as they are, and `stats.skipped` counts them by re
 | Reason        | Description                                                   |
 | ------------- | ------------------------------------------------------------- |
 | `skinned`     | `SkinnedMesh` (bone deformation breaks simplification easily) |
-| `instanced`   | `InstancedMesh` (with `instances: false`)                     |
-| `batched`     | `BatchedMesh` (with `instances: false`)                       |
+| `instanced`   | `InstancedMesh` (with `convertInstances: false`)              |
+| `batched`     | `BatchedMesh` (with `convertInstances: false`)                |
 | `morph`       | Has morph targets                                             |
 | `unsupported` | No position, etc.                                             |
 | `small`       | Fewer triangles than `minTriangles`                           |
@@ -77,7 +77,7 @@ A `BatchedMesh` with deleted geometries or a material array is also `unsupported
 ## InstancedMesh and BatchedMesh
 
 `InstancedMesh` and `BatchedMesh` are replaced with LoD objects that **choose the level per
-instance** (`instances: false` skips them as before). Their geometries are simplified like those
+instance** (`convertInstances: false` skips them as before). Their geometries are simplified like those
 of meshes, and the level is chosen the same way as in `AutoLod` (distance / zoom, hysteresis,
 distances from `pixelError`), taking the instance's scale into account.
 
@@ -125,7 +125,7 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // sets 
 
 - `meshes` / `lodMeshes`: meshes found / meshes turned into LoD (`AutoLod` / `InstancedLod` / `BatchedLod`)
 - `simplifiedGeometries`: geometries simplified (without duplicates)
-- `originalTriangles` / `levelTriangles[i]`: triangle count when everything is drawn at level i
+- `originalTriangles` / `levels[i].triangles`: triangle count when everything is drawn at level i
   (all instances of `InstancedMesh` / `BatchedMesh`)
 - `buildTimeMs`: time the build took
 
@@ -137,7 +137,14 @@ lod.isFading; // whether it is fading
 lod.getCurrentLevel(); // the selected level
 lod.levelErrors; // error of each level (local units)
 lod.updateThresholds({ fov: 50, viewportHeight: 800, pixelError: 2 });
+
+// Building one yourself: levels by geometric error (local units), hysteresis 0.1 by default
+const own = new AutoLod().addErrorLevel(mesh, 0).addErrorLevel(coarseMesh, 0.05);
 ```
+
+Until `updateThresholds` / `updateLodThresholds` is called, switch distances assume a 50° fov, a 1080 px high
+viewport, a 2 px error and world scale 1. The same holds for `InstancedLod` and `BatchedLod`, whose constructors
+also default the hysteresis to 0.1 like `buildLod`.
 
 ## Synchronous version (Node, tests)
 

@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- **Breaking:** public API names made consistent:
+  - `HlodBuildResult` → `BuildHlodResult`, `HlodBuildStats` → `BuildHlodStats` (like `BuildLodResult` /
+    `BuildLodStats`), `HlodDataOptions` → `ExportHlodOptions` (`ImportHlodOptions` no longer extends it).
+  - `BuildLodOptions.instances` → `convertInstances`.
+  - `InstancedLod.source` is `readonly`.
+  - `CoreSimplifyOptions` and `PrepareOptions` are no longer exported (use `SimplifyOptions`).
+  - `three-auto-lod/webgpu` no longer exports the internal `FADE_PROPERTY` and `fadeSourceOf`.
+- **Breaking:** builders only accept the simplification options that apply. `BuildHlodOptions` takes
+  `normalWeight`, `colorWeight` and `prune`; `maxError`, `lockBorder` and `lockPositions` were accepted but
+  overridden for every proxy (`maxError`, `lockPositions`) or not meant for HLOD (`lockBorder`, which also
+  reached the workers). `BuildLodOptions` no longer takes `lockPositions` (one array for the whole scene).
+- **Breaking:** build statistics reshaped:
+  - `BuildLodStats.levelTriangles[i]` → `levels[i].triangles`.
+  - `BuildHlodStats`: `meshes` now counts every mesh found and `hlodMeshes` the meshes placed;
+    `skippedMeshes` → `skipped` (per `SkipReason`, like mesh LoD; new reason `invisible`);
+    `trianglesPerDepth`, `drawCallsPerDepth`, `atlasDrawCallsPerDepth`, `texturedDrawCallsPerDepth` →
+    `depths[d]` (`HlodDepthStats`: `triangles`, `drawCalls.baked` / `.atlas` / `.textured`);
+    `bakedMaterials`, `bakedTexturedMaterials`, `textureLimitedNodes` → `bake.materials`,
+    `bake.texturedMaterials`, `bake.textureLimitedNodes`; `atlasTextures`, `atlasTileSize` →
+    `atlas.textures`, `atlas.tileSize`. The saved data format is unchanged.
+  - `HlodSelection`: `proxiesPerDepth`, `bakedProxies`, `atlasProxies` → `depths[d]`
+    (`HlodSelectionDepth`: `proxies`, `baked`, `atlas`).
+- **Breaking:** fewer cross-fade exports: `FadeMaterialCache` is exported as a type only (use the shared
+  `fadeMaterialCache`), and `FadeMode`, `FadeSpec` and `NodeFadeApplier` are no longer exported from the main entry
+  (`three-auto-lod/webgpu` exports `FadeSpec` for `fadeMaskNode`). The fade uniform in the injected GLSL is
+  `uLodFade` (was `hlodFade`).
+- **Breaking:** the hysteresis of `InstancedLod` / `BatchedLod` constructors and of `AutoLod.addErrorLevel`
+  defaults to 0.1 like `buildLod` (was 0).
+- Before `updateLodThresholds` is called, `AutoLod`, `InstancedLod` and `BatchedLod` switch at distances for a 50°
+  fov, a 1080 px high viewport and a 2 px error (they used the error itself as the distance, so a forgotten call
+  showed the coarsest level from almost any distance). `updateLodThresholds`'s `pixelError` defaults to 2.
+
 - `buildHlod` and `importHlod` clone the original meshes about 25% faster: the clones are
   constructed with the original's geometry and material instead of a throwaway default pair
   (35,299 meshes: 134–159 → 98–116 ms; 141,200 meshes: 522–605 → 385–562 ms). Importing the

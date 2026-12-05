@@ -77,7 +77,7 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera)); // AutoLod upda
 
 Options (`BuildLodOptions`): `ratios` (target triangle ratios per level, default
 `[0.5, 0.25, 0.1, 0.03]`), `minTriangles` (default 256), `minReduction`, `hysteresis`, `inPlace`,
-`instances` (default true: `InstancedMesh` / `BatchedMesh` get per-instance LoD), plus
+`convertInstances` (default true: `InstancedMesh` / `BatchedMesh` get per-instance LoD), plus
 `onProgress`, `pool` and `signal` for the async version. A synchronous `buildLod` exists for Node and
 tests (call `await initSimplifier()` first).
 
@@ -90,6 +90,7 @@ currently showing that level, and switches cross-fade per instance. A `BatchedMe
 `BatchedLod` whose new `BatchedMesh` holds the original geometries plus their levels; each
 instance's geometry id is switched to the chosen level (instantly, no fade). Both choose levels
 like `AutoLod` (distance, instance scale, hysteresis) and are set up by `updateLodThresholds`.
+Until it is called, switch distances assume a 50° fov, a 1080 px high viewport and a 2 px error.
 With many instances, `instancedLod.frustumCulling = true` draws only the instances in view
 (off by default: with it on, instances outside the camera's view cast no shadows).
 

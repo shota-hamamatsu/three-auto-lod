@@ -14,12 +14,14 @@ import {
 } from '../simplify/simplifyGeometry.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
-import { AutoLod } from './AutoLod.js';
+import { AutoLod, DEFAULT_HYSTERESIS } from './AutoLod.js';
 import type { BatchedLod } from './BatchedLod.js';
 import { createBatchedLod, extractBatchedGeometries } from './BatchedLod.js';
 import { InstancedLod } from './InstancedLod.js';
+import { emptySkipCounts, type SkipReason } from '../utils/skipReason.js';
 
-export interface BuildLodOptions extends SimplifyOptions {
+/** Options of {@link buildLod} and {@link buildLodAsync}. */
+export interface BuildLodOptions extends Omit<SimplifyOptions, 'lockPositions'> {
   /**
    * Target triangle ratios (relative to the original) for each generated level,
    * from most to least detailed.
@@ -52,7 +54,7 @@ export interface BuildLodOptions extends SimplifyOptions {
    * (levels chosen per instance). When false they are skipped (`instanced` / `batched`).
    * @default true
    */
-  instances?: boolean;
+  convertInstances?: boolean;
 }
 
 export interface BuildLodAsyncOptions extends BuildLodOptions {
@@ -70,27 +72,23 @@ export interface BuildLodAsyncOptions extends BuildLodOptions {
   signal?: AbortSignal;
 }
 
-/** Why a mesh was not converted to an {@link AutoLod}. */
-export type SkipReason =
-  'skinned' | 'instanced' | 'batched' | 'morph' | 'unsupported' | 'small' | 'noReduction';
-
 export interface BuildLodStats {
   /** Number of `Mesh` objects found (including `InstancedMesh` / `BatchedMesh`). */
   meshes: number;
   /** Number of meshes converted to {@link AutoLod}, {@link InstancedLod} or {@link BatchedLod}. */
   lodMeshes: number;
-  /** Number of skipped meshes per reason. */
+  /** Number of skipped meshes per reason (`invisible` is always 0: hidden meshes get LoD too). */
   skipped: Record<SkipReason, number>;
   /** Number of distinct geometries that were simplified. */
   simplifiedGeometries: number;
   /** Triangle count of all meshes before LoD (instanced / batched: all instances). */
   originalTriangles: number;
   /**
-   * Triangle count of the whole scene when every LoD shows level `i`
-   * (meshes with fewer levels contribute their coarsest level; skipped meshes their original;
-   * instanced and batched meshes count every instance).
+   * The whole scene when every LoD shows level `i` (`levels[0]` = the originals).
+   * `triangles`: meshes with fewer levels contribute their coarsest level, skipped meshes their
+   * original; instanced and batched meshes count every instance.
    */
-  levelTriangles: number[];
+  levels: { triangles: number }[];
   /** Wall-clock time of the build, in milliseconds. */
   buildTimeMs: number;
 }
@@ -257,7 +255,7 @@ export function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan 
 
   const entries: MeshEntry[] = [];
   const geometries = new Map<BufferGeometry, number>();
-  const instances = options.instances ?? true;
+  const instances = options.convertInstances ?? true;
   target.traverse((object) => {
     if (!(object instanceof Mesh)) return;
     const mesh = object as Mesh;
@@ -280,7 +278,7 @@ export function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan 
     geometries,
     ratios: [...(options.ratios ?? DEFAULT_RATIOS)].sort((a, b) => b - a),
     minReduction: options.minReduction ?? 0.8,
-    hysteresis: options.hysteresis ?? 0.1,
+    hysteresis: options.hysteresis ?? DEFAULT_HYSTERESIS,
     minTriangles,
   };
 }
@@ -290,15 +288,7 @@ export function applyPlan(
   plan: BuildPlan,
   levelsByGeometry: ReadonlyMap<BufferGeometry, SimplifiedLevel[]>,
 ): BuildLodResult {
-  const skipped: Record<SkipReason, number> = {
-    skinned: 0,
-    instanced: 0,
-    batched: 0,
-    morph: 0,
-    unsupported: 0,
-    small: 0,
-    noReduction: 0,
-  };
+  const skipped = emptySkipCounts();
   const lods: AutoLod[] = [];
   const instancedLods: InstancedLod[] = [];
   const batchedLods: BatchedLod[] = [];
@@ -374,7 +364,7 @@ export function applyPlan(
       skipped,
       simplifiedGeometries,
       originalTriangles,
-      levelTriangles,
+      levels: levelTriangles.map((triangles) => ({ triangles })),
       buildTimeMs: performance.now() - plan.startTime,
     },
   };

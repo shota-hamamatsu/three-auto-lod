@@ -26,6 +26,25 @@ export function distanceFactor({
   return viewportHeight / (2 * tanHalfFov * Math.max(pixelError, 1e-6));
 }
 
+/**
+ * Screen-space error parameters assumed until thresholds are set with `updateLodThresholds`
+ * (or `updateThresholds`): fov 50°, a 1080 px high viewport, 2 px error, world scale 1.
+ * @internal
+ */
+export const DEFAULT_SCREEN_SPACE_ERROR: Readonly<ScreenSpaceErrorParams> = {
+  fov: 50,
+  viewportHeight: 1080,
+  pixelError: 2,
+};
+
+/** Switch distance of `error` under {@link DEFAULT_SCREEN_SPACE_ERROR}. @internal */
+export function defaultDistance(error: number): number {
+  return error * distanceFactor(DEFAULT_SCREEN_SPACE_ERROR);
+}
+
+/** Hysteresis of the levels created by this library unless given (`BuildLodOptions.hysteresis`). @internal */
+export const DEFAULT_HYSTERESIS = 0.1;
+
 const _cameraPosition = new Vector3();
 const _objectPosition = new Vector3();
 
@@ -155,10 +174,18 @@ export class AutoLod extends LOD {
     levelRaycasts.get(object)?.call(object, raycaster, intersects);
   }
 
-  addErrorLevel(object: Object3D, error: number, hysteresis = 0): this {
-    // Use the error as a provisional distance so that levels stay ordered.
-    this.addLevel(object, error, hysteresis);
-    this.levelErrors = this.levels.map((l) => l.distance);
+  /**
+   * Adds a level by its geometric error (in local units, 0 for the original) instead of a
+   * distance, and records it in {@link levelErrors}. Call {@link updateThresholds} (or
+   * `updateLodThresholds`) to fit the switch distances to the camera and viewport; until then
+   * they assume a 50° fov, a 1080 px high viewport, a 2 px error and world scale 1.
+   * @param hysteresis As in `THREE.LOD.addLevel`. Default 0.1 (as `BuildLodOptions.hysteresis`).
+   */
+  addErrorLevel(object: Object3D, error: number, hysteresis = DEFAULT_HYSTERESIS): this {
+    this.addLevel(object, defaultDistance(error), hysteresis);
+    // `addLevel` keeps the levels sorted by distance, which grows with the error.
+    const index = this.levels.findIndex((l) => l.object === object);
+    this.levelErrors.splice(index, 0, error);
     return this;
   }
 
@@ -197,12 +224,17 @@ export function isAutoLod(object: Object3D): object is AutoLod {
 /**
  * Updates the thresholds of every {@link AutoLod}, `InstancedLod` and `BatchedLod` under `root`.
  * World matrices are updated first so that world scale is taken into account.
+ * Call it after building (and on resize / fov change); until then the LoD objects assume a 50°
+ * fov, a 1080 px high viewport, a 2 px error and world scale 1.
+ * @param camera Its `fov` is used (50 when it has none, e.g. an orthographic camera).
+ * @param viewportHeight Height of the viewport in CSS pixels.
+ * @param pixelError Maximum allowed on-screen error in pixels. Larger = more aggressive LoD.
  */
 export function updateLodThresholds(
   root: Object3D,
   camera: Camera & { fov?: number },
   viewportHeight: number,
-  pixelError: number,
+  pixelError = 2,
 ): void {
   root.updateMatrixWorld();
   const params: ScreenSpaceErrorParams = { fov: camera.fov ?? 50, viewportHeight, pixelError };

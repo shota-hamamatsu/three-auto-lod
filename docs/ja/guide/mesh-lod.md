@@ -40,43 +40,43 @@ pool.dispose();
 
 ## オプション（`BuildLodOptions`）
 
-| オプション     | 既定値                   | 説明                                                                           |
-| -------------- | ------------------------ | ------------------------------------------------------------------------------ |
-| `ratios`       | `[0.5, 0.25, 0.1, 0.03]` | 各レベルの目標三角形比率（元に対する割合、詳細 → 粗い順）                      |
-| `minTriangles` | `256`                    | これより三角形が少ないメッシュは対象外                                         |
-| `minReduction` | `0.8`                    | 前のレベルの 80% 以下に減らないレベルは捨てる                                  |
-| `hysteresis`   | `0.1`                    | `THREE.LOD` のヒステリシス（切り替え境界でのちらつき防止）                     |
-| `inPlace`      | `false`                  | 入力を直接書き換える                                                           |
-| `instances`    | `true`                   | `InstancedMesh` / `BatchedMesh` もインスタンスごとの LoD にする                |
-| `maxError`     | `Infinity`               | 簡略化の誤差上限（ローカル単位）                                               |
-| `lockBorder`   | `false`                  | 開いた境界の頂点を動かさない                                                   |
-| `prune`        | `true`                   | 誤差以下の小さな孤立部分を消す                                                 |
-| `normalWeight` | `0.5`                    | 法線の差を誤差にどれだけ含めるか                                               |
-| `colorWeight`  | `1`                      | 頂点カラーの差を誤差にどれだけ含めるか                                         |
-| `pool`         | 一時プール               | （async のみ）使う `SimplifyWorkerPool`                                        |
-| `onProgress`   | -                        | （async のみ）ジオメトリ 1 つ簡略化するごとに呼ばれる                          |
-| `signal`       | -                        | （async のみ）`AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)） |
+| オプション         | 既定値                   | 説明                                                                           |
+| ------------------ | ------------------------ | ------------------------------------------------------------------------------ |
+| `ratios`           | `[0.5, 0.25, 0.1, 0.03]` | 各レベルの目標三角形比率（元に対する割合、詳細 → 粗い順）                      |
+| `minTriangles`     | `256`                    | これより三角形が少ないメッシュは対象外                                         |
+| `minReduction`     | `0.8`                    | 前のレベルの 80% 以下に減らないレベルは捨てる                                  |
+| `hysteresis`       | `0.1`                    | `THREE.LOD` のヒステリシス（切り替え境界でのちらつき防止）                     |
+| `inPlace`          | `false`                  | 入力を直接書き換える                                                           |
+| `convertInstances` | `true`                   | `InstancedMesh` / `BatchedMesh` もインスタンスごとの LoD にする                |
+| `maxError`         | `Infinity`               | 簡略化の誤差上限（ローカル単位）                                               |
+| `lockBorder`       | `false`                  | 開いた境界の頂点を動かさない                                                   |
+| `prune`            | `true`                   | 誤差以下の小さな孤立部分を消す                                                 |
+| `normalWeight`     | `0.5`                    | 法線の差を誤差にどれだけ含めるか                                               |
+| `colorWeight`      | `1`                      | 頂点カラーの差を誤差にどれだけ含めるか                                         |
+| `pool`             | 一時プール               | （async のみ）使う `SimplifyWorkerPool`                                        |
+| `onProgress`       | -                        | （async のみ）ジオメトリ 1 つ簡略化するごとに呼ばれる                          |
+| `signal`           | -                        | （async のみ）`AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)） |
 
 ## 対象外のメッシュ
 
 次のメッシュはそのまま残し、`stats.skipped` に理由ごとの件数を記録します。
 
-| 理由          | 内容                                            |
-| ------------- | ----------------------------------------------- |
-| `skinned`     | `SkinnedMesh`（ボーン変形で簡略化が壊れやすい） |
-| `instanced`   | `InstancedMesh`（`instances: false` のとき）    |
-| `batched`     | `BatchedMesh`（`instances: false` のとき）      |
-| `morph`       | モーフターゲットを持つ                          |
-| `unsupported` | position がない等                               |
-| `small`       | 三角形数が `minTriangles` 未満                  |
-| `noReduction` | 簡略化してもほとんど減らなかった                |
+| 理由          | 内容                                                |
+| ------------- | --------------------------------------------------- |
+| `skinned`     | `SkinnedMesh`（ボーン変形で簡略化が壊れやすい）     |
+| `instanced`   | `InstancedMesh`（`convertInstances: false` のとき） |
+| `batched`     | `BatchedMesh`（`convertInstances: false` のとき）   |
+| `morph`       | モーフターゲットを持つ                              |
+| `unsupported` | position がない等                                   |
+| `small`       | 三角形数が `minTriangles` 未満                      |
+| `noReduction` | 簡略化してもほとんど減らなかった                    |
 
 `BatchedMesh` は、ジオメトリを削除した跡がある・マテリアルが配列のときも `unsupported` になります。
 
 ## InstancedMesh と BatchedMesh
 
 `InstancedMesh` と `BatchedMesh` は、**インスタンスごとにレベルを選ぶ** LoD に置き換えます
-（`instances: false` で従来どおり対象外にできます）。ジオメトリはメッシュと同じく簡略化し、
+（`convertInstances: false` で従来どおり対象外にできます）。ジオメトリはメッシュと同じく簡略化し、
 レベルの選び方（距離 / zoom、ヒステリシス、`pixelError` からの距離）も `AutoLod` と同じです。
 インスタンスの拡大率も考慮します。
 
@@ -123,7 +123,7 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // 3 種
 
 - `meshes` / `lodMeshes`: 見つかったメッシュ数 / LoD にした数（`AutoLod` / `InstancedLod` / `BatchedLod`）
 - `simplifiedGeometries`: 簡略化した（重複を除いた）ジオメトリ数
-- `originalTriangles` / `levelTriangles[i]`: 全体をレベル i で描いたときの三角形数
+- `originalTriangles` / `levels[i].triangles`: 全体をレベル i で描いたときの三角形数
   （`InstancedMesh` / `BatchedMesh` は全インスタンス分）
 - `buildTimeMs`: ビルドにかかった時間
 
@@ -135,7 +135,14 @@ lod.isFading; // フェード中か
 lod.getCurrentLevel(); // 選択中のレベル
 lod.levelErrors; // 各レベルの誤差（ローカル単位）
 lod.updateThresholds({ fov: 50, viewportHeight: 800, pixelError: 2 });
+
+// 自分で組み立てる: 幾何誤差（ローカル単位）でレベルを足す。ヒステリシスの既定値は 0.1
+const own = new AutoLod().addErrorLevel(mesh, 0).addErrorLevel(coarseMesh, 0.05);
 ```
+
+`updateThresholds` / `updateLodThresholds` を呼ぶまでは、fov 50°・ビューポートの高さ 1080 px・誤差 2 px・
+ワールドスケール 1 を仮定した切り替え距離になります。`InstancedLod` と `BatchedLod` も同じで、コンストラクタの
+ヒステリシスの既定値も `buildLod` と同じ 0.1 です。
 
 ## 同期版（Node・テスト用）
 

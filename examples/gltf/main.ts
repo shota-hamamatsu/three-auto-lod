@@ -511,7 +511,7 @@ function updateHud(): void {
     .map(([k, v]) => `${k}:${v}`)
     .join(' ');
 
-  const distribution = new Array<number>(s.levelTriangles.length).fill(0);
+  const distribution = new Array<number>(s.levels.length).fill(0);
   const count = (level: number): void => {
     distribution[level] = (distribution[level] ?? 0) + 1;
   };
@@ -540,8 +540,8 @@ function updateHud(): void {
     params.instancing === 'copies'
       ? 'triangles per copy at level:'
       : 'triangles (all instances) at level:',
-    ...s.levelTriangles.map(
-      (t, i) =>
+    ...s.levels.map(
+      ({ triangles: t }, i) =>
         `  L${i}: ${fmt(t).padStart(11)}  (${((t / s.originalTriangles) * 100).toFixed(1)}%)`,
     ),
     '',

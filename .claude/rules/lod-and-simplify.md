@@ -45,6 +45,10 @@ paths:
 
 - `AutoLod.ts`: `THREE.LOD` のサブクラス。`levelErrors`（ローカル単位の誤差）から画面上の誤差（px）が
   `pixelError` 以下になる距離を計算し、`levels[i].distance` に入れる。ワールドスケールも考慮する。
+  - `addErrorLevel` は仮の距離として `defaultDistance(error)`（fov 50°・1080 px・2 px、`DEFAULT_SCREEN_SPACE_ERROR`）を入れる。
+    0.2 までは誤差そのものを距離にしていたので、`updateLodThresholds` を呼び忘れるとほぼどこからでも最も粗いレベルになった。
+    `addLevel` は距離順に挿入するので、`levelErrors` は挿入位置に splice する。`InstancedLod` / `BatchedLod` も同じ既定距離。
+    ヒステリシスの既定値は `DEFAULT_HYSTERESIS`（0.1、`buildLod` と共通）。`AutoLod.addLevel` は `THREE.LOD` の API なので 0 のまま。
   - `THREE.LOD.copy` はレベル以外の子を落とすので `copy` を上書きしている。
   - `update(camera, time?)` を上書きし、レベル選択は `THREE.LOD` と同じ（距離 / zoom、表示中レベルにだけ
     hysteresis）にしたうえで、切り替えをクロスフェードする（`cross-fade.md`）。レンダラが `autoUpdate` で呼ぶので
@@ -61,7 +65,7 @@ paths:
 - `buildLod.ts`: 階層をたどり、対象の `Mesh` を `AutoLod` に置き換える（既定では clone に対して）。
   同じジオメトリを共有するメッシュは 1 回だけ簡略化する。Skinned / morph / 小さいメッシュはスキップし、
   `stats.skipped` に理由ごとの件数を記録する。`InstancedMesh` → `InstancedLod`、`BatchedMesh` → `BatchedLod`
-  （`instances: false` ならスキップ）。計画の entry は `kind`（mesh / instanced / batched）で分かれる。
+  （`convertInstances: false` ならスキップ）。計画の entry は `kind`（mesh / instanced / batched）で分かれる。
   - `buildLod`（同期）と `buildLodAsync`（Worker）は計画（`createPlan`）と適用（`applyPlan`）を共有し、
     準備と簡略化の実行場所だけが違う。**両者の結果は一致させる**（テストとブラウザで確認済み）。
   - `buildLodAsync` ではメインスレッドは `toRawGeometry` + postMessage と、結果のラップだけを行う。

@@ -14,6 +14,11 @@ import { simplifyArrays, type CoreSimplifyOptions, type RawLevel } from './simpl
 
 type AnyAttribute = BufferAttribute | InterleavedBufferAttribute;
 
+/**
+ * Options of {@link simplifyGeometry}: the error bound and border handling of the simplifier
+ * (`maxError`, `lockBorder`, `prune`) and how it weighs attributes and locks vertices
+ * (`normalWeight`, `colorWeight`, `lockPositions`).
+ */
 export interface SimplifyOptions extends CoreSimplifyOptions, PrepareOptions {}
 
 /** One generated LoD level of a geometry. */

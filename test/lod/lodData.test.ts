@@ -46,7 +46,7 @@ describe('exportLod / importLod', () => {
     const imported = await importLod(root, data);
 
     expect(imported.root).not.toBe(root);
-    expect(imported.stats.levelTriangles).toEqual(built.stats.levelTriangles);
+    expect(imported.stats.levels).toEqual(built.stats.levels);
     expect(imported.stats.skipped).toEqual(built.stats.skipped);
     expect(imported.stats.simplifiedGeometries).toBe(built.stats.simplifiedGeometries);
     expect(imported.lods.map((l) => l.name)).toEqual(built.lods.map((l) => l.name));

@@ -36,6 +36,8 @@ is set by `AutoLod.updateThresholds` / `updateLodThresholds`. The world scale is
 with hysteresis only on the displayed level).
 
 When `fov`, the viewport height, `pixelError` or the object's scale changes, call `updateLodThresholds` again.
+Until it is first called, the distances assume a 50° `fov`, a 1080 px high viewport, a `pixelError` of 2 and world
+scale 1, so a forgotten call still gives reasonable switch distances on a typical screen.
 
 ## HLOD
 

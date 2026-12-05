@@ -15,6 +15,11 @@ paths:
   `prepareArrays` 等）、結合・焼き込み（`mergeMeshes`, `bakedColorOf` 等）、フェードの内部（`injectFade`,
   `FadeMaterials`, `copyShadowState` 等）は内部扱い。テストはモジュールから直接 import する。
   export を増やすのは簡単だが減らすのは破壊的変更なので、追加は必要になってから。
+  サブパスのエントリ（`src/webgpu.ts`）の export もすべて公開 API になるので、テスト用の内部関数は別モジュールに置く。
+- 命名の約束（0.3 で揃えた）: ビルド関数の型は `Build<Thing>Options` / `Build<Thing>Result` / `Build<Thing>Stats`、
+  保存は `Export<Thing>Options` / `Import<Thing>Options`。stats の段ごとの値はオブジェクトの配列
+  （`levels[i].triangles`、`depths[d].drawCalls.baked`）、スキップは `skipped: Record<SkipReason, number>`
+  （`src/utils/skipReason.ts`、LoD と HLOD で共通）。ビルダーのオプションは効くものだけを `Pick` / `Omit` で受け付ける。
   公開 API を変えたら README.md と `docs/api.md`・ガイドを更新する。
 - パッケージには `dist`（tsc 出力）と `src`（ソースマップの参照先）、`CHANGELOG.md` を含める
   （README / LICENSE / package.json は npm が自動で含めるが、CHANGELOG は含めないので `files` に明記）。`npm run build` は dist を消してから作る。
