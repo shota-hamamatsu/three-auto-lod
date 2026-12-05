@@ -32,7 +32,15 @@ paths:
   Vite（dev / build）と webpack 5 で Worker を含めて動くこと、three r170 と r187 で LoD・HLOD・フェード・
   影の事前コンパイルがシェーダエラーなく動き、フェード中にプログラムが増えないことを確認した。
   0.2.0 準備時は Vite build（Worker 含む）で WebGLRenderer と WebGPURenderer（`enableWebGPU`, 影・アトラス）を
-  r170 / r187 で再確認した（webpack はやり直していない）。scratchpad のパスが 8.3 短縮名（`~1`）だと
+  r170 / r187 で再確認した（webpack はやり直していない）。
+  0.3 の API 整理（PR #16）の後は、Vite（dev / build）と webpack 5 の両方で、three r170 / r187 × WebGLRenderer /
+  WebGPURenderer（実 WebGPU バックエンド、`enableWebGPU`）を確認した: `buildLodAsync`（Mesh / InstancedMesh /
+  BatchedMesh、Worker）・`buildHlod`（影・アトラス）・フェード・`exportLod` / `importLod` / `exportHlod` /
+  `importHlod`（Worker）でエラーなし。Worker のチャンクに three は入らない。確認用の型チェック（`skipLibCheck: false`、
+  `exactOptionalPropertyTypes`）もパッケージの .d.ts で通った。プログラム数の漏れは下の cross-fade.md「経緯」。
+  確認用のページは `run(renderer, renderFrame)` で LoD → HLOD を順に行い、`fadeClock.now` を差し替えて時刻を進め、
+  結果を `window.report` に置く形にすると、ブラウザペインが隠れていても読める。
+  scratchpad のパスが 8.3 短縮名（`~1`）だと
   Vite の HTML 出力が失敗するので、長いパスで cd してからビルドする。
   **公開 API や Worker の読み込み、package.json の exports / files を変えたときはこの確認をやり直す**
   （examples は src を直接 import するので、パッケージとしての問題は examples では見つからない）。
