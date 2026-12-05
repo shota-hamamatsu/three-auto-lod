@@ -31,9 +31,9 @@ Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lod
 | `class Hlod extends Object3D`      | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
 | `isHlod(object)`                   | Type guard                                                                                                                                    |
 | `exportHlod(hlod, options?)`       | Saves the hierarchy, errors and proxies, compressed. `Promise<ArrayBuffer>`                                                                   |
-| `importHlod(root, data, options?)` | Rebuilds the HLOD from saved data without merging or simplifying. `Promise<HlodBuildResult>`                                                  |
+| `importHlod(root, data, options?)` | Rebuilds the HLOD from saved data without merging or simplifying (proxies decompressed in workers). `Promise<HlodBuildResult>`                |
 
-Types: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`, `HlodDataOptions` (`signal`)
+Types: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`, `HlodDataOptions` (`signal`), `ImportHlodOptions` (`signal`, `workers`, `pool`)
 
 ## Simplification
 

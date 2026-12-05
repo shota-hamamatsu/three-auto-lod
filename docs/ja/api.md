@@ -32,9 +32,9 @@
 | `class Hlod extends Object3D`      | `update(camera, viewportHeight, time?)`, `dispose()`, `pixelError`, `fadeDuration`, `frustumCulling`, `enabled`, `selection`, `nodes`, `root` |
 | `isHlod(object)`                   | 型ガード                                                                                                                                      |
 | `exportHlod(hlod, options?)`       | 階層・誤差・proxy を圧縮して保存。`Promise<ArrayBuffer>`                                                                                      |
-| `importHlod(root, data, options?)` | 保存したデータから結合・簡略化せずに HLOD を作り直す。`Promise<HlodBuildResult>`                                                              |
+| `importHlod(root, data, options?)` | 保存したデータから結合・簡略化せずに HLOD を作り直す（proxy は Worker で展開）。`Promise<HlodBuildResult>`                                    |
 
-型: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`, `HlodDataOptions`（`signal`）
+型: `BuildHlodOptions`, `HlodBuildResult`, `HlodBuildStats`, `HlodNode`, `HlodSelection`, `HlodDataOptions`（`signal`）、`ImportHlodOptions`（`signal`, `workers`, `pool`）
 
 ## 簡略化
 

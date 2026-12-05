@@ -3,7 +3,7 @@
 ## ビルド結果の保存
 
 簡略化や HLOD の構築は、読み込むたびに数百 ms〜数秒かかります。一度ビルドした結果を保存しておけば、
-次からは **簡略化せずに** 作り直せます（Worker も meshoptimizer の初期化も不要）。
+次からは **簡略化せずに** 作り直せます（Worker での簡略化も meshoptimizer の簡略化器の初期化も不要）。
 
 ```ts
 import { buildLodAsync, exportLod, importLod } from 'three-auto-lod';
@@ -25,7 +25,9 @@ HLOD も同じです。
 ```ts
 import { buildHlod, exportHlod, importHlod } from 'three-auto-lod';
 
-const { hlod } = saved ? await importHlod(cityRoot, saved) : await buildHlod(cityRoot, { pool });
+const { hlod } = saved
+  ? await importHlod(cityRoot, saved, { pool })
+  : await buildHlod(cityRoot, { pool });
 if (!saved) await saveToCache(key, await exportHlod(hlod));
 ```
 
@@ -41,8 +43,13 @@ if (!saved) await saveToCache(key, await exportHlod(hlod));
   メッシュ LoD のデータは可逆です。HLOD の proxy の位置と UV は proxy の誤差よりずっと細かい精度で保存する
   （[保存データの形式](/ja/logic/saved-data)）ので、ビルド直後とはごくわずかに違います。
 - 4 つの関数はどれも `Promise` を返し、`{ signal }`（`AbortSignal`、[ビルドの中断](#ビルドの中断)）を受け取ります。
-  圧縮・展開はメインスレッドで、イベントループに譲りながら短く区切って行うので、描画や入力を止めません
-  （100x100 の街, 35,299 メッシュ: `importHlod` は 1.1 秒、Long Task なし）。Worker は不要です。
+  メインスレッドでの処理はイベントループに譲りながら短く区切って行うので、描画や入力を止めません。
+- `importHlod` は proxy の展開を Web Worker で行います（`ImportHlodOptions`）。`pool` に `SimplifyWorkerPool` を
+  渡すとその Worker を使い回し、渡さなければ proxy が 2 MB を超えるデータのときだけ一時的なプールを作ります。
+  `Worker` がない環境（Node・テスト）、`workers: false`、Worker が失敗したときはメインスレッドで展開し、
+  結果は同じです。100x100 の街（35,299 メッシュ）: 0.5〜0.6 秒、うちメインスレッドは約 0.45 秒
+  （Worker なしでは 0.9〜1.0 秒）。`importLod`・`exportLod`・`exportHlod` はメインスレッドで動きます
+  （メッシュ LoD の読み込みは数 ms）。
 
 ### 保存先
 

@@ -77,10 +77,23 @@ main thread in slices: after about 8 ms it yields to the event loop (and checks 
 does. Splitting points: per mesh when checking the model, per node when cloning originals and when decoding
 proxies, per array when encoding, and when copying the encoded arrays into the result.
 
-Decoding stays on the main thread (no worker is needed to import). For the 100x100 city it is about 0.55 s
-of the 1.1 s import (decoding with meshoptimizer, then converting grid coordinates to Float32), spread over
-short tasks. Quantized arrays are decoded into a buffer the import reuses, so only the Float32 result is
-allocated.
+`importHlod` decodes the proxies in workers (since 0.3). After checking the model, it copies the stored
+bytes of consecutive nodes' proxies into chunks of about 4 MB (`data` itself is not transferred, so the
+caller can keep using it) and sends them to the worker pool, which decodes them with meshoptimizer and
+converts grid coordinates to Float32; the decoded arrays come back transferred. Meanwhile the main thread
+clones the originals, then builds each proxy from its chunk's arrays as they arrive. The decoding code
+(`src/io/decodeCore.ts`) does not import three.js, like the simplification core, and is the same on the
+main thread.
+
+The main thread decodes instead when there is no `Worker`, with `workers: false`, when a chunk fails in a
+worker (only that chunk), and when no `pool` is given and the proxies take less than 2 MB (starting
+workers would take longer than decoding). For the 100x100 city, decoding took about 0.55 s of the
+1.1 s main-thread import; with workers the main thread spends about 0.1 s on the proxies (building the
+geometries) and 0.05 s copying the chunks. Quantized arrays are decoded into a reused buffer, so only
+the Float32 result is allocated.
+
+`importLod` keeps decoding on the main thread: mesh LoD data holds only indices (and welded vertices of
+non-indexed geometries), and the 830 K-triangle sample imports in 12 ms.
 
 ## Results
 

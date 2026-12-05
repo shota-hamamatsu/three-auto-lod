@@ -3,8 +3,8 @@
 ## Saving build results
 
 Simplifying and building an HLOD take hundreds of milliseconds to seconds on every load. Save the
-result of a build once, and rebuild from it next time **without simplifying** (no workers, no
-meshoptimizer initialization).
+result of a build once, and rebuild from it next time **without simplifying** (no simplification in workers, no
+meshoptimizer simplifier initialization).
 
 ```ts
 import { buildLodAsync, exportLod, importLod } from 'three-auto-lod';
@@ -26,7 +26,9 @@ HLOD works the same way.
 ```ts
 import { buildHlod, exportHlod, importHlod } from 'three-auto-lod';
 
-const { hlod } = saved ? await importHlod(cityRoot, saved) : await buildHlod(cityRoot, { pool });
+const { hlod } = saved
+  ? await importHlod(cityRoot, saved, { pool })
+  : await buildHlod(cityRoot, { pool });
 if (!saved) await saveToCache(key, await exportHlod(hlod));
 ```
 
@@ -44,9 +46,15 @@ if (!saved) await saveToCache(key, await exportHlod(hlod));
   precision far below the proxy error ([Saved data format](/logic/saved-data)), so they differ
   very slightly from the built ones.
 - All four functions return a `Promise` and accept `{ signal }` (an `AbortSignal`, see
-  [Cancelling a build](#cancelling-a-build)). The data is compressed and decompressed on the main
-  thread in short slices that yield to the event loop, so they do not block rendering or input
-  (100x100 city, 35,299 meshes: `importHlod` takes 1.1 s with no Long Task). No worker is needed.
+  [Cancelling a build](#cancelling-a-build)). The main-thread part runs in short slices that yield
+  to the event loop, so they do not block rendering or input.
+- `importHlod` decompresses the proxies in Web Workers (`ImportHlodOptions`): pass your
+  `SimplifyWorkerPool` as `pool` to reuse its workers, otherwise a temporary pool is created for
+  data with more than 2 MB of proxies. Without `Worker` (Node, tests), with `workers: false`, or
+  when a worker fails, it decompresses on the main thread instead, with the same result. 100x100
+  city (35,299 meshes): 0.5–0.6 s, about 0.45 s of it on the main thread (0.9–1.0 s without
+  workers). `importLod`, `exportLod` and `exportHlod` run on the main thread (a mesh LoD import takes
+  milliseconds).
 
 ### Where to store it
 

@@ -119,17 +119,18 @@ Building takes time on every load. Save the result once and rebuild from it with
 import { exportLod, importLod, exportHlod, importHlod } from 'three-auto-lod';
 
 const data = await exportLod(await buildLodAsync(gltf.scene, { pool })); // ArrayBuffer
-// Next time (same model): no workers, no simplification
+// Next time (same model): no simplification
 const { root } = await importLod(gltf.scene, data);
 
 const hlodData = await exportHlod(hlod);
-const { hlod: restored } = await importHlod(cityRoot, hlodData);
+const { hlod: restored } = await importHlod(cityRoot, hlodData, { pool }); // decompresses in workers
 ```
 
 The data holds only what the build generated (indices, errors, proxy meshes), not the model:
 load the model as usual and pass both. Vertices and indices are compressed with meshoptimizer
-(the generated 100x100 city: 108 MB, 44 MB gzipped), and importing runs in short slices on the main
-thread (no Long Task). Store it in IndexedDB or next to the model. The async builds and the import /
+(the generated 100x100 city: 108 MB, 44 MB gzipped). `importHlod` decompresses the proxies in workers
+(falling back to the main thread without them) and runs the rest in short slices on the main thread
+(no Long Task). Store it in IndexedDB or next to the model. The async builds and the import /
 export functions take a `signal` (`AbortSignal`) to cancel them.
 
 ## HLOD
