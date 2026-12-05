@@ -209,13 +209,13 @@ export async function buildHlod(
   const minRatio = options.minProxyRatio ?? 0;
   const minProxyTriangles = options.minProxyTriangles ?? 64;
 
-  const { items, skippedMeshes, originalTriangles } = collectItems(root);
+  // Large scenes (tens of thousands of meshes) take hundreds of milliseconds to collect,
+  // split and clone: yield to the event loop now and then.
+  const slice = createSlicer(signal);
+  const { items, skippedMeshes, originalTriangles } = await collectItems(root, slice);
 
   const nodes: HlodNode[] = [];
   const nodeItems = new Map<HlodNode, Item[]>();
-  // Large scenes (tens of thousands of meshes) take hundreds of milliseconds to split and
-  // clone: yield to the event loop now and then.
-  const slice = createSlicer(signal);
   const rootNode = await partition(items, 0, maxPerLeaf, nodes, nodeItems, slice);
   const itemIndex = new Map(items.map((item, i) => [item, i]));
   for (const [node, list] of nodeItems) {
@@ -399,22 +399,29 @@ export async function buildHlod(
  * `root`, in traversal order.
  * @internal
  */
-export function collectItems(root: Object3D): {
+export async function collectItems(
+  root: Object3D,
+  slice: () => Promise<void> = () => Promise.resolve(),
+): Promise<{
   items: Item[];
   skippedMeshes: number;
   originalTriangles: number;
-} {
+}> {
   root.updateMatrixWorld(true);
   const inverseRoot = new Matrix4().copy(root.matrixWorld).invert();
+  const meshes: Mesh[] = [];
+  root.traverse((object) => {
+    if (object instanceof Mesh) meshes.push(object as Mesh);
+  });
   const items: Item[] = [];
   let skippedMeshes = 0;
   let originalTriangles = 0;
-  root.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const mesh = object as Mesh;
+  // 141,200 meshes (generated 200x200 city) took 113-178 ms in one task.
+  for (const mesh of meshes) {
+    await slice();
     if (!isSupported(mesh)) {
       skippedMeshes++;
-      return;
+      continue;
     }
     const geometry = mesh.geometry;
     if (!geometry.boundingBox) geometry.computeBoundingBox();
@@ -422,7 +429,7 @@ export function collectItems(root: Object3D): {
     const box = (geometry.boundingBox as Box3).clone().applyMatrix4(matrix);
     items.push({ mesh, matrix, box, center: box.getCenter(new Vector3()) });
     originalTriangles += countGeometryTriangles(geometry);
-  });
+  }
   return { items, skippedMeshes, originalTriangles };
 }
 

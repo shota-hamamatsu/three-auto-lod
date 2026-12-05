@@ -308,7 +308,7 @@ async function importHlodData(
   await slice();
   signal?.throwIfAborted();
   const body = reader.body;
-  const { items, skippedMeshes, originalTriangles } = collectItems(root);
+  const { items, skippedMeshes, originalTriangles } = await collectItems(root, slice);
   await slice();
 
   const itemTriangles = reader.get(body.itemTriangles);
