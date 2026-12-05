@@ -70,7 +70,7 @@ describe('buildLod', () => {
     expect(lod.levelErrors[1]).toBeLessThanOrEqual(lod.levelErrors[2]!);
   });
 
-  it('skips small and morphed meshes, and instanced ones with instances: false', () => {
+  it('skips small and morphed meshes, and instanced ones with convertInstances: false', () => {
     const root = new Group();
     root.add(new Mesh(new BoxGeometry()));
     root.add(new InstancedMesh(new SphereGeometry(1, 64, 32), new MeshBasicMaterial(), 4));
@@ -78,7 +78,7 @@ describe('buildLod', () => {
     morphed.geometry.morphAttributes.position = [morphed.geometry.getAttribute('position').clone()];
     root.add(morphed);
 
-    const { lods, instancedLods, stats } = buildLod(root, { instances: false });
+    const { lods, instancedLods, stats } = buildLod(root, { convertInstances: false });
     expect(lods).toHaveLength(0);
     expect(instancedLods).toHaveLength(0);
     expect(stats.skipped).toMatchObject({ small: 1, instanced: 1, morph: 1 });
@@ -100,9 +100,9 @@ describe('buildLod', () => {
     const { stats } = buildLod(root, { ratios: [0.5, 0.1] });
     expect(stats.meshes).toBe(2);
     expect(stats.lodMeshes).toBe(1);
-    expect(stats.levelTriangles[0]).toBe(stats.originalTriangles);
-    expect(stats.levelTriangles[1]).toBeLessThan(stats.levelTriangles[0]!);
-    expect(stats.levelTriangles[2]).toBeLessThan(stats.levelTriangles[1]!);
+    expect(stats.levels[0]!.triangles).toBe(stats.originalTriangles);
+    expect(stats.levels[1]!.triangles).toBeLessThan(stats.levels[0]!.triangles);
+    expect(stats.levels[2]!.triangles).toBeLessThan(stats.levels[1]!.triangles);
   });
 
   it('buildLodAsync matches buildLod using a worker pool', async () => {
@@ -117,7 +117,7 @@ describe('buildLod', () => {
       onProgress: (done, total) => progress.push([done, total]),
     });
 
-    expect(result.stats.levelTriangles).toEqual(sync.stats.levelTriangles);
+    expect(result.stats.levels).toEqual(sync.stats.levels);
     expect(result.lods[0]!.levelErrors).toEqual(sync.lods[0]!.levelErrors);
     expect(result.root.getObjectByName('parent')!.children.map((c) => c.name)).toEqual([
       'small',
@@ -146,7 +146,7 @@ describe('buildLod', () => {
     const result = await buildLodAsync(root, { pool });
     pool.dispose();
     expect(FakeWorker.instances.some((w) => w.kinds.includes('simplifyFromPort'))).toBe(true);
-    expect(result.stats.levelTriangles).toEqual(sync.stats.levelTriangles);
+    expect(result.stats.levels).toEqual(sync.stats.levels);
     expect(result.lods[0]!.levelErrors).toEqual(sync.lods[0]!.levelErrors);
   });
 

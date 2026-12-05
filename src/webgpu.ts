@@ -35,6 +35,9 @@ import {
   type FadeMaterialCache,
   type FadeSpec,
 } from './render/crossFade.js';
+import { FADE_PROPERTY, fadeSourceOf } from './render/webgpuFadeSource.js';
+
+export type { FadeSpec } from './render/crossFade.js';
 import { ATLAS_TILE } from './simplify/mergeCore.js';
 import { atlasInputsOf, setAtlasNodeApplier, type AtlasShaderInputs } from './hlod/textureAtlas.js';
 
@@ -51,13 +54,6 @@ function ditherNoise() {
   const position = screenCoordinate.xy;
   return fract(float(52.9829189).mul(fract(dot(position, vec2(0.06711056, 0.00583715)))));
 }
-
-/**
- * Material property holding a clone's fade (`Vector2`: opacity, 1 = fading in / 0 = out).
- * Read through `materialReference`, so that all clones of a material share one program
- * (they have the same cache key) and differ only in this uniform.
- */
-export const FADE_PROPERTY = 'lodFade';
 
 /** Keeps a fragment of the dither, given a `vec2` fade (opacity, direction). */
 function keep(fade: ReturnType<typeof vec2>): Node {
@@ -76,28 +72,6 @@ export function fadeMaskNode(spec: FadeSpec): Node {
       ? (attribute(INSTANCED_FADE_ATTRIBUTE, 'vec2') as unknown as ReturnType<typeof vec2>)
       : fadeReference(),
   );
-}
-
-/** Stands in when no fade can be found: fully shown (opacity 1, fading in). */
-const NO_FADE = { [FADE_PROPERTY]: new Vector2(1, 1) };
-
-type FadeHolder = Record<string, unknown> | null | undefined;
-const hasFade = (material: FadeHolder): boolean => material?.[FADE_PROPERTY] !== undefined;
-
-/**
- * The material whose {@link FADE_PROPERTY} a fade mask reads while drawing `state.object`.
- * Normally the material being drawn (the fade clone). In the shadow pass, `WebGPURenderer`
- * draws with its shared shadow material (`scene.overrideMaterial`) and only copies the mask
- * into it, so the fade is read from the mesh's own material, which is still the clone (all
- * clones of a mesh with a material array show the same fade).
- * @internal
- */
-export function fadeSourceOf(state: { material?: unknown; object?: unknown }): FadeHolder {
-  const material = state.material as FadeHolder;
-  if (hasFade(material)) return material;
-  const own = (state.object as { material?: unknown } | undefined)?.material;
-  const candidates = (Array.isArray(own) ? own : [own]) as FadeHolder[];
-  return candidates.find(hasFade) ?? NO_FADE;
 }
 
 /** `materialReference(FADE_PROPERTY)` that also works in the shadow pass (see {@link fadeSourceOf}). */

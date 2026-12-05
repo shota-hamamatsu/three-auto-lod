@@ -34,7 +34,7 @@ hlod.dispose();
 - 入力は変更しません。`Hlod` は元メッシュの clone（ジオメトリ・マテリアルは共有）と proxy を持ちます。
   入力の `cityRoot` はシーンに追加しないでください（二重に描かれます）。
 - ライト・カメラなどメッシュ以外のオブジェクトは持ち越しません。
-- Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外です（`stats.skippedMeshes`）。
+- Skinned / Instanced / Batched / morph / 非表示のメッシュは対象外です（`stats.skipped` に [メッシュ LoD](./mesh-lod#対象外のメッシュ) と同じ理由ごと、加えて `invisible` で数えます）。
 
 ## オプション（`BuildHlodOptions`）
 
@@ -54,7 +54,9 @@ hlod.dispose();
 | `pool` / `onProgress`    | -      | Worker プール / proxy 1 つごとの進捗                                                        |
 | `signal`                 | -      | `AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)）                            |
 
-`maxError` / `normalWeight` など簡略化のオプションも使えます（[メッシュ LoD](./mesh-lod#オプション-buildlodoptions)）。
+[メッシュ LoD](./mesh-lod#オプション-buildlodoptions) の簡略化のオプションのうち `normalWeight`、`colorWeight`、`prune` も使えます。
+`maxError` と `lockBorder` は受け付けません（proxy の誤差は `proxyErrorRatio` で決まり、境界はノードの継ぎ目で
+固定します（`lockNodeBorders`））。
 
 ## 実行時のプロパティ
 
@@ -65,19 +67,34 @@ hlod.frustumCulling = true; // 視錐台外のノードをまるごと飛ばす
 hlod.enabled = false; // false で常に元メッシュを表示（比較用）
 
 hlod.selection; // 直近の選択の結果
-// { proxiesPerDepth, bakedProxies, atlasProxies, originals, culledNodes, fading }
+// { depths: [{ proxies, baked, atlas }, ...]（深さ別）, originals, culledNodes, fading }
 hlod.nodes; // 全ノード（HlodNode）
 ```
 
 `Hlod` のレイキャストは、表示中のものにかかわらず元メッシュに対して行い、ヒットは 1 回だけ、`object` は元メッシュ（入力メッシュの clone。ジオメトリとマテリアルは共有）になります。proxy にはヒットしません。
 
-## 統計（`HlodBuildStats`）
+## 統計（`BuildHlodStats`）
 
-`meshes`, `nodes`, `leaves`, `depth`, `originalTriangles`, 深さ別の `trianglesPerDepth` /
-`drawCallsPerDepth`、アトラス版の `atlasDrawCallsPerDepth`、焼き込んだマテリアル数
-`bakedMaterials` / `bakedTexturedMaterials`、アトラスに入れたテクスチャ数 `atlasTextures` と 1 枚の大きさ
-`atlasTileSize`、境界で固定した頂点数 `lockedBorderVertices`、メインスレッドでの結合の準備時間 `mergeTimeMs`、
-`buildTimeMs` など。
+```ts
+interface BuildHlodStats {
+  meshes: number; // 見つかったメッシュ数
+  hlodMeshes: number; // 階層に配置したメッシュ数
+  skipped: Record<SkipReason, number>; // skinned, instanced, batched, morph, invisible, unsupported
+  nodes: number;
+  leaves: number;
+  depth: number;
+  originalTriangles: number;
+  depths: { triangles: number; drawCalls: { baked: number; atlas: number; textured: number } }[]; // 深さ別、0 = ルート
+  lockedBorderVertices: number; // ノードの継ぎ目で固定した頂点数
+  bake: { materials: number; texturedMaterials: number; textureLimitedNodes: number };
+  atlas: { textures: number; tileSize: number }; // アトラスなしは 0
+  mergeTimeMs: number; // メインスレッドでの結合の準備時間（ms）
+  buildTimeMs: number;
+}
+```
+
+`depths[d].drawCalls` は、シーン全体を深さ `d` の proxy で描いたときの draw call 数です。`baked` は焼き込み版、
+`atlas` はアトラス版、`textured` はマテリアルごとのテクスチャ版で数えます（その版がないノードはテクスチャ版）。
 
 ## 焼き込みできるマテリアル
 

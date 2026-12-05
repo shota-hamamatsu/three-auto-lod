@@ -35,6 +35,30 @@ describe('AutoLod', () => {
     expect(createLod().levelErrors).toEqual([0, 0.01, 0.1]);
   });
 
+  it('stores level errors added out of order by their position', () => {
+    const lod = new AutoLod()
+      .addErrorLevel(new Mesh(), 0)
+      .addErrorLevel(new Mesh(), 0.1)
+      .addErrorLevel(new Mesh(), 0.01);
+    expect(lod.levelErrors).toEqual([0, 0.01, 0.1]);
+  });
+
+  it('uses default thresholds and hysteresis before updateLodThresholds', () => {
+    const lod = createLod();
+    const k = distanceFactor({ fov: 50, viewportHeight: 1080, pixelError: 2 });
+    expect(lod.levels.map((l) => l.distance)).toEqual([0, 0.01 * k, 0.1 * k]);
+    expect(lod.levels.map((l) => l.hysteresis)).toEqual([0.1, 0.1, 0.1]);
+  });
+
+  it('defaults pixelError to 2 in updateLodThresholds', () => {
+    const camera = new PerspectiveCamera(60);
+    const a = createLod();
+    const b = createLod();
+    updateLodThresholds(a, camera, 800);
+    updateLodThresholds(b, camera, 800, 2);
+    expect(a.levels.map((l) => l.distance)).toEqual(b.levels.map((l) => l.distance));
+  });
+
   it('derives distances from errors and world scale', () => {
     const lod = createLod();
     lod.scale.setScalar(2);

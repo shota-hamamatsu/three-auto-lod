@@ -9,7 +9,7 @@ import {
   SRGBColorSpace,
 } from 'three';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { buildHlod, type HlodBuildResult } from '../../src/hlod/buildHlod.js';
+import { buildHlod, type BuildHlodResult } from '../../src/hlod/buildHlod.js';
 import { exportHlod, importHlod, importTuning } from '../../src/hlod/hlodData.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
@@ -56,7 +56,7 @@ function createCity(): Group {
   return root;
 }
 
-async function build(root: Group, signal?: AbortSignal): Promise<HlodBuildResult> {
+async function build(root: Group, signal?: AbortSignal): Promise<BuildHlodResult> {
   const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
   try {
     return await buildHlod(root, { pool, maxMeshesPerLeaf: 4, ...(signal && { signal }) });

@@ -27,7 +27,7 @@ import {
   SimplifyWorkerPool,
   type FadeShaderCompiler,
   type Hlod,
-  type HlodBuildStats,
+  type BuildHlodStats,
 } from '../../src/index.js';
 import { clearData, loadData, saveData } from '../shared/dataCache.js';
 import { createGltfLoader } from '../shared/gltfLoader.js';
@@ -132,7 +132,7 @@ let buildMode = '';
 /** Aborts the build in progress when a newer one starts. */
 let buildAbort: AbortController | null = null;
 let hlod: Hlod | null = null;
-let buildStats: HlodBuildStats | null = null;
+let buildStats: BuildHlodStats | null = null;
 let buildGeneration = 0;
 let status = '';
 
@@ -383,16 +383,16 @@ function updateHud(): void {
     const s = buildStats;
     const fmt = (n: number): string => n.toLocaleString();
     lines.push(
-      `meshes: ${fmt(s.meshes)} (skipped ${s.skippedMeshes})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
+      `meshes: ${fmt(s.hlodMeshes)} (skipped ${fmt(s.meshes - s.hlodMeshes)})  nodes: ${s.nodes}  leaves: ${s.leaves}  depth: ${s.depth}`,
       `build: ${(s.buildTimeMs / 1000).toFixed(2)} s ${buildMode}  (merge prep on main: ${s.mergeTimeMs.toFixed(0)} ms, locked border vertices: ${fmt(s.lockedBorderVertices)})`,
       `main thread blocked: longest ${blocking.longestTaskMs.toFixed(0)} ms, total ${blocking.totalMs.toFixed(0)} ms`,
       fadeCompileText(),
-      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.meshes)} draw calls  (baked materials: ${s.bakedMaterials}, textured: ${s.bakedTexturedMaterials}, texture-limited nodes: ${s.textureLimitedNodes})`,
-      `texture atlas: ${s.atlasTextures ? `${s.atlasTextures} maps, ${s.atlasTileSize}² tiles` : 'none'}`,
+      `original: ${fmt(s.originalTriangles)} tris, ${fmt(s.hlodMeshes)} draw calls  (baked materials: ${s.bake.materials}, textured: ${s.bake.texturedMaterials}, texture-limited nodes: ${s.bake.textureLimitedNodes})`,
+      `texture atlas: ${s.atlas.textures ? `${s.atlas.textures} maps, ${s.atlas.tileSize}² tiles` : 'none'}`,
       'proxies per depth (whole scene)   calls: baked / atlas / textured',
-      ...s.trianglesPerDepth.map(
-        (t, d) =>
-          `  d${String(d).padEnd(2)} ${fmt(t).padStart(10)} tris  ${String(s.drawCallsPerDepth[d] ?? 0).padStart(5)} / ${String(s.atlasDrawCallsPerDepth[d] ?? 0).padStart(5)} / ${String(s.texturedDrawCallsPerDepth[d] ?? 0).padStart(5)}`,
+      ...s.depths.map(
+        ({ triangles, drawCalls }, d) =>
+          `  d${String(d).padEnd(2)} ${fmt(triangles).padStart(10)} tris  ${String(drawCalls.baked).padStart(5)} / ${String(drawCalls.atlas).padStart(5)} / ${String(drawCalls.textured).padStart(5)}`,
       ),
       '',
     );
@@ -401,11 +401,11 @@ function updateHud(): void {
     lines.push(
       `rendered: ${fmt(info.triangles)} tris, ${info.calls ?? info.drawCalls ?? 0} calls  (${webgpu ? 'WebGPU' : 'WebGL'})`,
       `selected: ${sel.originals} originals, proxies ${
-        sel.proxiesPerDepth
-          .map((c, d) => (c ? `d${d}=${c}` : ''))
+        sel.depths
+          .map((c, d) => (c.proxies ? `d${d}=${c.proxies}` : ''))
           .filter(Boolean)
           .join(' ') || '-'
-      } (baked ${sel.bakedProxies}, atlas ${sel.atlasProxies}), culled nodes ${sel.culledNodes}, fading ${sel.fading}`,
+      } (baked ${sel.depths.reduce((n, c) => n + c.baked, 0)}, atlas ${sel.depths.reduce((n, c) => n + c.atlas, 0)}), culled nodes ${sel.culledNodes}, fading ${sel.fading}`,
     );
   }
   // Collapsed: only the status and what is drawn now.
