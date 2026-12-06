@@ -1,3 +1,11 @@
+---
+paths:
+  - 'src/**'
+  - 'examples/**'
+  - 'docs/**'
+  - 'README.md'
+---
+
 # ドキュメントサイトの更新
 
 仕様変更・機能追加・挙動の変わるバグ修正をしたときは、同じ作業の中でドキュメントサイト（`docs/`, VitePress,
@@ -15,8 +23,8 @@ GitHub Pages で公開）も更新する。コードだけ変えてドキュメ�
 | examples の GUI・表示項目の変更               | `docs/examples.md`                                                  |
 | 新しいページを足した                          | `docs/.vitepress/config.mts` の両言語の `sidebar`（必要なら `nav`） |
 
-- docs は利用者向けの説明、`.claude/rules/*.md` は開発者向けの実装メモ（three.js の落とし穴・経緯・計測の方法）、
-  CLAUDE.md は毎回読む入口。実装上の注意は rules に、利用者に関係することは docs に書き、CLAUDE.md は増やさない。
+- docs は利用者向けの説明、`.claude/rules/*.md` は開発者向けの短い実装メモ（守ること・計測の方法）、
+  `.claude/notes/*.md` は経緯と数値、CLAUDE.md は毎回読む入口。利用者に関係することは docs に書き、CLAUDE.md は増やさない。
 - 新しい用語を導入したら `docs/glossary.md` と `docs/ja/glossary.md` に足す。
 - ドキュメントは英語（`docs/`, サイトの既定）と日本語（`docs/ja/`）の 2 言語。**どちらか一方だけを更新しない**。
   ページは同じパスで対になる（`docs/guide/hlod.md` ↔ `docs/ja/guide/hlod.md`）。ページを足したら両方に作り、
