@@ -37,7 +37,7 @@ paths:
   WebGPURenderer（実 WebGPU バックエンド、`enableWebGPU`）を確認した: `buildLodAsync`（Mesh / InstancedMesh /
   BatchedMesh、Worker）・`buildHlod`（影・アトラス）・フェード・`exportLod` / `importLod` / `exportHlod` /
   `importHlod`（Worker）でエラーなし。Worker のチャンクに three は入らない。確認用の型チェック（`skipLibCheck: false`、
-  `exactOptionalPropertyTypes`）もパッケージの .d.ts で通った。プログラム数の漏れは下の cross-fade.md「経緯」。
+  `exactOptionalPropertyTypes`）もパッケージの .d.ts で通った。プログラム数の漏れは `.claude/notes/cross-fade.md`。
   確認用のページは `run(renderer, renderFrame)` で LoD → HLOD を順に行い、`fadeClock.now` を差し替えて時刻を進め、
   結果を `window.report` に置く形にすると、ブラウザペインが隠れていても読める。
   scratchpad のパスが 8.3 短縮名（`~1`）だと
