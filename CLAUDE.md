@@ -40,8 +40,9 @@ LoD（Level of Detail）を自動生成し、表示するためのオブジェ�
 | 制限事項                             | `docs/limitations.md`                                                               |
 | 実装上の注意・three.js の落とし穴    | `.claude/rules/*.md`（frontmatter の `paths` に合うファイルを読むと自動で読まれる） |
 | 経緯・計測値（なぜそうなっているか） | `.claude/notes/*.md`（自動では読まれない。挙動を変える前に該当節を読む）            |
+| 計測・図の作成・リリースの手順       | `.claude/skills/`（`/measure`、`/docs-figures`、`/verify-package`、`/release`）     |
 
-実装上の注意は該当する `.claude/rules/*.md` に「守ること + 理由 1 行」で、経緯と数値は `.claude/notes/` に書く
+実装上の注意は該当する `.claude/rules/*.md` に「守ること + 理由 1 行」で、経緯と数値は `.claude/notes/`、繰り返す手順は `.claude/skills/` に書く
 （rules は読むたびにコンテキストに入るので短く保つ。CLAUDE.md も増やさない）。
 利用者にも関係すること（仕様・計測結果・制限）は `docs/` に書く。
 
@@ -87,7 +88,7 @@ dist/ dist-examples/ docs/.vitepress/{dist,cache}/  ビルド成果物（git 管
 
 - Vitest。`test/**/*.test.ts` が対象。実行環境は `node` で **WebGL / WebGPU は使えない**。
   テストはジオメトリ操作・選択ロジックなどレンダラ非依存の部分に書き、描画の確認は examples で行う
-  （方法は `.claude/rules/examples.md`）。
+  （方法は skill `/measure`）。
 - テストから本体は `../../src/...js` のように相対パスで import する（内部モジュールも直接 import してよい）。
 - 新しい機能・バグ修正にはテストを追加する。
 

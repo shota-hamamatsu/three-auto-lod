@@ -1,16 +1,16 @@
 ---
 paths:
   - 'src/render/**'
-  - 'src/lod/AutoLod.ts'
-  - 'src/hlod/Hlod.ts'
+  - 'src/webgpu.ts'
   - 'test/render/**'
+  - 'test/webgpu.test.ts'
 ---
 
 # クロスフェードの実装メモ
 
 仕組みは `docs/logic/cross-fade.md`。ここには three.js の内部挙動に起因する守ること（と理由 1 行）だけを書く。
 **経緯・確認結果・計測値は `.claude/notes/cross-fade.md`**（挙動を変える前に該当節を読む）。
-変更したら必ずブラウザで、プログラム数とフェード中の画素を確認する（方法は `.claude/rules/examples.md` の「計測の方法」）。
+変更したら必ずブラウザで、プログラム数とフェード中の画素を確認する（方法は skill `/measure`）。
 
 ## FadeController / FadeMaterials
 
@@ -51,6 +51,7 @@ paths:
 - `enableWebGPUFade` は `cache.setNodeFade(applier)`。元の maskNode は WeakMap に覚えて `and` する（2 回呼んでも重ならない）。
   シャドウ用クローンには付けない。`NodeFadeApplier` は `(clone, spec, source)`（HLOD のアトラスを付け直すため）。
 - `precompileFade` は `renderer.isWebGPURenderer` なら影のステージングをしない。
+- `src/webgpu.ts` は HLOD のアトラスの TSL（`setAtlasNodeApplier`）も持つ。注意は `hlod.md` の「テクスチャアトラス」。
 
 ## 影
 

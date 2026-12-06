@@ -23,7 +23,7 @@ GitHub Pages で公開）も更新する。コードだけ変えてドキュメ�
 | examples の GUI・表示項目の変更               | `docs/examples.md`                                                  |
 | 新しいページを足した                          | `docs/.vitepress/config.mts` の両言語の `sidebar`（必要なら `nav`） |
 
-- docs は利用者向けの説明、`.claude/rules/*.md` は開発者向けの短い実装メモ（守ること・計測の方法）、
+- docs は利用者向けの説明、`.claude/rules/*.md` は開発者向けの短い実装メモ（守ること）、`.claude/skills/` は手順（計測・図・リリース）、
   `.claude/notes/*.md` は経緯と数値、CLAUDE.md は毎回読む入口。利用者に関係することは docs に書き、CLAUDE.md は増やさない。
 - 新しい用語を導入したら `docs/glossary.md` と `docs/ja/glossary.md` に足す。
 - ドキュメントは英語（`docs/`, サイトの既定）と日本語（`docs/ja/`）の 2 言語。**どちらか一方だけを更新しない**。

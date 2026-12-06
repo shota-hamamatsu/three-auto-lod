@@ -1,0 +1,38 @@
+---
+name: verify-package
+description: npm pack した three-auto-lod を別プロジェクトに入れ、Vite / webpack 5・three r170 / r187・WebGL / WebGPU で動くか確認する手順。公開 API（src/index.ts, src/webgpu.ts）・Worker の読み込み・package.json の exports / files を変えたとき、またはリリース前に使う。
+---
+
+# パッケージとしての確認
+
+examples は `src` を直接 import するので、パッケージとしての問題（exports・files・Worker のチャンク・.d.ts）は
+examples では見つからない。公開 API や Worker の読み込み、package.json の exports / files を変えたらこれをやり直す。
+
+## 手順
+
+1. `npm run build` → `npm pack` で tgz を作る。
+2. scratchpad に確認用プロジェクトを作って tgz を入れる。
+   - scratchpad のパスが 8.3 短縮名（`~1`）だと Vite の HTML 出力が失敗するので、**長いパスで cd してから** ビルドする。
+3. 次の組み合わせで確認する:
+   - バンドラ: Vite（dev / build）と webpack 5（Worker を含めて）
+   - three: r170 と r187（`npm install three@0.170.0` / `three@latest`）
+   - レンダラ: WebGLRenderer と WebGPURenderer（実 WebGPU バックエンド、`enableWebGPU`）
+4. 確認する内容:
+   - `buildLodAsync`（Mesh / InstancedMesh / BatchedMesh、Worker）・`buildHlod`（影・アトラス）・フェード・
+     `exportLod` / `importLod` / `exportHlod` / `importHlod`（Worker）でシェーダエラー・例外がない。
+   - フェード中にプログラム数（`renderer.info.programs.length`）が増えない（事前コンパイルが効いている）。
+     最初に一部のレベルだけを描いたシーンで確認する（全レベルが描かれていると漏れが再現しない）。
+   - Worker のチャンクに three が入っていない。
+   - 型: `skipLibCheck: false`・`exactOptionalPropertyTypes` でパッケージの .d.ts が通る。
+   - サブパス `three-auto-lod/worker` を Vite の `?worker` で読める。
+
+## 確認用ページの作り方
+
+- `run(renderer, renderFrame)` で LoD → HLOD を順に行い、`fadeClock.now` を差し替えて時刻を進め、結果を
+  `window.report` に置く。こうするとブラウザペインが隠れていても読める。
+
+## これまでの実施
+
+- 0.1.0: 全組み合わせ（Vite dev / build・webpack 5 × r170 / r187）。
+- 0.2.0: Vite build（Worker 含む）で WebGL / WebGPU（影・アトラス）を r170 / r187。webpack はやり直していない。
+- 0.3（PR #16 の後）: Vite（dev / build）と webpack 5 × r170 / r187 × WebGL / WebGPU で上の内容すべて。

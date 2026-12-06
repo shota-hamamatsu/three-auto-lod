@@ -7,7 +7,8 @@ paths:
 
 # HLOD の実装メモ
 
-仕組みは `docs/logic/hlod.md` / `docs/logic/saved-data.md`、フェードは `cross-fade.md`。
+仕組みは `docs/logic/hlod.md`。保存データ（hlodData.ts）は `saved-data.md`。フェード（`Hlod.update` の切り替え）を
+変えるときは `src/render/` を読む（`cross-fade.md` が読み込まれる）。
 ここには守ること（と理由 1 行）だけを書く。**経緯と計測値は `.claude/notes/hlod.md`**（挙動を変える前に該当節を読む）。
 
 流れ: `buildHlod(root, { pool })` → 毎フレーム `hlod.update(camera, viewportHeight, timeSeconds)` → render。
@@ -27,7 +28,8 @@ paths:
 - 誤差予算は `maxError` で渡す（比率だけだと `Prune` が物体を丸ごと消す）。三角形があったのに結果が空なら proxy を
   作らず `lost`（誤差は子の最大）。子が `lost` なら親も `lost`（結合すると穴）。保存データでは proxy が null のノード。
 - 元メッシュは `cloneOriginal`（`new Mesh(geometry, material).copy(source)`。サブクラスは `clone()`）で、
-  `originalIndices` を設定する（保存データの対応付け）。対象外は `collectItems` の `skipReasonOf`。ライト等は持ち越さない。
+  `originalIndices` を設定する（保存データの対応付け）。**`collectItems` / 分割 / `applyBakeLayouts` の順序を変えたら
+  保存データの `FORMAT_VERSION` を上げる**。対象外は `collectItems` の `skipReasonOf`。ライト等は持ち越さない。
 - proxy の影フラグは `applyShadowFlags`（下の元メッシュのどれかが持てば true）。
 - `readLinearTexture`: sRGB は最大 512 px で読み、画素ごとに linear にしてから box 縮小（canvas の縮小は sRGB のまま
   平均して暗くなる）。linear は 256 px で直接。解析結果はテクスチャごとにキャッシュ。
@@ -55,25 +57,9 @@ paths:
   ノードのビルド結果を共有する** ので `customProgramCacheKey` にアトラスのテクスチャの uuid を入れる。
   TSL では `attribute(ATLAS_TILE, 'uvec4')` を vec4 にする。
 
-## 保存データ（hlodData.ts, src/io/）
-
-- **`collectItems` / 分割 / `applyBakeLayouts` の順序を変えたら `FORMAT_VERSION` を上げる**。
-- 照合はメッシュ数と各メッシュの三角形数。読み込み後、球は箱から求め、影のフラグは `applyShadowFlags` でやり直す。マテリアルは入力メッシュの初出順の番号か焼き込みマテリアル。
-- 統計は `buildCounts`（WeakMap）。保存データ内の名前は旧名（`bakedMaterials` など）のまま。
-- 位置・UV の格子は **0 基準**（proxy ごとの範囲基準だと境界で一致させた位置が別の値に丸まる）。読んだステップは
-  `readGrids`（WeakMap）に覚えて再保存で使う（読み直して保存し直すとバイト一致。テストあり）。
-- index buffer コーデックは三角形の頂点を回転するので、`rotationSafe`（`atlasTile` が三角形内で一様）な proxy だけ。
-- 展開は `src/io/decodeCore.ts`（three を import しない）。読み込み中は `reader.get(ref, true)` で使い回すバッファへ。
-- Worker での展開（`decodeInWorkers`）:
-  - チャンクは `reader.buffer.slice` のコピー（利用者の `data` を detach しない）。
-  - `take(node)` は `waiting` / `queued` なら取り戻して（queued は abort）メインで展開し、`running` のときだけ待つ
-    （busy な Worker を待たない）。`take` は reject しない（失敗チャンクはメインで展開）。
-  - 送るのは `poolBusy()` でないときだけ。**取り戻しただけでは送信を止めない**。`take` のたびに `pump`。
-  - 中断の signal のリスナーは全ジョブで 1 つ。
-  - 同時に送るのは `pool.size × importTuning.chunksPerWorker` まで。`pool` なしは `importTuning.minWorkerBytes` 以上で一時プール。
-
 ## 実行時（Hlod.ts）
 
+- 選択を省いたフレームも `fader.idle(time)` で時計だけ進める（`FadeController`）。
 - proxy（3 種）の `raycast` は no-op。元メッシュだけ当てる（非表示でも Raycaster は当てる）。
 - 選択の省略（`sameView`）: 選択に効く状態を足したら比較にも足す。
 - `originalsGroup` / `proxiesGroup` は `StaticGroup`: 自分のワールド行列が前回と同じで子の追加もなければ子を更新しない
