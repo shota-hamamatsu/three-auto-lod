@@ -1,9 +1,9 @@
 ---
 paths:
   - 'src/render/**'
-  - 'src/lod/AutoLod.ts'
-  - 'src/hlod/Hlod.ts'
+  - 'src/webgpu.ts'
   - 'test/render/**'
+  - 'test/webgpu.test.ts'
 ---
 
 # クロスフェードの実装メモ
@@ -51,6 +51,7 @@ paths:
 - `enableWebGPUFade` は `cache.setNodeFade(applier)`。元の maskNode は WeakMap に覚えて `and` する（2 回呼んでも重ならない）。
   シャドウ用クローンには付けない。`NodeFadeApplier` は `(clone, spec, source)`（HLOD のアトラスを付け直すため）。
 - `precompileFade` は `renderer.isWebGPURenderer` なら影のステージングをしない。
+- `src/webgpu.ts` は HLOD のアトラスの TSL（`setAtlasNodeApplier`）も持つ。注意は `hlod.md` の「テクスチャアトラス」。
 
 ## 影
 

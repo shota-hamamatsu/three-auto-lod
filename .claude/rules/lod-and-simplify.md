@@ -11,7 +11,8 @@ paths:
 
 # 簡略化・Worker・メッシュ LoD の実装メモ
 
-仕組みは `docs/logic/simplification.md` / `screen-space-error.md` / `saved-data.md`、フェードは `cross-fade.md`。
+仕組みは `docs/logic/simplification.md` / `screen-space-error.md`。保存データ（lodData.ts）は `saved-data.md`。
+フェード（`AutoLod.update` の切り替え）を変えるときは `src/render/` を読む（`cross-fade.md` が読み込まれる）。
 three 非依存のファイル・Worker の方針・同期版との一致は CLAUDE.md の前提。ここには守ること（と理由 1 行）だけを書く。
 **経緯と計測値は `.claude/notes/lod-and-simplify.md`**（挙動を変える前に該当節を読む）。
 
@@ -38,7 +39,7 @@ three 非依存のファイル・Worker の方針・同期版との一致は CLA
     `AutoLod.raycast` がレベル 0 だけを当てる。`raycast` で `false` を返して再帰を止める方式は使わない
     （レベル以外の子に当たらなくなる）。
 - `buildLod`: 同期版と Worker 版は `createPlan` / `applyPlan` を共有し、準備と簡略化の実行場所だけが違う。
-  同じジオメトリは 1 回だけ簡略化。大きいジオメトリから投入する。スキップ理由は `stats.skipped`。
+  **`createPlan` の対象判定や走査順を変えたら保存データの `FORMAT_VERSION` を上げる**。同じジオメトリは 1 回だけ簡略化。大きいジオメトリから投入する。スキップ理由は `stats.skipped`。
 - `InstancedLod`:
   - `isLOD = true` の duck typing でレンダラに `update(camera)` を呼ばせる（`THREE.LOD` は継承しない）。
   - 行列・色の正は `source`（シーンに入れない）。`instanceMatrix.version` / `instanceColor.version` / `count` の変化で
@@ -54,13 +55,6 @@ three 非依存のファイル・Worker の方針・同期版との一致は CLA
     元のジオメトリを同じ順で先に足して ID を揃え、インスタンスは `_instanceInfo` を辿って addInstance、削除済みは
     追加後に deleteInstance。`_instanceInfo` / `_geometryInfo` は private だが r170 / r187 にある。
   - レベルが変わったものだけ `setGeometryIdAt`。`owners` 表で元の ID で足したインスタンスにも対応。フェードしない。
-
-## 保存データ（lodData.ts, src/io/）
-
-- `exportLod` は `lodRecords`（WeakMap）から書く。`importLod` は保存した `ratios` / `minTriangles` で `createPlan` し直して
-  照合する。**`createPlan` の対象判定や走査順を変えたら `FORMAT_VERSION` を上げる**。
-- 溶接したジオメトリは溶接後の属性も保存する。`levelGeometry` がビルドと読み込みの共通部分。
-- 読み込んだ配列はデータの buffer の view（コピーしない）。
 
 ## 中断（AbortSignal）
 
