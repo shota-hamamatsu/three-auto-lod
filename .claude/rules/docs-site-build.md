@@ -38,21 +38,9 @@ paths:
 
 ## 画像
 
+図・スクリーンショット・GIF を作る手順は skill `/docs-figures`。
+
 - 画像は `docs/public/images/` に置き、Markdown から `/images/x.svg` で参照する（base は自動で付く。生 HTML では `withBase`）。
-  画像の直後の段落を `_..._` だけにするとキャプションの見た目になる（`docs/.vitepress/theme/custom.css`）。
-  ドット絵のように拡大して見せたい画像は `{.pixelated}` を付ける。
-- 図は手書きの SVG。ダークモードでも読めるよう、背景（`#f8fafc` の角丸矩形）を SVG 自身に持たせる。
+- 文字を含む図は `x.svg`（日本語）と `x.en.svg`（英語）の対。英語ページ（`docs/`）は `.en.svg` を参照し、直すときは両方を直す。
 - SVG は XML なので、文字の `<` / `&` は `&lt;` / `&amp;` にする（しないと画像全体が表示されない）。
-- 文字を含む図は言語ごとに持つ: `x.svg`（日本語）と `x.en.svg`（英語）。英語ページ（`docs/`）は `.en.svg` を参照する。
-  図を直したら両方を直し、英語は文字が長くなるのではみ出していないか表示で確認する。
-  スクリーンショットは文字を写さないので共通。
-- `dither.svg` / `dither.en.svg` はシェーダと同じノイズ式から `node scripts/make-dither-figure.js` で生成する。手で編集しない。
-- スクリーンショットは examples を 800×480 のビューポートで開き、lil-gui・HUD・stats を隠して撮る（JPEG）。
-  バックグラウンドのタブは描画が間引かれるので、決まったフレームが要るときは
-  `renderer.setAnimationLoop(null)` にして `hlod.update` を明示的な時刻で呼んでから描く。
-  レベルの色分けはビューアの「色分け」表示を使う。
-- README 冒頭の `lod-levels.gif` は glTF ビューア（3x3、色分け）を 800×480 で、`renderer.setAnimationLoop(null)`・
-  `lib.fadeClock.now` を仮想時刻に差し替えてカメラを遠景 → 近景 → 遠景と動かし、毎フレーム `toDataURL` の PNG を
-  ローカルの小さな HTTP サーバへ POST して保存、ffmpeg（palettegen / paletteuse、560px、15fps、32 色）で作った。
-  サンプルは簡略化の誤差が小さく、既定の pixel error 2 ではほぼ全体が最も粗いレベルになるので、`updateLodThresholds`
-  で 0.04 にしてある。POST の body に `type` 付きの Blob を渡すと CORS のプリフライトで失敗する。
+- `dither.svg` / `dither.en.svg` は `node scripts/make-dither-figure.js` の生成物。手で編集しない。
