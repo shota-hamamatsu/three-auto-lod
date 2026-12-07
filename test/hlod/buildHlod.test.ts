@@ -20,6 +20,7 @@ import type { HlodNode } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
+import { proxyOf } from '../helpers/hlodProxy.js';
 
 const materials = [
   new MeshBasicMaterial({ color: 'red' }),
@@ -62,7 +63,7 @@ describe('buildHlod', () => {
     expect(stats.leaves).toBe(16);
     expect(stats.nodes).toBe(31);
     expect(stats.depth).toBe(4);
-    expect(hlod.nodes.every((n) => n.proxy !== null)).toBe(true);
+    expect(hlod.nodes.every((n) => proxyOf(n) !== null)).toBe(true);
     expect(hlod.originalsGroup.children).toHaveLength(64);
   });
 
@@ -123,8 +124,8 @@ describe('buildHlod', () => {
       baked.stats.depths.at(-1)!.drawCalls.baked,
     );
     // Untextured materials are already in one group of the proxy: no separate baked variant.
-    expect(baked.hlod.root.bakedProxy).toBeNull();
-    const proxy = baked.hlod.root.proxy!;
+    expect(proxyOf(baked.hlod.root, 'baked')).toBeNull();
+    const proxy = proxyOf(baked.hlod.root)!;
     expect(proxy.geometry.groups).toHaveLength(1);
     expect(proxy.geometry.getAttribute('color')).toBeDefined();
     const bakedMaterial = baked.hlod.materials[
@@ -162,17 +163,18 @@ describe('buildHlod', () => {
       }
     }
     const { hlod, stats } = await build(root);
-    const lost = hlod.nodes.filter((n) => n.proxy === null);
+    const lost = hlod.nodes.filter((n) => n.proxies.length === 0);
     expect(lost).toContain(hlod.root);
     // Every proxy that exists has triangles (an empty one would make its content vanish).
     for (const node of hlod.nodes) {
-      if (node.proxy) expect(node.proxy.geometry.getIndex()!.count).toBeGreaterThan(0);
+      for (const { mesh } of node.proxies)
+        expect(mesh.geometry.getIndex()!.count).toBeGreaterThan(0);
     }
     // A node without a proxy has none above it either (its parent would have a hole).
     const parentOf = new Map(hlod.nodes.flatMap((n) => n.children.map((c) => [c, n])));
     for (const node of lost) {
       const parent = parentOf.get(node);
-      if (parent) expect(parent.proxy).toBeNull();
+      if (parent) expect(proxyOf(parent)).toBeNull();
     }
     expect(stats.depths[0]!.triangles).toBe(0);
     // From far away the deepest proxies that exist are drawn instead of nothing.
@@ -264,7 +266,7 @@ describe('Hlod.update', () => {
 
   /** No node may show its proxy while something below it is visible too. */
   const expectExclusive = (node: HlodNode, ancestorShown = false): void => {
-    const shown = node.proxy?.visible === true;
+    const shown = proxyOf(node)?.visible === true;
     if (ancestorShown) {
       expect(shown).toBe(false);
       for (const mesh of node.originals) expect(mesh.visible).toBe(false);
@@ -278,7 +280,7 @@ describe('Hlod.update', () => {
     hlod.update(camera, 800);
     expect(hlod.selection.depths.map((d) => d.proxies)).toEqual([1]);
     expect(hlod.selection.originals).toBe(0);
-    expect(hlod.root.proxy!.visible).toBe(true);
+    expect(proxyOf(hlod.root)!.visible).toBe(true);
   });
 
   it('refines near the camera and stays exclusive', async () => {
@@ -375,7 +377,7 @@ describe('buildHlod borders and proxy storage', () => {
   }
 
   function proxyPositions(node: HlodNode): Set<string> {
-    const position = (node.proxy as Mesh).geometry.getAttribute('position');
+    const position = (proxyOf(node) as Mesh).geometry.getAttribute('position');
     const set = new Set<string>();
     for (let v = 0; v < position.count; v++) {
       set.add(key(position.getX(v), position.getY(v), position.getZ(v)));
@@ -412,7 +414,7 @@ describe('buildHlod borders and proxy storage', () => {
 
   it('stores proxy normals and colors as 8-bit integers', async () => {
     const { hlod } = await buildTerrain(true);
-    const geometry = (hlod.root.proxy as Mesh).geometry;
+    const geometry = (proxyOf(hlod.root) as Mesh).geometry;
     const normal = geometry.getAttribute('normal');
     const color = geometry.getAttribute('color');
     expect(normal.array).toBeInstanceOf(Int8Array);
@@ -423,6 +425,6 @@ describe('buildHlod borders and proxy storage', () => {
   });
 
   function countTriangles(node: HlodNode): number {
-    return ((node.proxy as Mesh).geometry.getIndex()?.count ?? 0) / 3;
+    return ((proxyOf(node) as Mesh).geometry.getIndex()?.count ?? 0) / 3;
   }
 });

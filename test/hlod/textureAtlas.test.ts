@@ -23,6 +23,7 @@ import { distanceFactor } from '../../src/lod/AutoLod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
+import { proxyOf, errorOf } from '../helpers/hlodProxy.js';
 
 /** A size x size checkerboard of `cell`-texel squares. */
 function checker(size: number, color = 255, cell = 1): DataTexture {
@@ -134,13 +135,28 @@ describe('buildHlod with a texture atlas', () => {
     const node = hlod.root;
     expect(stats.atlas.textures).toBe(2);
     expect(stats.atlas.tileSize).toBe(64);
-    expect(node.proxy?.geometry.groups).toHaveLength(3); // plain (vertex colors) + 2 maps
-    expect(node.atlasProxy?.geometry.groups).toHaveLength(1);
-    expect(node.bakedProxy?.geometry.groups).toHaveLength(1);
+    expect(proxyOf(node)?.geometry.groups).toHaveLength(3); // plain (vertex colors) + 2 maps
+    expect(proxyOf(node, 'atlas')?.geometry.groups).toHaveLength(1);
+    expect(proxyOf(node, 'baked')?.geometry.groups).toHaveLength(1);
     expect(stats.depths.map((s) => s.drawCalls.atlas)).toEqual([1]);
-    expect(node.atlasProxy?.geometry.getAttribute('atlasTile')).toBeDefined();
+    expect(proxyOf(node, 'atlas')?.geometry.getAttribute('atlasTile')).toBeDefined();
     // Shares the buffers of the textured proxy.
-    expect(node.atlasProxy?.geometry.getIndex()).toBe(node.proxy?.geometry.getIndex());
+    expect(proxyOf(node, 'atlas')?.geometry.getIndex()).toBe(proxyOf(node)?.geometry.getIndex());
+  });
+
+  it('gives every variant (atlas included) the shadow flags of the originals', async () => {
+    const root = createScene();
+    root.traverse((object) => {
+      object.castShadow = true;
+      object.receiveShadow = true;
+    });
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
+    const { hlod } = await buildHlod(root, { pool, maxMeshesPerLeaf: 6, atlasTileSize: 64 });
+    pool.dispose();
+    expect(hlod.root.proxies.map((p) => p.kind)).toEqual(['baked', 'atlas', 'textured']);
+    for (const { mesh } of hlod.root.proxies) {
+      expect([mesh.castShadow, mesh.receiveShadow]).toEqual([true, true]);
+    }
   });
 
   it('keeps the atlas tiles when proxies are merged again', async () => {
@@ -152,7 +168,7 @@ describe('buildHlod with a texture atlas', () => {
     });
     pool.dispose();
     expect(hlod.root.children.length).toBeGreaterThan(0);
-    const tiles = hlod.root.proxy?.geometry.getAttribute('atlasTile');
+    const tiles = proxyOf(hlod.root)?.geometry.getAttribute('atlasTile');
     const textured = Array.from({ length: tiles?.count ?? 0 }, (_, v) => tiles?.getW(v));
     expect(textured.filter((w) => w === 1).length).toBeGreaterThan(0);
   });
@@ -160,17 +176,16 @@ describe('buildHlod with a texture atlas', () => {
   it('orders the errors: textured <= atlas (tile texels) <= baked (average)', async () => {
     const { hlod } = await build(true);
     const node = hlod.root;
-    expect(node.atlasTextureError).toBeGreaterThan(0);
-    expect(node.atlasError).toBeGreaterThanOrEqual(node.error);
-    expect(node.atlasError).toBeLessThan(node.bakedError);
+    expect(errorOf(node, 'atlas')).toBeGreaterThanOrEqual(node.error);
+    expect(errorOf(node, 'atlas')).toBeLessThan(errorOf(node, 'baked'));
   });
 
   it('selects the atlas variant between the baked and the textured one', async () => {
     const { hlod } = await build(true);
     const node = hlod.root;
+    const errors = { textured: 0, atlas: 1, baked: 100 };
     node.error = 0;
-    node.atlasError = 1;
-    node.bakedError = 100;
+    for (const proxy of node.proxies) proxy.error = errors[proxy.kind];
     const camera = new PerspectiveCamera(50, 1, 0.01, 1e7);
     const k = distanceFactor({ fov: 50, viewportHeight: 800, pixelError: hlod.pixelError });
     let time = 0;
@@ -191,7 +206,7 @@ describe('buildHlod with a texture atlas', () => {
   it('can be turned off', async () => {
     const { hlod, stats } = await build(false);
     expect(stats.atlas.textures).toBe(0);
-    expect(hlod.root.atlasProxy).toBeNull();
+    expect(proxyOf(hlod.root, 'atlas')).toBeNull();
     expect(hlod.materials.some((m) => m.name === 'hlod-atlas')).toBe(false);
   });
 });

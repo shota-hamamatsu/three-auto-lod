@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `HlodNode` holds its proxy variants in one array, `proxies: HlodProxy[]`
+  (`{ kind: 'baked' | 'atlas' | 'textured', mesh, error }`, fewest draw calls first; empty for a node without a
+  proxy), instead of `proxy` / `bakedProxy` / `atlasProxy`, `bakedError` / `atlasError` and `textureError` /
+  `atlasTextureError`. `HlodNode.error` is still the geometric error. The saved data format is unchanged.
+- Fix: the atlas variant of an HLOD proxy did not cast or receive shadows (its shadow flags were never set), so
+  shadows disappeared where it was shown.
+
 ## 0.3.0
 
 See [Migrating to 0.3](docs/guide/migration.md) for the breaking changes, with before / after code.

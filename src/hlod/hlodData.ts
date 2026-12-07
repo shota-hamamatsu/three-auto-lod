@@ -25,9 +25,10 @@ import {
   hlodAtlases,
   hlodStats,
   originalIndices,
+  proxyVariants,
   type BuildHlodResult,
 } from './buildHlod.js';
-import { Hlod, type HlodNode } from './Hlod.js';
+import { Hlod, texturedProxy, type HlodNode } from './Hlod.js';
 import {
   createAtlasMaterial,
   createAtlasTexture,
@@ -119,7 +120,9 @@ interface NodeData {
   /** min xyz, max xyz */
   box: number[];
   error: number;
+  /** Not read any more (written as `bakedError` for older readers). */
   textureError: number;
+  /** Error of the baked variant (`error` when there is none). */
   bakedError: number;
   children: number[];
   /** Input meshes of a leaf, by traversal index. */
@@ -133,7 +136,9 @@ interface NodeData {
     /** Groups of the atlas variant (same buffers), if any. */
     atlasGroups?: Groups | null;
   } | null;
+  /** Not read any more (written as `atlasError` for older readers). */
   atlasTextureError?: number;
+  /** Error of the atlas variant (`error` when there is none). */
   atlasError?: number;
 }
 
@@ -187,7 +192,9 @@ export async function exportHlod(
   const nodeIndex = new Map(hlod.nodes.map((n, i) => [n, i]));
   const nodes: NodeData[] = [];
   for (const node of hlod.nodes) {
-    const proxy = node.proxy;
+    const proxy = texturedProxy(node);
+    const baked = node.proxies.find((p) => p.kind === 'baked');
+    const atlased = node.proxies.find((p) => p.kind === 'atlas');
     let proxyData: NodeData['proxy'] = null;
     if (proxy) {
       const index = proxy.geometry.getIndex();
@@ -196,18 +203,18 @@ export async function exportHlod(
         attributes: writeAttributes(writer, proxy.geometry, proxyGrid(node.error)),
         index: writer.add(index.array, rotationSafe(proxy.geometry) ? 'triangles' : 'index'),
         groups: groupsOf(proxy.geometry),
-        bakedGroups: node.bakedProxy ? groupsOf(node.bakedProxy.geometry) : null,
-        atlasGroups: node.atlasProxy ? groupsOf(node.atlasProxy.geometry) : null,
+        bakedGroups: baked ? groupsOf(baked.mesh.geometry) : null,
+        atlasGroups: atlased ? groupsOf(atlased.mesh.geometry) : null,
       };
     }
     nodes.push({
       depth: node.depth,
       box: [...node.box.min.toArray(), ...node.box.max.toArray()],
       error: node.error,
-      textureError: node.textureError,
-      bakedError: node.bakedError,
-      atlasTextureError: node.atlasTextureError,
-      atlasError: node.atlasError,
+      textureError: baked?.error ?? node.error,
+      bakedError: baked?.error ?? node.error,
+      atlasTextureError: atlased?.error ?? node.error,
+      atlasError: atlased?.error ?? node.error,
       children: node.children.map((c) => nodeIndex.get(c) as number),
       items: node.originals.map((m) => originalIndices.get(m) as number),
       proxy: proxyData,
@@ -382,13 +389,7 @@ async function importHlodData(
         box,
         sphere: box.getBoundingSphere(new Sphere()),
         error: n.error,
-        textureError: n.textureError,
-        bakedError: n.bakedError,
-        atlasTextureError: n.atlasTextureError ?? 0,
-        atlasError: n.atlasError ?? n.error,
-        proxy: null,
-        bakedProxy: null,
-        atlasProxy: null,
+        proxies: [],
         children: [],
         originals: n.items.map((i) => {
           const item = items[i];
@@ -416,8 +417,9 @@ async function importHlodData(
         geometry.setAttribute(name, toBufferAttribute(a));
       }
       geometry.setIndex(new BufferAttribute(readIndex(reader, n.proxy.index, decoded), 1));
-      node.proxy = proxyMesh(geometry, n.proxy.groups, node, materials, '');
-      const variant = (groups: Groups, suffix: string): Mesh => {
+      const textured = proxyMesh(geometry, n.proxy.groups, node, materials, '');
+      const variant = (groups: Groups | null | undefined, suffix: string): Mesh | null => {
+        if (!groups) return null;
         const shared = new BufferGeometry();
         for (const [name, attribute] of Object.entries(geometry.attributes)) {
           shared.setAttribute(name, attribute);
@@ -426,8 +428,15 @@ async function importHlodData(
         geometries.push(shared);
         return proxyMesh(shared, groups, node, materials, suffix);
       };
-      if (n.proxy.bakedGroups) node.bakedProxy = variant(n.proxy.bakedGroups, '-baked');
-      if (n.proxy.atlasGroups) node.atlasProxy = variant(n.proxy.atlasGroups, '-atlas');
+      node.proxies = proxyVariants(
+        n.error,
+        textured,
+        {
+          baked: variant(n.proxy.bakedGroups, '-baked'),
+          atlas: variant(n.proxy.atlasGroups, '-atlas'),
+        },
+        { baked: n.bakedError, atlas: n.atlasError ?? n.error },
+      );
       await slice();
     }
 

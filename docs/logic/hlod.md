@@ -79,15 +79,17 @@ In a scene with only bakeable materials, **one proxy = one draw call**.
 Averaging a texture makes patterns such as windows flat up close. So each node has three ways of drawing that
 share the same vertex and index buffers.
 
-| Proxy                | Groups                                                                                        | Error                                        |
-| -------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `bakedProxy` (baked) | Textured materials are baked as their average color too; everything bakeable in 1 group       | `bakedError = max(error, textureError)`      |
-| `atlasProxy` (atlas) | Bakeable materials, including textures in the atlas, in 1 group (other textures in their own) | `atlasError = max(error, atlasTextureError)` |
-| `proxy` (textured)   | Untextured bakeable materials in 1 group; textured and unbakeable ones in their own groups    | `error` (geometric error only)               |
+| `kind`     | Groups                                                                                        | Error                                         |
+| ---------- | --------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `baked`    | Textured materials are baked as their average color too; everything bakeable in 1 group       | `max(error, texture detail error)`            |
+| `atlas`    | Bakeable materials, including textures in the atlas, in 1 group (other textures in their own) | `max(error, detail lost by the atlas' tiles)` |
+| `textured` | Untextured bakeable materials in 1 group; textured and unbakeable ones in their own groups    | `error` (geometric error only)                |
+
+They are `HlodNode.proxies` (`{ kind, mesh, error }`), in this order (fewest draw calls first).
 
 Groups are ordered by kind of material (bakeable untextured → textures in the atlas → other textures →
 unbakeable), so the same buffer can be drawn with any of the three group layouts. Nodes with no textured bakeable
-material have no `bakedProxy`, and nodes with no texture in the atlas have no `atlasProxy`.
+material have no `baked` proxy, and nodes with no texture in the atlas have no `atlas` proxy.
 
 ### Texture atlas
 
@@ -100,7 +102,7 @@ With `textureAtlas` (on by default), the `map`s of the bakeable materials are pa
   from neighboring tiles.
 - The vertex color holds "color × average texture color", so the shader divides the tile value by the tile's average
   (its last mip) before multiplying. This way the atlas proxy uses the same vertex colors as the baked proxy.
-- The atlas error `atlasTextureError` is the size of the detail lost by shrinking: the smaller of one tile texel (1 /
+- The atlas error is the size of the detail lost by shrinking: the smaller of one tile texel (1 /
   `atlasTileSize` in UV) and the texture's detail size (next section), times the UV scale. It is 0 when the original
   texture is no larger than a tile.
 
@@ -121,9 +123,9 @@ The texture detail lost in the baked version is treated as error (`textureDetail
 `hlod.update` walks from the root and, at each node, picks in this order:
 
 1. Outside the frustum → skip the whole node
-2. `bakedError` within tolerance → the baked proxy (1 draw call)
-3. `atlasError` within tolerance → the atlas proxy (one more draw call per texture outside the atlas or unbakeable material)
-4. `error` within tolerance → the textured proxy
+2. The error of the `baked` proxy within tolerance → the baked proxy (1 draw call)
+3. The error of the `atlas` proxy within tolerance → the atlas proxy (one more draw call per texture outside the atlas or unbakeable material)
+4. `error` within tolerance → the `textured` proxy
 5. Otherwise go down to the children (the originals for a leaf)
 
 ![Walking the HLOD tree from the root and stopping at the coarsest representation that is good enough](/images/hlod-selection.en.svg)

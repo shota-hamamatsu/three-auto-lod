@@ -64,5 +64,5 @@ description: examples のビューア（glTF / HLOD）をブラウザで動か�
 
 - HLOD / LoD なしとの画素差（RGB 差 > 30 の画素の割合）。テクスチャの平均色は 8x8 / 16x16 のブロック平均でも比べる。
 - proxy の種類ごとの見た目: `hlod.update` を空の関数に差し替えて止め、`originalsGroup` / `proxiesGroup` の子の `visible` を
-  手で切り替えて（元メッシュ / `proxy` / `atlasProxy` / `bakedProxy`）`readPixels` で比べる。明るさの比（RGB 合計の比）も
+  手で切り替えて（元メッシュ / `node.proxies` の `textured` / `atlas` / `baked`）`readPixels` で比べる。明るさの比（RGB 合計の比）も
   見ると、マテリアルの取り違え（例: metalness）がすぐ分かる。

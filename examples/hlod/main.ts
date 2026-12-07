@@ -280,9 +280,8 @@ function applyMaterials(): void {
   if (!hlod) return;
   for (const node of hlod.nodes) {
     const debug = depthMaterials[node.depth % depthMaterials.length] as Material;
-    for (const proxy of [node.proxy, node.bakedProxy]) {
-      if (proxy)
-        proxy.material = params.colorByDepth ? hlod.materials.map(() => debug) : hlod.materials;
+    for (const { mesh } of node.proxies) {
+      mesh.material = params.colorByDepth ? hlod.materials.map(() => debug) : hlod.materials;
     }
     for (const mesh of node.originals) {
       if (!originalMaterials.has(mesh)) originalMaterials.set(mesh, mesh.material);
