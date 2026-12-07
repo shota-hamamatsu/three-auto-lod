@@ -12,8 +12,9 @@ import type { Color, Material, Object3D, Texture } from 'three';
 import { toBufferAttribute } from '../io/attributes.js';
 import { ATLAS_TILE, transformPoint } from '../simplify/mergeCore.js';
 import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
-import { emptySkipCounts, type SkipReason } from '../utils/skipReason.js';
+import { emptySkipCounts, meshSkipReason, type SkipReason } from '../utils/skipReason.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
+import { copyShadowMaterials } from '../utils/drawState.js';
 import { shareGeometry, type Group } from '../utils/shareGeometry.js';
 import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { PreparedLevels } from '../worker/protocol.js';
@@ -565,6 +566,7 @@ export function cloneOriginal(item: Item, index: number): Mesh {
     source.constructor === Mesh
       ? new Mesh(source.geometry, source.material).copy(source, false)
       : source.clone(false);
+  copyShadowMaterials(source, clone);
   clone.matrixAutoUpdate = false;
   clone.matrix.copy(item.matrix);
   clone.matrixWorldNeedsUpdate = true;
@@ -611,16 +613,10 @@ export function hlodStats(
 }
 
 function skipReasonOf(mesh: Mesh): SkipReason | null {
-  const flags = mesh as Partial<
-    Record<'isSkinnedMesh' | 'isInstancedMesh' | 'isBatchedMesh', boolean>
-  >;
-  if (flags.isSkinnedMesh) return 'skinned';
-  if (flags.isInstancedMesh) return 'instanced';
-  if (flags.isBatchedMesh) return 'batched';
+  const reason = meshSkipReason(mesh);
+  if (reason) return reason;
   if (!mesh.visible) return 'invisible';
-  const geometry = mesh.geometry;
-  if (Object.keys(geometry.morphAttributes).length > 0) return 'morph';
-  return geometry.getAttribute('position') !== undefined ? null : 'unsupported';
+  return mesh.geometry.getAttribute('position') !== undefined ? null : 'unsupported';
 }
 
 /** Median split along the longest axis of the item centers. */

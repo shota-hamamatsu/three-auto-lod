@@ -25,6 +25,8 @@ paths:
   - レイキャスト: `addLevel` でレベルの `raycast` を no-op（元の関数は WeakMap、`removeLevel` で戻す）にし、
     `AutoLod.raycast` がレベル 0 だけを当てる。`raycast` で `false` を返して再帰を止める方式は使わない
     （レベル以外の子に当たらなくなる）。
+- clone（`cloneRoot` / HLOD の `cloneOriginal`）は `copyShadowMaterials` を呼ぶ（three の `Object3D.copy` は
+  `customDepthMaterial` / `customDistanceMaterial` を写さない）。レベルのメッシュには `copyDrawState`。
 - `buildLod`: 同期版と Worker 版は `createPlan` / `applyPlan` を共有し、準備と簡略化の実行場所だけが違う。
   **`createPlan` の対象判定や走査順を変えたら保存データの `FORMAT_VERSION` を上げる**。同じジオメトリは 1 回だけ簡略化。置き換え（`applyPlan`）は全ジョブの完了後に行う（中断しても `inPlace` の入力が変わらないように）。大きいジオメトリから投入する。スキップ理由は `stats.skipped`。
 - `InstancedLod`:

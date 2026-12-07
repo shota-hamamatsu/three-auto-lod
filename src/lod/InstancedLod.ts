@@ -17,6 +17,7 @@ import {
   errorToDistance,
   type ScreenSpaceErrorParams,
 } from './AutoLod.js';
+import { copyDrawState } from '../utils/drawState.js';
 import { shareGeometry } from '../utils/shareGeometry.js';
 import { inShadowPass } from './shadowPass.js';
 
@@ -216,13 +217,7 @@ export class InstancedLod extends Object3D {
     mesh.count = 0;
     mesh.visible = false;
     mesh.name = this.levels.length === 0 ? source.name : `${source.name}_lod${this.levels.length}`;
-    mesh.castShadow = source.castShadow;
-    mesh.receiveShadow = source.receiveShadow;
-    mesh.renderOrder = source.renderOrder;
-    mesh.frustumCulled = source.frustumCulled;
-    mesh.layers.mask = source.layers.mask;
-    mesh.customDepthMaterial = source.customDepthMaterial;
-    mesh.customDistanceMaterial = source.customDistanceMaterial;
+    copyDrawState(source, mesh);
     // Raycasting goes through the source (instance ids of the source).
     mesh.raycast = () => undefined;
     this.add(mesh);

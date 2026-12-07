@@ -14,6 +14,7 @@ import {
   errorToDistance,
   type ScreenSpaceErrorParams,
 } from './AutoLod.js';
+import { copyDrawState } from '../utils/drawState.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** The internals of `BatchedMesh` read here (present in three r170 – r187). */
@@ -224,16 +225,10 @@ export function createBatchedLod(
     source.material,
   );
   mesh.name = source.name;
-  mesh.castShadow = source.castShadow;
-  mesh.receiveShadow = source.receiveShadow;
-  mesh.renderOrder = source.renderOrder;
-  mesh.frustumCulled = source.frustumCulled;
+  copyDrawState(source, mesh);
   mesh.perObjectFrustumCulled = source.perObjectFrustumCulled;
   mesh.sortObjects = source.sortObjects;
   mesh.customSort = source.customSort;
-  mesh.layers.mask = source.layers.mask;
-  mesh.customDepthMaterial = source.customDepthMaterial;
-  mesh.customDistanceMaterial = source.customDistanceMaterial;
 
   // Original geometries first (same ids as in the source), then the levels.
   const ids = parts.map((p) => [mesh.addGeometry(p[0] as BufferGeometry)]);

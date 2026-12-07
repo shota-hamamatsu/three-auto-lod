@@ -13,12 +13,13 @@ import {
   type SimplifyOptions,
 } from '../simplify/simplifyGeometry.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
+import { copyDrawState, copyShadowMaterials } from '../utils/drawState.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { AutoLod, DEFAULT_HYSTERESIS } from './AutoLod.js';
 import type { BatchedLod } from './BatchedLod.js';
 import { createBatchedLod, extractBatchedGeometries } from './BatchedLod.js';
 import { InstancedLod } from './InstancedLod.js';
-import { emptySkipCounts, type SkipReason } from '../utils/skipReason.js';
+import { emptySkipCounts, meshSkipReason, type SkipReason } from '../utils/skipReason.js';
 import { yieldToEventLoop } from '../utils/slicer.js';
 
 /** Options of {@link buildLod} and {@link buildLodAsync}. */
@@ -219,8 +220,9 @@ export async function buildLodAsync(
 }
 
 /**
- * Clones `root` (with skeletons). `BatchedMesh.copy` of three r170 drops the instance colors (it
- * checks the target's color texture instead of the source's), so they are copied here.
+ * Clones `root` (with skeletons). `Object3D.copy` drops the custom shadow materials, and
+ * `BatchedMesh.copy` of three r170 the instance colors (it checks the target's color texture
+ * instead of the source's), so they are copied here.
  */
 function cloneRoot(root: Object3D): Object3D {
   const clone = cloneHierarchy(root);
@@ -229,7 +231,9 @@ function cloneRoot(root: Object3D): Object3D {
   let i = 0;
   clone.traverse((object) => {
     const source = sources[i++];
-    if (!source || !isBatchedMesh(object) || !isBatchedMesh(source)) return;
+    if (!source) return;
+    copyShadowMaterials(source, object);
+    if (!isBatchedMesh(object) || !isBatchedMesh(source)) return;
     const colors = (mesh: BatchedMesh): { image: { data: Float32Array } } | null =>
       (mesh as unknown as { _colorsTexture: { image: { data: Float32Array } } | null })
         ._colorsTexture;
@@ -388,16 +392,9 @@ function checkEligibility(
   minTriangles: number,
   instances: boolean,
 ): SkipReason | null {
-  const flags = mesh as Partial<
-    Record<'isSkinnedMesh' | 'isInstancedMesh' | 'isBatchedMesh', boolean>
-  >;
-  if (flags.isSkinnedMesh) return 'skinned';
-  if (flags.isInstancedMesh && !instances) return 'instanced';
-  if (flags.isBatchedMesh) return 'batched';
-  const geometry = mesh.geometry;
-  if (Object.keys(geometry.morphAttributes).length > 0) return 'morph';
-  if ((mesh as Partial<InstancedMesh>).morphTexture) return 'morph';
-  if (!isSimplifiable(geometry)) return 'unsupported';
+  const reason = meshSkipReason(mesh, instances);
+  if (reason) return reason;
+  if (!isSimplifiable(mesh.geometry)) return 'unsupported';
   if (triangles < minTriangles) return 'small';
   return null;
 }
@@ -503,11 +500,7 @@ function replaceWithLod(
   levels.forEach((level, i) => {
     const levelMesh = new Mesh(level.geometry, mesh.material);
     levelMesh.name = `${mesh.name}_lod${i + 1}`;
-    levelMesh.castShadow = mesh.castShadow;
-    levelMesh.receiveShadow = mesh.receiveShadow;
-    levelMesh.renderOrder = mesh.renderOrder;
-    levelMesh.frustumCulled = mesh.frustumCulled;
-    levelMesh.layers.mask = mesh.layers.mask;
+    copyDrawState(mesh, levelMesh);
     lod.addErrorLevel(levelMesh, level.error, hysteresis);
   });
 

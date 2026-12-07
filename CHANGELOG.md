@@ -8,6 +8,9 @@
   `atlasTextureError`. `HlodNode.error` is still the geometric error. The saved data format is unchanged.
 - Fix: the atlas variant of an HLOD proxy did not cast or receive shadows (its shadow flags were never set), so
   shadows disappeared where it was shown.
+- Fix: custom shadow materials (`customDepthMaterial` / `customDistanceMaterial`) were lost: `buildLod` (unless
+  `inPlace`) and `buildHlod` work on clones, which three.js makes without them, and the simplified levels of an
+  `AutoLod` never had them. Shadows of alpha-tested or displaced meshes now keep their shape.
 
 ## 0.3.0
 

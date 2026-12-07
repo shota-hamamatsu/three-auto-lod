@@ -3,6 +3,7 @@ import {
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   PlaneGeometry,
@@ -208,6 +209,7 @@ describe('cloneOriginal', () => {
     mesh.frustumCulled = false;
     mesh.layers.set(3);
     mesh.userData = { id: 7, tags: ['a'] };
+    mesh.customDepthMaterial = new MeshDepthMaterial({ alphaTest: 0.5 });
     root.add(mesh);
     const [item] = (await collectItems(root)).items;
     if (!item) throw new Error('no item');
@@ -229,6 +231,8 @@ describe('cloneOriginal', () => {
       expect(clone[key]).toBe(reference[key]);
     }
     expect(clone.layers.mask).toBe(reference.layers.mask);
+    // Unlike clone(), which leaves the custom shadow materials out.
+    expect(clone.customDepthMaterial).toBe(mesh.customDepthMaterial);
     expect(clone.userData).toEqual(mesh.userData);
     expect(clone.userData).not.toBe(mesh.userData);
     expect(clone.position.toArray()).toEqual(reference.position.toArray());

@@ -183,11 +183,7 @@ export class SimplifyWorkerPool {
   ): Promise<PreparedLevels> {
     const compact = options.compact ?? false;
     const coreOptions = pickOptions(options);
-    const prepareOptions = {
-      ...coreOptions,
-      ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
-      ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
-    };
+    const prepareOptions = pickPrepareOptions(options);
     // Compaction needs the raw attributes, which only the preparing worker has.
     const parallel = !compact && estimateTriangles(geometry) >= this.parallelLevelsMinTriangles;
     // Ratio indices handled by each worker; filled in by split().
@@ -257,9 +253,7 @@ export class SimplifyWorkerPool {
       atlas: options.atlas ?? false,
       ratio,
       options: {
-        ...pickOptions(options),
-        ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
-        ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
+        ...pickPrepareOptions(options),
         ...(options.lockPositions && { lockPositions: options.lockPositions }),
       },
       quantize: options.quantize ?? false,
@@ -500,6 +494,17 @@ function pickOptions(options: CoreSimplifyOptions): CoreSimplifyOptions {
     ...(options.maxError !== undefined && { maxError: options.maxError }),
     ...(options.lockBorder !== undefined && { lockBorder: options.lockBorder }),
     ...(options.prune !== undefined && { prune: options.prune }),
+  };
+}
+
+/** The core options and the attribute weights used when preparing a geometry. */
+function pickPrepareOptions(
+  options: CoreSimplifyOptions & PrepareOptions,
+): CoreSimplifyOptions & Pick<PrepareOptions, 'normalWeight' | 'colorWeight'> {
+  return {
+    ...pickOptions(options),
+    ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
+    ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
   };
 }
 

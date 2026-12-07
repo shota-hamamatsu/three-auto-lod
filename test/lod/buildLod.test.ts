@@ -4,6 +4,7 @@ import {
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   SphereGeometry,
   TorusKnotGeometry,
 } from 'three';
@@ -68,6 +69,21 @@ describe('buildLod', () => {
     const level1 = lod.levels[1]!.object as Mesh;
     expect(level1.material).toBe(level0.material);
     expect(lod.levelErrors[1]).toBeLessThanOrEqual(lod.levelErrors[2]!);
+  });
+
+  it('draws every level like the original (shadows, order, layers, shadow materials)', () => {
+    const { root, knot } = createScene();
+    knot.castShadow = true;
+    knot.renderOrder = 3;
+    knot.layers.set(2);
+    knot.customDepthMaterial = new MeshDepthMaterial({ alphaTest: 0.5 });
+    const { lods } = buildLod(root, { ratios: [0.5, 0.1] });
+    for (const { object } of lods[0]!.levels) {
+      expect(object.castShadow).toBe(true);
+      expect(object.renderOrder).toBe(3);
+      expect(object.layers.mask).toBe(knot.layers.mask);
+      expect(object.customDepthMaterial).toBe(knot.customDepthMaterial);
+    }
   });
 
   it('skips small and morphed meshes, and instanced ones with convertInstances: false', () => {
