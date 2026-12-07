@@ -42,16 +42,6 @@ export async function handleSimplifyRequest(request: SimplifyRequest): Promise<H
     }
     await initSimplifier();
     switch (request.kind) {
-      case 'simplify':
-        return levelsResponse(
-          request.id,
-          simplifyAll(
-            request.input,
-            request.input.positions.length / 3,
-            request.ratios,
-            request.options,
-          ),
-        );
       case 'simplifyFromPort': {
         const message = await receive(request.port);
         if (!message.ok) throw new Error(message.error);

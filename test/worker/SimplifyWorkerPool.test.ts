@@ -1,8 +1,8 @@
 import { SphereGeometry, TorusKnotGeometry, type BufferGeometry } from 'three';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { RawGeometry } from '../../src/simplify/prepareCore.js';
-import { initSimplifier, simplifyArrays } from '../../src/simplify/simplifyCore.js';
-import { prepareGeometry, toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
+import { initSimplifier } from '../../src/simplify/simplifyCore.js';
+import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { handleSimplifyRequest } from '../../src/worker/handleSimplifyRequest.js';
 import { distribute, SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
@@ -18,15 +18,23 @@ beforeEach(() => {
 const createPool = (size: number): SimplifyWorkerPool =>
   new SimplifyWorkerPool({ size, createWorker: () => new FakeWorker() });
 
+/** A job for one worker (the pool handles every kind of job alike). */
+function sphereJob(
+  pool: SimplifyWorkerPool,
+  widthSegments = 16,
+  signal?: AbortSignal,
+): Promise<Float32Array> {
+  const geometry = new SphereGeometry(1, widthSegments, 8);
+  const { raw, transfer } = toRawGeometry(geometry, { forTransfer: true });
+  return pool.borderPositions(raw, transfer, signal);
+}
+
 describe('handleSimplifyRequest', () => {
   it('returns an error response instead of throwing', async () => {
-    const prepared = prepareGeometry(new SphereGeometry(1, 16, 8));
     const { response, transfer } = await handleSimplifyRequest({
       id: 7,
-      kind: 'simplify',
-      input: { ...prepared, positions: new Float32Array(0) },
-      ratios: [0.5],
-      options: {},
+      kind: 'borders',
+      geometry: { attributes: {}, index: null, groups: [], drawRange: { start: 0, count: 0 } },
     });
     expect(response.id).toBe(7);
     expect(response.ok).toBe(false);
@@ -35,34 +43,22 @@ describe('handleSimplifyRequest', () => {
 });
 
 describe('SimplifyWorkerPool', () => {
-  it('produces the same result as the synchronous path', async () => {
-    const geometry = new TorusKnotGeometry(1, 0.3, 256, 32);
-    const expected = [0.5, 0.1].map((r) => simplifyArrays(prepareGeometry(geometry), r));
-
-    const pool = createPool(2);
-    const levels = await pool.simplify(prepareGeometry(geometry), [0.5, 0.1]);
-    pool.dispose();
-
-    expect(levels.map((l) => l.triangleCount)).toEqual(expected.map((l) => l.triangleCount));
-    expect(levels.map((l) => l.error)).toEqual(expected.map((l) => l.error));
-    expect(Array.from(levels[0]!.indices)).toEqual(Array.from(expected[0]!.indices));
-  });
-
   it('transfers input buffers to the worker', async () => {
-    const prepared = prepareGeometry(new SphereGeometry(1, 32, 16));
+    const { raw, transfer } = toRawGeometry(new SphereGeometry(1, 32, 16), {
+      forTransfer: true,
+      transferOwned: true,
+    });
     const pool = createPool(1);
-    const promise = pool.simplify(prepared, [0.5]);
-    expect(prepared.indices.byteLength).toBe(0);
-    expect(prepared.positions.byteLength).toBe(0);
+    const promise = pool.borderPositions(raw, transfer);
+    expect(raw.attributes.position!.array.byteLength).toBe(0);
+    expect(raw.index!.byteLength).toBe(0);
     await promise;
     pool.dispose();
   });
 
   it('never creates more workers than its size and processes the whole queue', async () => {
     const pool = createPool(2);
-    const jobs = Array.from({ length: 5 }, (_, i) =>
-      pool.simplify(prepareGeometry(new SphereGeometry(1, 32 + i, 16)), [0.5]),
-    );
+    const jobs = Array.from({ length: 5 }, (_, i) => sphereJob(pool, 32 + i));
     expect(FakeWorker.instances).toHaveLength(2);
     expect(pool.pending).toBe(3);
     const results = await Promise.all(jobs);
@@ -73,12 +69,12 @@ describe('SimplifyWorkerPool', () => {
 
   it('rejects the task of a crashed worker and replaces the worker', async () => {
     const pool = createPool(1);
-    const first = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
+    const first = sphereJob(pool);
     FakeWorker.instances[0]!.crashNext = true;
-    const second = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
+    const second = sphereJob(pool);
 
     await expect(first).rejects.toThrow('boom');
-    await expect(second).resolves.toHaveLength(1);
+    await expect(second).resolves.toBeInstanceOf(Float32Array);
     expect(FakeWorker.instances).toHaveLength(2);
     expect(FakeWorker.instances[0]!.terminated).toBe(true);
     pool.dispose();
@@ -90,19 +86,14 @@ describe('SimplifyWorkerPool', () => {
 
   it('cancels a queued task on abort without touching the running one', async () => {
     const pool = createPool(1);
-    const running = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
+    const running = sphereJob(pool);
     const controller = new AbortController();
-    const queued = pool.simplify(
-      prepareGeometry(new SphereGeometry(1, 16, 8)),
-      [0.5],
-      {},
-      controller.signal,
-    );
+    const queued = sphereJob(pool, 16, controller.signal);
     expect(pool.pending).toBe(1);
     controller.abort();
     expect(pool.pending).toBe(0);
     await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
-    await expect(running).resolves.toHaveLength(1);
+    await expect(running).resolves.toBeInstanceOf(Float32Array);
     expect(FakeWorker.instances[0]!.terminated).toBe(false);
     pool.dispose();
   });
@@ -110,22 +101,17 @@ describe('SimplifyWorkerPool', () => {
   it('terminates the worker of a running task on abort and stays usable', async () => {
     const pool = createPool(1);
     const controller = new AbortController();
-    const running = pool.simplify(
-      prepareGeometry(new SphereGeometry(1, 16, 8)),
-      [0.5],
-      {},
-      controller.signal,
-    );
-    const next = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
+    const running = sphereJob(pool, 16, controller.signal);
+    const next = sphereJob(pool);
     controller.abort(new Error('stop'));
     await expect(running).rejects.toThrow('stop');
-    await expect(next).resolves.toHaveLength(1);
+    await expect(next).resolves.toBeInstanceOf(Float32Array);
     expect(FakeWorker.instances[0]!.terminated).toBe(true);
     expect(FakeWorker.instances).toHaveLength(2);
     // Already aborted signals reject without dispatching.
-    await expect(
-      pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5], {}, AbortSignal.abort()),
-    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(sphereJob(pool, 16, AbortSignal.abort())).rejects.toMatchObject({
+      name: 'AbortError',
+    });
     expect(FakeWorker.instances).toHaveLength(2);
     pool.dispose();
   });
@@ -177,7 +163,7 @@ describe('SimplifyWorkerPool level parallelism', () => {
 
   it('only takes the workers that are idle and never waits for busy ones', async () => {
     const pool = createParallelPool(4);
-    const busy = pool.simplify(prepareGeometry(new SphereGeometry(1, 64, 32)), [0.5]);
+    const busy = sphereJob(pool, 64);
     const { raw, transfer } = rawOf(new TorusKnotGeometry(1, 0.3, 128, 16));
     const parallel = pool.prepareAndSimplify(raw, ratios, {}, transfer);
     // 1 worker for `busy`, the 3 remaining ones for `parallel`.
@@ -232,11 +218,11 @@ describe('SimplifyWorkerPool level parallelism', () => {
 
 async function disposeTest(): Promise<void> {
   const pool = createPool(1);
-  const running = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
-  const queued = pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]);
+  const running = sphereJob(pool);
+  const queued = sphereJob(pool);
   pool.dispose();
   await expect(running).rejects.toThrow('disposed');
   await expect(queued).rejects.toThrow('disposed');
   expect(FakeWorker.instances.every((w) => w.terminated)).toBe(true);
-  await expect(pool.simplify(prepareGeometry(new SphereGeometry()), [0.5])).rejects.toThrow();
+  await expect(sphereJob(pool)).rejects.toThrow();
 }

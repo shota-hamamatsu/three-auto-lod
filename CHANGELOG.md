@@ -6,6 +6,8 @@
   (`{ kind: 'baked' | 'atlas' | 'textured', mesh, error }`, fewest draw calls first; empty for a node without a
   proxy), instead of `proxy` / `bakedProxy` / `atlasProxy`, `bakedError` / `atlasError` and `textureError` /
   `atlasTextureError`. `HlodNode.error` is still the geometric error. The saved data format is unchanged.
+- **Breaking:** `SimplifyWorkerPool.simplify` (simplifying already prepared arrays) was removed; the builders use
+  `prepareAndSimplify`, which also prepares the geometry in the worker.
 - Fix: the atlas variant of an HLOD proxy did not cast or receive shadows (its shadow flags were never set), so
   shadows disappeared where it was shown.
 - Fix: custom shadow materials (`customDepthMaterial` / `customDistanceMaterial`) were lost: `buildLod` (unless

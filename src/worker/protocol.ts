@@ -9,16 +9,6 @@ import type { MergeInput } from '../simplify/mergeCore.js';
 import type { TypedArray } from '../simplify/prepareCore.js';
 import type { CoreSimplifyOptions, RawLevel, SimplifyInput } from '../simplify/simplifyCore.js';
 
-/** Simplify already prepared arrays. */
-export interface SimplifyArraysRequest {
-  id: number;
-  kind: 'simplify';
-  input: SimplifyInput;
-  /** One level is produced per ratio, in the same order. */
-  ratios: number[];
-  options: CoreSimplifyOptions;
-}
-
 /** Prepare (decode, weld) a raw geometry and simplify it, all inside the worker. */
 export interface PrepareAndSimplifyRequest {
   id: number;
@@ -95,7 +85,6 @@ export type SharedInputMessage =
 
 /** Message sent from the main thread to a simplification worker. */
 export type SimplifyRequest =
-  | SimplifyArraysRequest
   | PrepareAndSimplifyRequest
   | SimplifyFromPortRequest
   | MergeAndSimplifyRequest

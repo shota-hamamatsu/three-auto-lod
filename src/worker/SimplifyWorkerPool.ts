@@ -1,10 +1,5 @@
 import type { PrepareOptions, RawGeometry } from '../simplify/prepareCore.js';
-import {
-  transferablesOf,
-  type CoreSimplifyOptions,
-  type RawLevel,
-  type SimplifyInput,
-} from '../simplify/simplifyCore.js';
+import type { CoreSimplifyOptions, RawLevel } from '../simplify/simplifyCore.js';
 import type { MergeInput } from '../simplify/mergeCore.js';
 import type { EncodedArray } from '../io/decodeCore.js';
 import type { TypedArray } from '../simplify/prepareCore.js';
@@ -14,13 +9,11 @@ import type {
   MergeAndSimplifyRequest,
   PrepareAndSimplifyRequest,
   PreparedLevels,
-  SimplifyArraysRequest,
   SimplifyFromPortRequest,
   SimplifyResponse,
 } from './protocol.js';
 
 type RequestBody =
-  | Omit<SimplifyArraysRequest, 'id'>
   | Omit<PrepareAndSimplifyRequest, 'id'>
   | Omit<SimplifyFromPortRequest, 'id'>
   | Omit<MergeAndSimplifyRequest, 'id'>
@@ -128,41 +121,6 @@ export class SimplifyWorkerPool {
     this.size = Math.max(1, options.size ?? defaultPoolSize());
     this.createWorker = options.createWorker ?? createSimplifyWorker;
     this.parallelLevelsMinTriangles = options.parallelLevelsMinTriangles ?? 100_000;
-  }
-
-  /**
-   * Simplifies `input` once per ratio in a single worker.
-   * The typed arrays of `input` are transferred and become unusable on the calling side.
-   */
-  simplify(
-    input: SimplifyInput,
-    ratios: readonly number[],
-    options: CoreSimplifyOptions = {},
-    signal?: AbortSignal,
-  ): Promise<RawLevel[]> {
-    const body: RequestBody = {
-      kind: 'simplify',
-      input: {
-        indices: input.indices,
-        positions: input.positions,
-        attributes: input.attributes,
-        attributeStride: input.attributeStride,
-        attributeWeights: [...input.attributeWeights],
-        vertexLock: input.vertexLock,
-        ranges: input.ranges.map(({ start, count }) => ({ start, count })),
-      },
-      ratios: [...ratios],
-      options: pickOptions(options),
-    };
-    const transfer = transferablesOf(input);
-    return this.submit<RawLevel[]>(
-      {
-        desiredWorkers: 1,
-        split: () => [{ body, transfer }],
-        assemble: (results) => results[0],
-      },
-      signal,
-    );
   }
 
   /**

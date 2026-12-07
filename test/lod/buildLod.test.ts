@@ -11,7 +11,7 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest';
 import { AutoLod, isAutoLod } from '../../src/lod/AutoLod.js';
 import { buildLod, buildLodAsync } from '../../src/lod/buildLod.js';
-import { prepareGeometry } from '../../src/simplify/simplifyGeometry.js';
+import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
@@ -144,9 +144,8 @@ describe('buildLod', () => {
       [1, 1],
     ]);
     // A pool passed by the caller stays usable.
-    await expect(
-      pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]),
-    ).resolves.toHaveLength(1);
+    const { raw, transfer } = toRawGeometry(new SphereGeometry(1, 16, 8), { forTransfer: true });
+    await expect(pool.borderPositions(raw, transfer)).resolves.toBeInstanceOf(Float32Array);
     pool.dispose();
   });
 

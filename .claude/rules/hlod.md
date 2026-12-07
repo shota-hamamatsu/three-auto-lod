@@ -35,7 +35,8 @@ paths:
 
 ## 結合・焼き込み（mergeMeshes.ts / mergeCore.ts / bakeMaterial.ts）
 
-- 本体は three 非依存の `mergeCore.mergeArrays`（Worker でも同期でも同じコード）。`mergeMeshes` は薄い層。
+- 本体は three 非依存の `mergeCore.mergeArrays`（Worker で動く）。`mergeMeshes.ts` はメインで入力を作る
+  `createMergeJob` だけ（同期で結合するのはテスト用ヘルパー `test/helpers/mergeMeshes.ts`）。
 - 欠けた属性の扱いは docs/logic/hlod.md の通り。`uv` などを「全入力が持つときだけ」に戻さない。
 - 焼けるかは `bakedColorOf`、roughness / metalness は `bakedSurfaceOf`（Phong は sqrt(2 / (shininess + 2))、
   Lambert は 1、どちらも metalness 0）。**`roughnessMap` / `metalnessMap` の平均（G / B）を必ず掛ける**

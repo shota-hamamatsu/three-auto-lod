@@ -31,7 +31,8 @@ import {
 } from '../../src/hlod/bakeMaterial.js';
 import { buildHlod } from '../../src/hlod/buildHlod.js';
 import { distanceFactor } from '../../src/lod/AutoLod.js';
-import { MaterialTable, mergeMeshes } from '../../src/hlod/mergeMeshes.js';
+import { MaterialTable } from '../../src/hlod/mergeMeshes.js';
+import { mergeMeshes } from '../helpers/mergeMeshes.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
