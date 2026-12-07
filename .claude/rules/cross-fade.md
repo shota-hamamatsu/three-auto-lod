@@ -10,7 +10,7 @@ paths:
 
 仕組みは `docs/logic/cross-fade.md`。ここには three.js の内部挙動に起因する守ること（と理由 1 行）だけを書く。
 **経緯・確認結果・計測値は `.claude/notes/cross-fade.md`**（挙動を変える前に該当節を読む）。
-変更したら必ずブラウザで、プログラム数とフェード中の画素を確認する（方法は skill `/measure`）。
+変更したら必ずブラウザで、プログラム数とフェード中の画素を確認する（方法と手動検証の落とし穴は skill `/measure`）。
 
 ## FadeController / FadeMaterials
 
@@ -75,10 +75,3 @@ paths:
   使い回し、コンパイル後にテクスチャと clippingPlanes を外す（ユーザーのテクスチャを握らない）。
 - **three の `_depthMaterial` は r170〜r181 が `RGBADepthPacking`、r182 以降が既定**。`createShadowMaterial(kind)` が
   `REVISION` で合わせ、ディザ用の影クローンもこれで作る。
-
-## 手動で検証するとき
-
-- 時刻を与えて切り替える `update` は、前回より少し進めた時刻（+0.001 秒など）で呼ぶ（同じ時刻だと dt = 0 で
-  新しいものが不透明度 0 のまま消える）。
-- WebGPU で手動 `render` するときは各フレームの前に `renderer._nodes.nodeFrame.update()` を呼ぶ（呼ばないと
-  シャドウマップが更新されない）。

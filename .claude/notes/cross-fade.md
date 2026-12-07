@@ -8,7 +8,6 @@
 - InstancedLod: glTF ビューアの InstancedMesh グリッドで 50 / 50 / 0%、プログラム数 9 → 9（影あり 13 → 13）。
 - WebGPU: `?renderer=webgpu`（ブラウザペインの Chromium で WebGPU バックエンド）で AutoLod / InstancedLod とも
   50 / 50 / 0%。HLOD ビューアでも 50 / 50 / 0%（アトラス版 173 個を含む）。
-  - WebGPU の読み戻しは、render 直後に同じタスク内で canvas を 2D canvas に drawImage して getImageData。
   - 影だけの画素比較（layers で本体を隠す）は差が出ず判定できなかった。代わりに、片方のレベルを見えない大きさにして
     影の中の地面の明るさを測ると、フェードに対して線形（78→129）。
 - 影あり（PCF）の事前コンパイルは街で 510 + 影 60 マテリアル。最初のフェードでプログラムは増えない

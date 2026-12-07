@@ -2,7 +2,6 @@
 paths:
   - 'src/hlod/**'
   - 'test/hlod/**'
-  - 'examples/hlod/**'
 ---
 
 # HLOD の実装メモ

@@ -10,14 +10,13 @@ paths:
 
 # 保存データ（exportLod / importLod / exportHlod / importHlod）の実装メモ
 
-形式と圧縮の仕組みは `docs/logic/saved-data.md`。経緯と計測値は `.claude/notes/hlod.md` の「保存データ」。
+形式と圧縮の仕組みは `docs/logic/saved-data.md`。経緯と計測値は `.claude/notes/hlod.md` と `.claude/notes/lod-and-simplify.md` の「保存データ」。
 
 ## 共通（src/io/）
 
 - 形式は `src/io/container.ts`。読み込んだ配列はデータの buffer の view（コピーしない）。
   **互換性のない変更・走査順の変更では `FORMAT_VERSION` を上げる**。
-- 展開（meshopt + 格子 → Float32）は `src/io/decodeCore.ts` で、**three を import しない**（Worker に入る）。
-  読み込み中は `reader.get(ref, true)` で使い回すバッファへ展開する。
+- 展開（meshopt + 格子 → Float32）は `src/io/decodeCore.ts`（Worker に入る）。読み込み中は `reader.get(ref, true)` で使い回すバッファへ展開する。
 - 読み書きは async（`MeshoptEncoder/Decoder.ready` を待つ）で、`createSlicer` で区切る。
 
 ## メッシュ LoD（lodData.ts）

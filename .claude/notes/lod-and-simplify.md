@@ -1,6 +1,6 @@
 # 簡略化・Worker・メッシュ LoD の経緯と計測値
 
-`.claude/rules/lod-and-simplify.md` から移した経緯・数値。自動では読み込まれない。触る箇所の節だけ読む。
+`.claude/rules/lod.md` / `simplify-worker.md`（旧 lod-and-simplify.md）の経緯・数値。自動では読み込まれない。触る箇所の節だけ読む。
 仕組みは `docs/logic/simplification.md`、利用者向けの計測は `docs/logic/performance.md`。
 
 ## AutoLod
