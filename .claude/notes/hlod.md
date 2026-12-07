@@ -15,7 +15,7 @@
 - `lost`: 200x200 の街のルートで空の proxy が選ばれ、遠くから街が消えていた。
 - `cloneOriginal`: `Mesh.clone()` は既定引数で捨てるジオメトリとマテリアルを作る。35,299 個で 137 → 105 ms。
   残りは `Object3D` のコンストラクタ自体（defineProperties・uuid）で、three を変えずには縮まない。
-- テクスチャの解析を `createBake` でまとめて行うと Sponza（25 枚）で 165 ms の Long Task → `analyzeTextures` で先に区切って解析。
+- テクスチャの解析を `createBake` でまとめて行うと Sponza（25 枚）で 165 ms の Long Task → `createBake` のループを `createSlicer` で区切って解析（以前は `analyzeTextures` で先に解析していた）。
 - `readLinearTexture`: sRGB 1 枚約 15 ms。1024 px で読むと Sponza の構築が 1.85 秒になったので 512 に下げた。
 
 ## 結合・焼き込み

@@ -15,7 +15,7 @@ paths:
 
 ## 構築（buildHlod.ts）
 
-- メインスレッドの長いループ（`partition`・clone・`nodeBorderLocks`・`collectItems`・`analyzeTextures`・保存データの
+- メインスレッドの長いループ（`partition`・clone・`nodeBorderLocks`・`collectItems`・`createBake`（テクスチャ解析）・`buildAtlas`・保存データの
   読み書き）は `createSlicer`（`src/utils/slicer.ts`, 8 ms ごとに yield・中断確認）で区切る。ループを足すときも区切る。
   `partition` はノード番号を深さ優先に保つため子を順に await する。
 - `BuildHlodOptions` は簡略化のオプションのうち `normalWeight` / `colorWeight` / `prune` だけを受け付けて Worker へ渡す

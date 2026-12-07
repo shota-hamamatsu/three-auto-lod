@@ -13,7 +13,11 @@ export function createSlicer(signal: AbortSignal | undefined): () => Promise<voi
   };
 }
 
-/** Resolves after other tasks (input, rendering) have had a chance to run. @internal */
+/**
+ * Resolves in a new macrotask, after other tasks (input, rendering) have had a chance to run.
+ * Uses MessageChannel when available (setTimeout is clamped / throttled in background tabs).
+ * @internal
+ */
 export function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
     if (typeof MessageChannel === 'undefined') {

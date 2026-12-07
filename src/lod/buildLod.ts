@@ -19,6 +19,7 @@ import type { BatchedLod } from './BatchedLod.js';
 import { createBatchedLod, extractBatchedGeometries } from './BatchedLod.js';
 import { InstancedLod } from './InstancedLod.js';
 import { emptySkipCounts, type SkipReason } from '../utils/skipReason.js';
+import { yieldToEventLoop } from '../utils/slicer.js';
 
 /** Options of {@link buildLod} and {@link buildLodAsync}. */
 export interface BuildLodOptions extends Omit<SimplifyOptions, 'lockPositions'> {
@@ -421,25 +422,6 @@ function selectLevels(
     previousError = error;
   }
   return kept;
-}
-
-/**
- * Resolves in a new macrotask so that rendering and input can run in between.
- * Uses MessageChannel when available (setTimeout is clamped/throttled in background tabs).
- */
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof MessageChannel === 'undefined') {
-      setTimeout(resolve, 0);
-      return;
-    }
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      resolve();
-    };
-    channel.port2.postMessage(null);
-  });
 }
 
 /**
