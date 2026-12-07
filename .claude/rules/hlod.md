@@ -27,7 +27,7 @@ paths:
 - 誤差予算は `maxError` で渡す（比率だけだと `Prune` が物体を丸ごと消す）。三角形があったのに結果が空なら proxy を
   作らず `lost`（誤差は子の最大）。子が `lost` なら親も `lost`（結合すると穴）。保存データでは proxy が null のノード。
 - 元メッシュは `cloneOriginal`（`new Mesh(geometry, material).copy(source)`。サブクラスは `clone()`）で、
-  `originalIndices` を設定する（保存データの対応付け）。**`collectItems` / 分割 / `applyBakeLayouts` の順序を変えたら
+  `originalIndices` を設定する（保存データの対応付け）。**`collectItems` / 分割 / `bakeLayouts` の順序を変えたら
   保存データの `FORMAT_VERSION` を上げる**。対象外は `collectItems` の `skipReasonOf`。ライト等は持ち越さない。
 - proxy の影フラグは `applyShadowFlags`（下の元メッシュのどれかが持てば true）。
 - `readLinearTexture`: sRGB は最大 512 px で読み、画素ごとに linear にしてから box 縮小（canvas の縮小は sRGB のまま
@@ -42,7 +42,7 @@ paths:
   （glTF は係数 1 + マップ）。読めないマップは roughness 1 / metalness 0。`transmission > 0` は焼かない。
 - 複数マテリアルで共有される頂点は最初のマテリアルの色（頂点を複製しない）。
 - group は `materialRank` 順（0 焼ける・テクスチャなし → 1 アトラス → 2 その他のテクスチャ → 3 焼けない）。頂点色は
-  常に書くので、`applyBakeLayouts` で同じバッファを 3 通りの group（テクスチャ版 rank 0 / アトラス版 0〜1 /
+  常に書くので、`bakeLayouts` と `createProxies` で同じバッファを 3 通りの group（テクスチャ版 rank 0 / アトラス版 0〜1 /
   焼き込み版 0〜2）で描く。
 
 ## テクスチャアトラス（textureAtlas.ts）

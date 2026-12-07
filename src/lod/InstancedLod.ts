@@ -17,6 +17,7 @@ import {
   distanceFactor,
   type ScreenSpaceErrorParams,
 } from './AutoLod.js';
+import { shareGeometry } from '../utils/shareGeometry.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** One level of an {@link InstancedLod}. */
@@ -607,23 +608,6 @@ function setLevelMaterials(level: InstancedLodLevel, source: InstancedMesh, fadi
     custom ? cache.instanced(custom) : first ? cache.instancedShadow(kind, first) : undefined;
   mesh.customDepthMaterial = shadow('depth', source.customDepthMaterial);
   mesh.customDistanceMaterial = shadow('distance', source.customDistanceMaterial);
-}
-
-/** A new geometry sharing the attributes, index and groups (and their GPU buffers). */
-function shareGeometry(geometry: BufferGeometry): BufferGeometry {
-  const shared = new BufferGeometry();
-  shared.name = geometry.name;
-  shared.setIndex(geometry.getIndex());
-  for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    shared.setAttribute(name, attribute);
-  }
-  for (const group of geometry.groups) {
-    shared.addGroup(group.start, group.count, group.materialIndex);
-  }
-  shared.setDrawRange(geometry.drawRange.start, geometry.drawRange.count);
-  if (geometry.boundingBox) shared.boundingBox = geometry.boundingBox.clone();
-  if (geometry.boundingSphere) shared.boundingSphere = geometry.boundingSphere.clone();
-  return shared;
 }
 
 /** Type guard for {@link InstancedLod}. */

@@ -10,10 +10,11 @@ import {
 } from 'three';
 import type { Color, Material, Object3D, Texture } from 'three';
 import { toBufferAttribute } from '../io/attributes.js';
-import { transformPoint } from '../simplify/mergeCore.js';
+import { ATLAS_TILE, transformPoint } from '../simplify/mergeCore.js';
 import { toRawGeometry, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import { emptySkipCounts, type SkipReason } from '../utils/skipReason.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
+import { shareGeometry, type Group } from '../utils/shareGeometry.js';
 import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { PreparedLevels } from '../worker/protocol.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
@@ -459,12 +460,12 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
             markLost();
             return;
           }
-          const proxy = createProxy(result, node, table.list);
-          const variants = bake
-            ? applyBakeLayouts(proxy, bake.bake, table, atlas?.material ?? null)
-            : { baked: null, atlas: null };
+          const geometry = createProxyGeometry(result);
+          const layouts = bake
+            ? bakeLayouts(geometry, bake.bake, table, atlas?.material ?? null)
+            : { textured: geometry.groups, atlas: null, baked: null };
           node.error = childError + (result.levels[0]?.error ?? 0);
-          node.proxies = proxyVariants(node.error, proxy, variants, textureError);
+          node.proxies = createProxies(node, geometry, table.list, layouts, textureError);
           ctx.onProgress?.(++done, nodes.length);
         });
       // Jobs started before an abort reject too; keep them from being reported as unhandled.
@@ -696,7 +697,8 @@ export function applyShadowFlags(node: HlodNode): { cast: boolean; receive: bool
   return { cast, receive };
 }
 
-function createProxy(result: PreparedLevels, node: HlodNode, materials: Material[]): Mesh {
+/** The geometry of a proxy compacted by a worker, with one group per merge range. */
+function createProxyGeometry(result: PreparedLevels): BufferGeometry {
   const level = result.levels[0];
   const attributes = result.levelAttributes?.[0];
   if (!level || !attributes) throw new Error('Worker did not return a compacted proxy.');
@@ -711,43 +713,57 @@ function createProxy(result: PreparedLevels, node: HlodNode, materials: Material
     if (count > 0) geometry.addGroup(offset, count, range.materialIndex ?? 0);
     offset += count;
   });
-  geometry.boundingBox = node.box.clone();
-  geometry.boundingSphere = node.sphere.clone();
+  return geometry;
+}
 
-  const proxy = new Mesh(geometry, materials);
-  proxy.name = `hlod-proxy-d${node.depth}`;
-  proxy.matrixAutoUpdate = false;
-  proxy.visible = false;
-  return proxy;
+/** The groups of each variant of a proxy (see `bakeLayouts`); `null` for a missing variant. @internal */
+export interface ProxyLayouts {
+  textured: readonly Group[];
+  atlas: readonly Group[] | null;
+  baked: readonly Group[] | null;
 }
 
 /**
- * The proxies of a node, preferred first (see `HlodNode.proxies`), from the textured proxy
- * and its variants. A variant's error includes the texture detail it loses.
+ * The proxies of `node`, preferred first (see `HlodNode.proxies`): `geometry` (attributes and
+ * index) drawn with each layout. The textured proxy owns `geometry`; the variants share its
+ * buffers. A variant's error includes the texture detail it loses.
  * @internal
  */
-export function proxyVariants(
-  error: number,
-  textured: Mesh,
-  variants: { baked: Mesh | null; atlas: Mesh | null },
+export function createProxies(
+  node: HlodNode,
+  geometry: BufferGeometry,
+  materials: Material[],
+  layouts: ProxyLayouts,
   textureError: { baked: number; atlas: number },
 ): HlodProxy[] {
+  const textured = [...layouts.textured];
+  geometry.clearGroups();
+  for (const g of textured) geometry.addGroup(g.start, g.count, g.materialIndex);
+  geometry.boundingBox = node.box.clone();
+  geometry.boundingSphere = node.sphere.clone();
+  const mesh = (meshGeometry: BufferGeometry, suffix: string): Mesh => {
+    const proxy = new Mesh(meshGeometry, materials);
+    proxy.name = `hlod-proxy-d${node.depth}${suffix}`;
+    proxy.matrixAutoUpdate = false;
+    proxy.visible = false;
+    return proxy;
+  };
   const proxies: HlodProxy[] = [];
-  if (variants.baked) {
+  if (layouts.baked) {
     proxies.push({
       kind: 'baked',
-      mesh: variants.baked,
-      error: Math.max(error, textureError.baked),
+      mesh: mesh(shareGeometry(geometry, layouts.baked), '-baked'),
+      error: Math.max(node.error, textureError.baked),
     });
   }
-  if (variants.atlas) {
+  if (layouts.atlas) {
     proxies.push({
       kind: 'atlas',
-      mesh: variants.atlas,
-      error: Math.max(error, textureError.atlas),
+      mesh: mesh(shareGeometry(geometry, layouts.atlas), '-atlas'),
+      error: Math.max(node.error, textureError.atlas),
     });
   }
-  proxies.push({ kind: 'textured', mesh: textured, error });
+  proxies.push({ kind: 'textured', mesh: mesh(geometry, ''), error: node.error });
   return proxies;
 }
 
@@ -946,8 +962,6 @@ function leafTextureError(
   return error;
 }
 
-type Group = BufferGeometry['groups'][number];
-
 /** The texture atlas of a build and the material that draws proxies from it. */
 interface Atlas {
   atlas: TextureAtlas;
@@ -955,27 +969,25 @@ interface Atlas {
 }
 
 /**
- * Sets up the draw layouts of a proxy whose groups are per material, ordered by
- * `materialRank` (see `keepMaterialGroups`):
+ * The draw layouts of a proxy whose groups are per material, ordered by `materialRank`
+ * (see `keepMaterialGroups`):
  *
- * - `proxy` (textured): untextured bakeable materials in one vertex-colored group,
- *   textured and non-bakeable materials in their own groups (textures intact).
+ * - `textured`: untextured bakeable materials in one vertex-colored group, textured and
+ *   non-bakeable materials in their own groups (textures intact).
  * - `atlas`: also the textured materials of the atlas in that group, drawn with the atlas
  *   material. `null` without an atlas material, UVs or atlas tiles, or when no material of
  *   the proxy is in the atlas.
  * - `baked`: all bakeable materials, including textured ones baked as their average color,
- *   in one group. `null` when there is no textured bakeable material (it would equal `proxy`).
- *
- * The variants share attributes and index with `proxy` (same GPU buffers).
+ *   in one group. `null` when there is no textured bakeable material (it would equal
+ *   `textured`).
  */
-function applyBakeLayouts(
-  proxy: Mesh,
+function bakeLayouts(
+  geometry: BufferGeometry,
   bake: VertexColorBake,
   table: MaterialTable,
   atlasMaterial: Material | null,
-): { baked: Mesh | null; atlas: Mesh | null } {
-  const source = proxy.geometry;
-  const perMaterial = source.groups.map((g) => ({ ...g }));
+): ProxyLayouts {
+  const perMaterial = geometry.groups;
   const collapse = (maxRank: number, material: Material): Group[] => {
     let end = 0;
     let first = 0;
@@ -990,34 +1002,16 @@ function applyBakeLayouts(
   };
 
   const textured = collapse(0, bake.material);
-  source.clearGroups();
-  for (const g of textured) source.addGroup(g.start, g.count, g.materialIndex);
-
-  const variant = (groups: Group[], suffix: string): Mesh => {
-    const geometry = new BufferGeometry();
-    for (const [name, attribute] of Object.entries(source.attributes)) {
-      geometry.setAttribute(name, attribute);
-    }
-    geometry.setIndex(source.getIndex());
-    for (const g of groups) geometry.addGroup(g.start, g.count, g.materialIndex);
-    geometry.boundingBox = source.boundingBox?.clone() ?? null;
-    geometry.boundingSphere = source.boundingSphere?.clone() ?? null;
-    const mesh = new Mesh(geometry, proxy.material);
-    mesh.name = `${proxy.name}-${suffix}`;
-    mesh.matrixAutoUpdate = false;
-    mesh.visible = false;
-    return mesh;
-  };
-
   const hasAtlasData =
     atlasMaterial !== null &&
-    source.getAttribute('uv') !== undefined &&
-    source.getAttribute('atlasTile') !== undefined;
-  const atlasGroups = hasAtlasData ? collapse(1, atlasMaterial) : textured;
+    geometry.getAttribute('uv') !== undefined &&
+    geometry.getAttribute(ATLAS_TILE) !== undefined;
+  const atlas = hasAtlasData ? collapse(1, atlasMaterial) : textured;
   const baked = collapse(2, bake.material);
   return {
-    atlas: atlasGroups.length < textured.length ? variant(atlasGroups, 'atlas') : null,
-    baked: baked.length < textured.length ? variant(baked, 'baked') : null,
+    textured,
+    atlas: atlas.length < textured.length ? atlas : null,
+    baked: baked.length < textured.length ? baked : null,
   };
 }
 

@@ -1,5 +1,5 @@
-import { Box3, BufferAttribute, BufferGeometry, Mesh, Sphere } from 'three';
-import type { Material, Object3D, MeshStandardMaterial } from 'three';
+import { Box3, BufferAttribute, BufferGeometry, Sphere } from 'three';
+import type { Material, Object3D, MeshStandardMaterial, Mesh } from 'three';
 import {
   gridStepFor,
   readAttributes,
@@ -15,6 +15,7 @@ import type { TypedArray } from '../simplify/prepareCore.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { ATLAS_TILE } from '../simplify/mergeCore.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
+import type { Group } from '../utils/shareGeometry.js';
 import { createSlicer } from '../utils/slicer.js';
 import {
   applyShadowFlags,
@@ -23,9 +24,9 @@ import {
   collectItems,
   createBakedMaterial,
   hlodAtlases,
+  createProxies,
   hlodStats,
   originalIndices,
-  proxyVariants,
   type BuildHlodResult,
 } from './buildHlod.js';
 import { Hlod, texturedProxy, type HlodNode } from './Hlod.js';
@@ -417,26 +418,20 @@ async function importHlodData(
         geometry.setAttribute(name, toBufferAttribute(a));
       }
       geometry.setIndex(new BufferAttribute(readIndex(reader, n.proxy.index, decoded), 1));
-      const textured = proxyMesh(geometry, n.proxy.groups, node, materials, '');
-      const variant = (groups: Groups | null | undefined, suffix: string): Mesh | null => {
-        if (!groups) return null;
-        const shared = new BufferGeometry();
-        for (const [name, attribute] of Object.entries(geometry.attributes)) {
-          shared.setAttribute(name, attribute);
-        }
-        shared.setIndex(geometry.getIndex());
-        geometries.push(shared);
-        return proxyMesh(shared, groups, node, materials, suffix);
-      };
-      node.proxies = proxyVariants(
-        n.error,
-        textured,
+      node.proxies = createProxies(
+        node,
+        geometry,
+        materials,
         {
-          baked: variant(n.proxy.bakedGroups, '-baked'),
-          atlas: variant(n.proxy.atlasGroups, '-atlas'),
+          textured: toGroups(n.proxy.groups),
+          baked: n.proxy.bakedGroups ? toGroups(n.proxy.bakedGroups) : null,
+          atlas: n.proxy.atlasGroups ? toGroups(n.proxy.atlasGroups) : null,
         },
         { baked: n.bakedError, atlas: n.atlasError ?? n.error },
       );
+      for (const { mesh } of node.proxies) {
+        if (mesh.geometry !== geometry) geometries.push(mesh.geometry);
+      }
       await slice();
     }
 
@@ -655,20 +650,6 @@ function groupsOf(geometry: BufferGeometry): Groups {
   return geometry.groups.map((g) => [g.start, g.count, g.materialIndex ?? 0]);
 }
 
-function proxyMesh(
-  geometry: BufferGeometry,
-  groups: Groups,
-  node: HlodNode,
-  materials: Material[],
-  suffix: string,
-): Mesh {
-  for (const [start, count, materialIndex] of groups)
-    geometry.addGroup(start, count, materialIndex);
-  geometry.boundingBox = node.box.clone();
-  geometry.boundingSphere = node.sphere.clone();
-  const mesh = new Mesh(geometry, materials);
-  mesh.name = `hlod-proxy-d${node.depth}${suffix}`;
-  mesh.matrixAutoUpdate = false;
-  mesh.visible = false;
-  return mesh;
+function toGroups(groups: Groups): Group[] {
+  return groups.map(([start, count, materialIndex]) => ({ start, count, materialIndex }));
 }
