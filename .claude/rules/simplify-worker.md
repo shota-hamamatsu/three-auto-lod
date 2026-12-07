@@ -1,0 +1,39 @@
+---
+paths:
+  - 'src/simplify/**'
+  - 'src/worker/**'
+  - 'test/simplify/**'
+  - 'test/worker/**'
+  - 'test/helpers/FakeWorker.ts'
+---
+
+# 簡略化・Worker の実装メモ
+
+仕組みは `docs/logic/simplification.md`。three 非依存のファイル・Worker の方針・同期版との一致は CLAUDE.md の前提。
+ここには守ること（と理由 1 行）だけを書く。**経緯と計測値は `.claude/notes/lod-and-simplify.md`**（挙動を変える前に該当節を読む）。
+
+## src/simplify/
+
+- `prepareCore`: `RawGeometry` → 簡略化入力（属性のデコード・group を range に・group 間共有頂点のロック・
+  非インデックスの完全一致溶接）。溶接後の属性は元の配列型のまま返し、level ジオメトリはそれを参照する。
+- `simplifyGeometry.ts`（three 側）: `toRawGeometry(geometry, { forTransfer })` は大きな buffer の一部を指す view だけ
+  コピーする（そのまま postMessage すると buffer 全体が複製される）。同期版も Worker 版と同じ `prepareArrays`。
+  `createLevelGeometry` / `createWeldedSource` はコピーなしで組み立てる。
+- `simplifyCore` は `vertexLock` があれば属性なしでも `simplifyWithAttributes`（`simplify` はロックを受け取らない）。
+
+## src/worker/
+
+- レベル並列化: preparer が準備して `MessageChannel` で helper へ送る。`distribute()` は preparer の担当を最少にする。
+  preparer の失敗は helper に error を送り、クラッシュ時は同じジョブの他の Worker を terminate してから reject。
+- `createSimplifyWorker()` の `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })` の形を
+  崩さない（Vite / webpack 5 が解釈する）。差し替えは `createWorker`（サブパス `three-auto-lod/worker` がエントリ）。
+- `simplify.worker.ts` は薄いラッパーで、本体は `handleSimplifyRequest.ts`。HLOD 用のリクエスト（`protocol.ts`）は
+  `mergeAndSimplify`（`quantize` は compact 後、位置・UV は Float32 のまま）、`borders`、`decode`。
+  `PrepareOptions.lockPositions` は `lockMatchingVertices` で `vertexLock` に足す。
+- `mergeCore` は `prepareCore` の `weld` / `positionRemap` を使う（逆向きは循環するので、共通部分は `prepareCore` に置く）。
+- テストでは `test/helpers/FakeWorker.ts`（`structuredClone` + transfer で buffer を detach する）を `createWorker` に渡す。
+
+## 中断（AbortSignal）
+
+- 待ち行列のジョブは除いて reject、実行中は `failJob`（その Worker を terminate。次の dispatch で作り直す）。
+- 投入済みジョブの Promise には `catch` を付けておく（unhandled にしない）。

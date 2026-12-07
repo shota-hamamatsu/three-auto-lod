@@ -1,29 +1,16 @@
 ---
 paths:
-  - 'src/simplify/**'
-  - 'src/worker/**'
   - 'src/lod/**'
-  - 'test/simplify/**'
-  - 'test/worker/**'
   - 'test/lod/**'
-  - 'test/helpers/**'
+  - 'test/helpers/shadowPassMaterial.ts'
 ---
 
-# 簡略化・Worker・メッシュ LoD の実装メモ
+# メッシュ LoD（AutoLod / InstancedLod / BatchedLod / buildLod）の実装メモ
 
-仕組みは `docs/logic/simplification.md` / `screen-space-error.md`。保存データ（lodData.ts）は `saved-data.md`。
-フェード（`AutoLod.update` の切り替え）を変えるときは `src/render/` を読む（`cross-fade.md` が読み込まれる）。
-three 非依存のファイル・Worker の方針・同期版との一致は CLAUDE.md の前提。ここには守ること（と理由 1 行）だけを書く。
+仕組みは `docs/logic/screen-space-error.md`、簡略化と Worker は `src/simplify/` / `src/worker/`（`simplify-worker.md`）、
+保存データ（lodData.ts）は `saved-data.md`。フェード（`update` の切り替え）を変えるときは `src/render/` を読む
+（`cross-fade.md` が読み込まれる）。ここには守ること（と理由 1 行）だけを書く。
 **経緯と計測値は `.claude/notes/lod-and-simplify.md`**（挙動を変える前に該当節を読む）。
-
-## src/simplify/
-
-- `prepareCore`: `RawGeometry` → 簡略化入力（属性のデコード・group を range に・group 間共有頂点のロック・
-  非インデックスの完全一致溶接）。溶接後の属性は元の配列型のまま返し、level ジオメトリはそれを参照する。
-- `simplifyGeometry.ts`（three 側）: `toRawGeometry(geometry, { forTransfer })` は大きな buffer の一部を指す view だけ
-  コピーする（そのまま postMessage すると buffer 全体が複製される）。同期版も Worker 版と同じ `prepareArrays`。
-  `createLevelGeometry` / `createWeldedSource` はコピーなしで組み立てる。
-- `simplifyCore` は `vertexLock` があれば属性なしでも `simplifyWithAttributes`（`simplify` はロックを受け取らない）。
 
 ## src/lod/
 
@@ -39,7 +26,7 @@ three 非依存のファイル・Worker の方針・同期版との一致は CLA
     `AutoLod.raycast` がレベル 0 だけを当てる。`raycast` で `false` を返して再帰を止める方式は使わない
     （レベル以外の子に当たらなくなる）。
 - `buildLod`: 同期版と Worker 版は `createPlan` / `applyPlan` を共有し、準備と簡略化の実行場所だけが違う。
-  **`createPlan` の対象判定や走査順を変えたら保存データの `FORMAT_VERSION` を上げる**。同じジオメトリは 1 回だけ簡略化。大きいジオメトリから投入する。スキップ理由は `stats.skipped`。
+  **`createPlan` の対象判定や走査順を変えたら保存データの `FORMAT_VERSION` を上げる**。同じジオメトリは 1 回だけ簡略化。置き換え（`applyPlan`）は全ジョブの完了後に行う（中断しても `inPlace` の入力が変わらないように）。大きいジオメトリから投入する。スキップ理由は `stats.skipped`。
 - `InstancedLod`:
   - `isLOD = true` の duck typing でレンダラに `update(camera)` を呼ばせる（`THREE.LOD` は継承しない）。
   - 行列・色の正は `source`（シーンに入れない）。`instanceMatrix.version` / `instanceColor.version` / `count` の変化で
@@ -55,21 +42,3 @@ three 非依存のファイル・Worker の方針・同期版との一致は CLA
     元のジオメトリを同じ順で先に足して ID を揃え、インスタンスは `_instanceInfo` を辿って addInstance、削除済みは
     追加後に deleteInstance。`_instanceInfo` / `_geometryInfo` は private だが r170 / r187 にある。
   - レベルが変わったものだけ `setGeometryIdAt`。`owners` 表で元の ID で足したインスタンスにも対応。フェードしない。
-
-## 中断（AbortSignal）
-
-- 待ち行列のジョブは除いて reject、実行中は `failJob`（その Worker を terminate。次の dispatch で作り直す）。
-- 投入済みジョブの Promise には `catch` を付けておく（unhandled にしない）。
-- 置き換え（`applyPlan`）は全ジョブの完了後なので、中断しても `inPlace` の入力は変わらない。
-
-## src/worker/
-
-- レベル並列化: preparer が準備して `MessageChannel` で helper へ送る。`distribute()` は preparer の担当を最少にする。
-  preparer の失敗は helper に error を送り、クラッシュ時は同じジョブの他の Worker を terminate してから reject。
-- `createSimplifyWorker()` の `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })` の形を
-  崩さない（Vite / webpack 5 が解釈する）。差し替えは `createWorker`（サブパス `three-auto-lod/worker` がエントリ）。
-- `simplify.worker.ts` は薄いラッパーで、本体は `handleSimplifyRequest.ts`。HLOD 用のリクエスト（`protocol.ts`）は
-  `mergeAndSimplify`（`quantize` は compact 後、位置・UV は Float32 のまま）、`borders`、`decode`。
-  `PrepareOptions.lockPositions` は `lockMatchingVertices` で `vertexLock` に足す。
-- `mergeCore` は `prepareCore` の `weld` / `positionRemap` を使う（逆向きは循環するので、共通部分は `prepareCore` に置く）。
-- テストでは `test/helpers/FakeWorker.ts`（`structuredClone` + transfer で buffer を detach する）を `createWorker` に渡す。
