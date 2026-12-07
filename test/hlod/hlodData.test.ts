@@ -11,7 +11,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildHlod, type BuildHlodResult } from '../../src/hlod/buildHlod.js';
 import { exportHlod, importHlod, importTuning } from '../../src/hlod/hlodData.js';
-import type { Hlod } from '../../src/hlod/Hlod.js';
+import { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { ContainerReader } from '../../src/io/container.js';
 import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
@@ -275,6 +275,15 @@ describe('exportHlod / importHlod', () => {
     const changed = createCity();
     (changed.children[3] as Mesh).geometry = new SphereGeometry(1, 23, 12);
     await expect(importHlod(changed, data)).rejects.toThrow('mesh #3');
+  });
+
+  it('exports only an Hlod made by buildHlod or importHlod, with its original meshes', async () => {
+    const { hlod } = await build(createCity());
+    const copy = new Hlod(hlod.root, hlod.materials);
+    await expect(exportHlod(copy)).rejects.toThrow(/created by buildHlod or importHlod/);
+    const leaf = hlod.nodes.find((n) => n.originals.length > 0)!;
+    leaf.originals[0] = leaf.originals[0]!.clone();
+    await expect(exportHlod(hlod)).rejects.toThrow(/original meshes of this Hlod were changed/);
   });
 
   it('rejects data of another format version', async () => {

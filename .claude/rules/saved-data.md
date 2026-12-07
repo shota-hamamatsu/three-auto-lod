@@ -27,9 +27,9 @@ paths:
 
 ## HLOD（hlodData.ts）
 
-- 照合はメッシュ数と各メッシュの三角形数（`collectItems` で入力を同じ順に集める）。元メッシュは `originalIndices` で対応付け。
+- 照合はメッシュ数と各メッシュの三角形数（`collectItems` で入力を同じ順に集める）。元メッシュは `hlodRecords`（WeakMap）の `originalIndices` で対応付け。
   マテリアルは入力メッシュの初出順の番号か焼き込みマテリアル。読み込み後、球は箱から求め、影のフラグは `applyShadowFlags` でやり直す。
-- 統計は `buildCounts`（WeakMap）。保存データ内の名前は旧名（`bakedMaterials` など）のまま。
+- 統計とアトラスも `hlodRecords`。保存データ内の名前は旧名（`bakedMaterials` など）のまま。
 - 位置・UV の格子は **0 基準**（proxy ごとの範囲基準だと境界で一致させた位置が別の値に丸まる）。読んだステップは
   `readGrids`（WeakMap）に覚えて再保存で使う（読み直して保存し直すとバイト一致。テストあり）。
 - index buffer コーデックは三角形の頂点を回転するので、`rotationSafe`（`atlasTile` が三角形内で一様）な proxy だけ。

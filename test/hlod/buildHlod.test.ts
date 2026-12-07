@@ -214,7 +214,7 @@ describe('cloneOriginal', () => {
     const [item] = (await collectItems(root)).items;
     if (!item) throw new Error('no item');
 
-    const clone = cloneOriginal(item, 0);
+    const clone = cloneOriginal(item);
     const reference = mesh.clone(false);
     expect(clone.constructor).toBe(Mesh);
     expect(clone.geometry).toBe(mesh.geometry);
@@ -254,7 +254,7 @@ describe('cloneOriginal', () => {
     root.add(mesh);
     const [item] = (await collectItems(root)).items;
     if (!item) throw new Error('no item');
-    const clone = cloneOriginal(item, 0);
+    const clone = cloneOriginal(item);
     expect(clone).toBeInstanceOf(Tagged);
     expect(clone.geometry).toBe(mesh.geometry);
   });

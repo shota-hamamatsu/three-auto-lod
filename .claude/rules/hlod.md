@@ -27,7 +27,7 @@ paths:
 - 誤差予算は `maxError` で渡す（比率だけだと `Prune` が物体を丸ごと消す）。三角形があったのに結果が空なら proxy を
   作らず `lost`（誤差は子の最大）。子が `lost` なら親も `lost`（結合すると穴）。保存データでは proxy が null のノード。
 - 元メッシュは `cloneOriginal`（`new Mesh(geometry, material).copy(source)`。サブクラスは `clone()`）で、
-  `originalIndices` を設定する（保存データの対応付け）。**`collectItems` / 分割 / `bakeLayouts` の順序を変えたら
+  呼び出し側が入力の番号を `originalIndices`（`hlodRecords` に入る）に記録する（保存データの対応付け）。**`collectItems` / 分割 / `bakeLayouts` の順序を変えたら
   保存データの `FORMAT_VERSION` を上げる**。対象外は `collectItems` の `skipReasonOf`。ライト等は持ち越さない。
 - proxy の影フラグは `applyShadowFlags`（下の元メッシュのどれかが持てば true）。
 - `readLinearTexture`: sRGB は最大 512 px で読み、画素ごとに linear にしてから box 縮小（canvas の縮小は sRGB のまま

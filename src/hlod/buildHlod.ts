@@ -249,9 +249,14 @@ export async function buildHlod(
   const nodeItems = new Map<HlodNode, Item[]>();
   const rootNode = await partition(items, 0, settings.maxPerLeaf, nodes, nodeItems, slice);
   const itemIndex = new Map(items.map((item, i) => [item, i]));
+  const originalIndices = new Map<Mesh, number>();
   for (const [node, list] of nodeItems) {
     await slice();
-    node.originals = list.map((item) => cloneOriginal(item, itemIndex.get(item) as number));
+    node.originals = list.map((item) => {
+      const clone = cloneOriginal(item);
+      originalIndices.set(clone, itemIndex.get(item) as number);
+      return clone;
+    });
   }
 
   const bake = settings.vertexColors
@@ -302,8 +307,13 @@ export async function buildHlod(
   hlod.name = root.name ? `${root.name} (HLOD)` : 'HLOD';
   const bakedMaterials = bake?.count ?? 0;
   const bakedTexturedMaterials = bake?.textured ?? 0;
-  buildCounts.set(hlod, { bakedMaterials, bakedTexturedMaterials, lockedBorderVertices });
-  if (atlas && ownMaterials.includes(atlas.material)) hlodAtlases.set(hlod, atlas.atlas);
+  hlodRecords.set(hlod, {
+    originalIndices,
+    atlas: atlas && ownMaterials.includes(atlas.material) ? atlas.atlas : null,
+    bakedMaterials,
+    bakedTexturedMaterials,
+    lockedBorderVertices,
+  });
   return {
     hlod,
     stats: hlodStats(nodes, {
@@ -541,23 +551,28 @@ export async function collectItems(
 }
 
 /**
- * Position of each original clone in the traversal order of the input (see
- * {@link collectItems}); used to export and re-import an HLOD.
+ * What `exportHlod` needs to know about an {@link Hlod} that is not in the object itself.
  * @internal
  */
-export const originalIndices = new WeakMap<Mesh, number>();
+export interface HlodRecord {
+  /**
+   * Position of each original clone in the traversal order of the input (see
+   * {@link collectItems}), by which saved data refers to the meshes.
+   */
+  originalIndices: ReadonlyMap<Mesh, number>;
+  /** The texture atlas the proxies are drawn with, if any. */
+  atlas: TextureAtlas | null;
+  /** Build statistics that are kept in saved data. */
+  bakedMaterials: number;
+  bakedTexturedMaterials: number;
+  lockedBorderVertices: number;
+}
 
-/** Texture atlas of each Hlod (kept in exported data). @internal */
-export const hlodAtlases = new WeakMap<Hlod, TextureAtlas>();
-
-/** Build statistics of each Hlod that are kept in exported data. @internal */
-export const buildCounts = new WeakMap<
-  Hlod,
-  { bakedMaterials: number; bakedTexturedMaterials: number; lockedBorderVertices: number }
->();
+/** The {@link HlodRecord} of each Hlod created by `buildHlod` or `importHlod`. @internal */
+export const hlodRecords = new WeakMap<Hlod, HlodRecord>();
 
 /** A clone of an original mesh with its transform relative to the HLOD root. @internal */
-export function cloneOriginal(item: Item, index: number): Mesh {
+export function cloneOriginal(item: Item): Mesh {
   const source = item.mesh;
   // `clone()` runs `new Mesh()`, whose default arguments create a geometry and a material that
   // `copy` then replaces: constructing with the source's own is the same mesh in 60% of the time
@@ -570,7 +585,6 @@ export function cloneOriginal(item: Item, index: number): Mesh {
   clone.matrixAutoUpdate = false;
   clone.matrix.copy(item.matrix);
   clone.matrixWorldNeedsUpdate = true;
-  originalIndices.set(clone, index);
   return clone;
 }
 
