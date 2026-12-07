@@ -14,7 +14,7 @@ import { fadeClock } from '../render/FadeController.js';
 import {
   DEFAULT_HYSTERESIS,
   defaultDistance,
-  distanceFactor,
+  errorToDistance,
   type ScreenSpaceErrorParams,
 } from './AutoLod.js';
 import { shareGeometry } from '../utils/shareGeometry.js';
@@ -240,10 +240,9 @@ export class InstancedLod extends Object3D {
 
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
-    const worldScale = this.matrixWorld.getMaxScaleOnAxis();
-    const k = distanceFactor(params);
+    const k = errorToDistance(this, params);
     this.levels.forEach((level, i) => {
-      level.distance = (this.levelErrors[i] ?? 0) * worldScale * k;
+      level.distance = (this.levelErrors[i] ?? 0) * k;
     });
   }
 
@@ -290,6 +289,8 @@ export class InstancedLod extends Object3D {
       const scale = scales[i] as number;
       const current = selected[i] as number;
 
+      // Same selection as AutoLod (THREE.LOD), inlined: a shared function made this loop about
+      // 30% slower (1,000,000 instances: 32 -> 42 ms per update).
       let l = 1;
       for (; l < levels.length; l++) {
         const level = levels[l] as InstancedLodLevel;

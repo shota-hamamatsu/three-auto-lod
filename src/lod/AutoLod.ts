@@ -45,6 +45,15 @@ export function defaultDistance(error: number): number {
 /** Hysteresis of the levels created by this library unless given (`BuildLodOptions.hysteresis`). @internal */
 export const DEFAULT_HYSTERESIS = 0.1;
 
+/**
+ * Switch distance per unit of geometric error (local units) for `object`: {@link distanceFactor}
+ * times the object's world scale.
+ * @internal
+ */
+export function errorToDistance(object: Object3D, params: ScreenSpaceErrorParams): number {
+  return object.matrixWorld.getMaxScaleOnAxis() * distanceFactor(params);
+}
+
 const _cameraPosition = new Vector3();
 const _objectPosition = new Vector3();
 
@@ -208,10 +217,9 @@ export class AutoLod extends LOD {
 
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
-    const worldScale = this.matrixWorld.getMaxScaleOnAxis();
-    const k = distanceFactor(params);
+    const k = errorToDistance(this, params);
     this.levels.forEach((level, i) => {
-      level.distance = (this.levelErrors[i] ?? 0) * worldScale * k;
+      level.distance = (this.levelErrors[i] ?? 0) * k;
     });
   }
 }

@@ -11,7 +11,7 @@ import type { Camera } from 'three';
 import {
   DEFAULT_HYSTERESIS,
   defaultDistance,
-  distanceFactor,
+  errorToDistance,
   type ScreenSpaceErrorParams,
 } from './AutoLod.js';
 import { inShadowPass } from './shadowPass.js';
@@ -104,9 +104,8 @@ export class BatchedLod extends Object3D {
 
   /** Recomputes the switch distances from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
-    const worldScale = this.matrixWorld.getMaxScaleOnAxis();
-    const k = distanceFactor(params);
-    for (const g of this.geometries) g.distances = g.errors.map((e) => e * worldScale * k);
+    const k = errorToDistance(this, params);
+    for (const g of this.geometries) g.distances = g.errors.map((e) => e * k);
   }
 
   /** Selects the level of every instance for `camera`. */
@@ -135,6 +134,7 @@ export class BatchedLod extends Object3D {
       _scale.setFromMatrixScale(_matrix);
       const scale = Math.max(_scale.x, _scale.y, _scale.z);
 
+      // Same selection as AutoLod (THREE.LOD), inlined in the per-instance loop (see InstancedLod).
       let l = 1;
       for (; l < g.ids.length; l++) {
         let levelDistance = (g.distances[l] ?? 0) * scale;
