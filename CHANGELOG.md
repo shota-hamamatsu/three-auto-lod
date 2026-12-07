@@ -13,6 +13,9 @@
 - Fix: custom shadow materials (`customDepthMaterial` / `customDistanceMaterial`) were lost: `buildLod` (unless
   `inPlace`) and `buildHlod` work on clones, which three.js makes without them, and the simplified levels of an
   `AutoLod` never had them. Shadows of alpha-tested or displaced meshes now keep their shape.
+- Fix: `precompileFade` compiled the dithered clones of a mesh's own `customDepthMaterial` /
+  `customDistanceMaterial` without the side and alpha test that three.js copies into them from the mesh's
+  material, so the first fade of such a mesh still compiled a shadow program.
 
 ## 0.3.0
 

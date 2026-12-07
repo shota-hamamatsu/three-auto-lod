@@ -271,6 +271,22 @@ describe('precompileFade', () => {
       expect(sample.alphaTest).toBe(0.5);
     });
 
+    it('copies the mesh material state into fade clones of a custom depth material', async () => {
+      const { scene, lod, material, compiler } = shadowScene(new DirectionalLight());
+      // three.js overwrites side and alphaTest of custom shadow materials before drawing.
+      const custom = new MeshDepthMaterial({ alphaTest: 0.5 });
+      for (const level of lod.levels) (level.object as Mesh).customDepthMaterial = custom;
+      await precompileFade(compiler, scene, new PerspectiveCamera());
+      const own = new Set(fadeMaterialCache.all(custom));
+      const compiled = compiler.shadowClones.filter((c) => own.has(c.material));
+      expect(compiled).toHaveLength(CLONES_PER_MATERIAL);
+      expect(compiled.every((c) => c.material.side === BackSide)).toBe(true);
+      expect(compiled.every((c) => c.material.alphaTest === material.alphaTest)).toBe(true);
+      // The user's own custom material is compiled as it is.
+      expect(custom.alphaTest).toBe(0.5);
+      expect(custom.side).toBe(FrontSide);
+    });
+
     it('follows VSMShadowMap: unflipped side, receivers too, no point lights', async () => {
       const { scene, lod, compiler } = shadowScene(new DirectionalLight());
       scene.add(Object.assign(new PointLight(), { castShadow: true }));

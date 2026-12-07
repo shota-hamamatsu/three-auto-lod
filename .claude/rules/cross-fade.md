@@ -60,6 +60,8 @@ paths:
 - three の `getDepthMaterial` と同じ分け方で、専用セット（`shadowVariantOf`、元マテリアルごと）と共有セット（`null`）。
   共有セットは map / alphaMap を常に null に固定する（`pinNull`。map の有無でプログラムが決まってしまうため）。
 - マテリアル配列のメッシュは先頭のマテリアルでセットを選ぶ。
+- three は利用者の custom 影マテリアルにも side / alphaTest などを写す → `precompileFade` はそのクローンにも
+  `copyShadowState`（先頭のマテリアルから。利用者の custom 自体には写さない）。
 - VSM: three は side を反転せず、receiveShadow のメッシュも描き、点光源の影は描かない。`copyShadowState(target, material, vsm)`
   と `precompileFade`（`renderer.shadowMap.type` を見る）はこれに合わせる。
 
