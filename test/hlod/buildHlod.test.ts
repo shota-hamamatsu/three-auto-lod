@@ -11,12 +11,8 @@ import {
   Vector3,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  buildHlod,
-  cloneOriginal,
-  collectItems,
-  type BuildHlodResult,
-} from '../../src/hlod/buildHlod.js';
+import { buildHlod, type BuildHlodResult } from '../../src/hlod/buildHlod.js';
+import { cloneOriginal, collectItems } from '../../src/hlod/hlodInputs.js';
 import type { HlodNode } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';

@@ -17,16 +17,10 @@ import { ATLAS_TILE } from '../simplify/mergeCore.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import type { Group } from '../utils/shareGeometry.js';
 import { createSlicer } from '../utils/slicer.js';
-import {
-  applyShadowFlags,
-  cloneOriginal,
-  collectItems,
-  createBakedMaterial,
-  createProxies,
-  hlodStats,
-  hlodRecords,
-  type BuildHlodResult,
-} from './buildHlod.js';
+import type { BuildHlodResult } from './buildHlod.js';
+import { applyShadowFlags, createProxies, hlodRecords, hlodStats } from './hlodAssembly.js';
+import { cloneOriginal, collectItems } from './hlodInputs.js';
+import { createBakedMaterial } from './proxyBake.js';
 import { Hlod, texturedProxy, type HlodNode } from './Hlod.js';
 import {
   createAtlasMaterial,

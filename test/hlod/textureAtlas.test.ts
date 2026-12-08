@@ -19,7 +19,7 @@ import {
   tileCode,
   type TextureAtlas,
 } from '../../src/hlod/textureAtlas.js';
-import { distanceFactor } from '../../src/lod/AutoLod.js';
+import { distanceFactor } from '../../src/lod/screenSpaceError.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';

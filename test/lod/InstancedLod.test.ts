@@ -12,7 +12,7 @@ import {
   type Object3D,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { distanceFactor, updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { distanceFactor, updateLodThresholds } from '../../src/lod/screenSpaceError.js';
 import { buildLod, buildLodAsync } from '../../src/lod/buildLod.js';
 import { InstancedLod, isInstancedLod } from '../../src/lod/InstancedLod.js';
 import { exportLod, importLod } from '../../src/lod/lodData.js';

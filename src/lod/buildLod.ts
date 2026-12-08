@@ -15,7 +15,8 @@ import {
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import { copyDrawState, copyShadowMaterials } from '../utils/drawState.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
-import { AutoLod, DEFAULT_HYSTERESIS } from './AutoLod.js';
+import { AutoLod } from './AutoLod.js';
+import { DEFAULT_HYSTERESIS } from './screenSpaceError.js';
 import type { BatchedLod } from './BatchedLod.js';
 import { createBatchedLod, extractBatchedGeometries } from './BatchedLod.js';
 import { InstancedLod } from './InstancedLod.js';

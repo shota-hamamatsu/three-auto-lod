@@ -12,7 +12,7 @@ import {
   type Object3D,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { distanceFactor, updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { distanceFactor, updateLodThresholds } from '../../src/lod/screenSpaceError.js';
 import type { BatchedLod } from '../../src/lod/BatchedLod.js';
 import {
   compactGeometry,

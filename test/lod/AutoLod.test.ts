@@ -11,7 +11,8 @@ import {
   type Object3D,
 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { AutoLod, distanceFactor, updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { AutoLod } from '../../src/lod/AutoLod.js';
+import { distanceFactor, updateLodThresholds } from '../../src/lod/screenSpaceError.js';
 import { shadowPassMaterial } from '../helpers/shadowPassMaterial.js';
 
 describe('distanceFactor', () => {

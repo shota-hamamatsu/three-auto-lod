@@ -20,7 +20,8 @@ import {
   type Object3D,
 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { AutoLod, updateLodThresholds } from '../../src/lod/AutoLod.js';
+import { AutoLod } from '../../src/lod/AutoLod.js';
+import { updateLodThresholds } from '../../src/lod/screenSpaceError.js';
 import { InstancedLod } from '../../src/lod/InstancedLod.js';
 import { FADE_STEPS, fadeMaterialCache } from '../../src/render/crossFade.js';
 import { isFadeSource, precompileFade } from '../../src/render/precompileFade.js';
