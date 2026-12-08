@@ -108,8 +108,7 @@ interface HlodBody {
   nodes: NodeData[];
   bakedMaterials: number;
   bakedTexturedMaterials: number;
-  /** Absent in data written before border locking. */
-  lockedBorderVertices?: number;
+  lockedBorderVertices: number;
 }
 
 type Groups = [number, number, number][];
@@ -119,8 +118,6 @@ interface NodeData {
   /** min xyz, max xyz */
   box: number[];
   error: number;
-  /** Not read any more (written as `bakedError` for older readers). */
-  textureError: number;
   /** Error of the baked variant (`error` when there is none). */
   bakedError: number;
   children: number[];
@@ -133,12 +130,10 @@ interface NodeData {
     /** Groups of the baked variant (same buffers), if any. */
     bakedGroups: Groups | null;
     /** Groups of the atlas variant (same buffers), if any. */
-    atlasGroups?: Groups | null;
+    atlasGroups: Groups | null;
   } | null;
-  /** Not read any more (written as `atlasError` for older readers). */
-  atlasTextureError?: number;
   /** Error of the atlas variant (`error` when there is none). */
-  atlasError?: number;
+  atlasError: number;
 }
 
 /**
@@ -212,9 +207,7 @@ export async function exportHlod(
       depth: node.depth,
       box: [...node.box.min.toArray(), ...node.box.max.toArray()],
       error: node.error,
-      textureError: baked?.error ?? node.error,
       bakedError: baked?.error ?? node.error,
-      atlasTextureError: atlased?.error ?? node.error,
       atlasError: atlased?.error ?? node.error,
       children: node.children.map((c) => nodeIndex.get(c) as number),
       items: node.originals.map((m) => record.originalIndices.get(m) as number),
@@ -430,7 +423,7 @@ async function importHlodData(
           baked: n.proxy.bakedGroups ? toGroups(n.proxy.bakedGroups) : null,
           atlas: n.proxy.atlasGroups ? toGroups(n.proxy.atlasGroups) : null,
         },
-        { baked: n.bakedError, atlas: n.atlasError ?? n.error },
+        { baked: n.bakedError, atlas: n.atlasError },
       );
       for (const { mesh } of node.proxies) {
         if (mesh.geometry !== geometry) geometries.push(mesh.geometry);
@@ -448,7 +441,7 @@ async function importHlodData(
       hlodMeshes: items.length,
       skipped,
       originalTriangles,
-      lockedBorderVertices: body.lockedBorderVertices ?? 0,
+      lockedBorderVertices: body.lockedBorderVertices,
       bake: { materials: body.bakedMaterials, texturedMaterials: body.bakedTexturedMaterials },
       atlas: {
         textures: atlas ? atlas.pixels.length / (atlas.tileSize * atlas.tileSize * 4) : 0,

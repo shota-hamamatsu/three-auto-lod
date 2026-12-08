@@ -59,7 +59,7 @@ const result = await precompileFade(renderer, scene, camera);
 `InstancedLod` fades per instance. A switching instance is in the `InstancedMesh` of both the old
 and the new level, and a per-instance attribute (`lodFade`) sets its dither amount and direction.
 Opacity is not quantized, so each original material has a single clone
-(`fadeMaterialCache.instanced(material)`), shown only by levels that have fading instances.
+(`fadeMaterialCache.clone(material, 'instanced')`), shown only by levels that have fading instances.
 `precompileFade` compiles it too.
 
 `BatchedLod` (`BatchedMesh`) does not fade; it switches instantly.

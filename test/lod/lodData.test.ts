@@ -1,3 +1,4 @@
+import { FORMAT_VERSION } from '../../src/io/container.js';
 import {
   BoxGeometry,
   Group,
@@ -152,7 +153,7 @@ describe('exportLod / importLod', () => {
     const data = await exportLod(buildLod(createScene(), { ratios: [0.5] }));
     new DataView(data).setUint32(4, 2, true);
     await expect(importLod(createScene(), data)).rejects.toThrow(
-      'Unsupported three-auto-lod data version 2 (expected 3)',
+      `Unsupported three-auto-lod data version 2 (expected ${FORMAT_VERSION})`,
     );
   });
 

@@ -16,7 +16,7 @@ describe('container', () => {
     };
     const data = await writer.finish('test', body);
     expect(new DataView(data).getUint32(4, true)).toBe(FORMAT_VERSION);
-    expect(FORMAT_VERSION).toBe(3);
+    expect(FORMAT_VERSION).toBe(4);
     expect(data.byteLength).toBeLessThan(vertices.byteLength + index.byteLength);
 
     const reader = await ContainerReader.open<typeof body>(data, 'test');

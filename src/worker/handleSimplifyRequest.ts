@@ -57,23 +57,15 @@ export async function handleSimplifyRequest(request: SimplifyRequest): Promise<H
           request.ratios,
           request.options,
           request.shareWith,
-          request.compact,
-          false,
         );
       case 'mergeAndSimplify': {
         const merged = mergeArrays(request.geometries, request.inputs, {
           bake: request.bake,
           atlas: request.atlas,
         });
-        return prepareAndSimplify(
-          request.id,
-          merged,
-          [request.ratio],
-          request.options,
-          [],
-          true,
-          request.quantize,
-        );
+        return prepareAndSimplify(request.id, merged, [request.ratio], request.options, [], {
+          quantize: request.quantize,
+        });
       }
       case 'borders': {
         const result = borderPositions(request.geometry);
@@ -101,8 +93,8 @@ function prepareAndSimplify(
   ratios: readonly number[],
   options: CoreSimplifyOptions & PrepareOptions,
   shareWith: readonly MessagePort[],
-  compact: boolean,
-  quantize: boolean,
+  /** Give each level its own vertex buffers with only the vertices it uses (HLOD proxies). */
+  compact?: { quantize: boolean },
 ): Handled {
   const prepared = prepareArrays(geometry, options);
   const input: SimplifyInput = {
@@ -127,7 +119,7 @@ function prepareAndSimplify(
       indices: (compacted[i] as CompactedMesh).indices,
     }));
     levelAttributes = compacted.map((c) =>
-      quantize ? quantizeAttributes(c.attributes) : c.attributes,
+      compact.quantize ? quantizeAttributes(c.attributes) : c.attributes,
     );
   }
   const welded = compact ? null : prepared.welded;

@@ -1,3 +1,4 @@
+import { FORMAT_VERSION } from '../../src/io/container.js';
 import {
   DataTexture,
   Group,
@@ -290,7 +291,7 @@ describe('exportHlod / importHlod', () => {
     const data = await exportHlod((await build(createCity())).hlod);
     new DataView(data).setUint32(4, 2, true);
     await expect(importHlod(createCity(), data)).rejects.toThrow(
-      'Unsupported three-auto-lod data version 2 (expected 3)',
+      `Unsupported three-auto-lod data version 2 (expected ${FORMAT_VERSION})`,
     );
   });
 

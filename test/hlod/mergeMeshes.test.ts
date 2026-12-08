@@ -176,7 +176,7 @@ describe('mergeMeshes with vertex color baking', () => {
   const bake = { material: baked, colorOf: (m: Material) => bakedColorOf(m) };
   const standard = (color: string) => new MeshStandardMaterial({ color });
 
-  it('folds bakeable materials into one group with per-vertex colors', () => {
+  it('writes the colors of bakeable materials per vertex, one group per material', () => {
     const table = new MaterialTable();
     const red = standard('#ff0000');
     const blue = standard('#0000ff');
@@ -189,30 +189,36 @@ describe('mergeMeshes with vertex color baking', () => {
       table,
       { bake },
     );
-    expect(merged.groups).toEqual([{ start: 0, count: 72, materialIndex: 0 }]);
-    expect(table.list).toEqual([baked]);
+    expect(merged.groups).toEqual([
+      { start: 0, count: 36, materialIndex: 0 },
+      { start: 36, count: 36, materialIndex: 1 },
+    ]);
+    expect(table.list).toEqual([red, blue]);
     const color = merged.getAttribute('color');
     const n = box.getAttribute('position').count;
     expect([color.getX(0), color.getY(0), color.getZ(0)]).toEqual([1, 0, 0]);
     expect([color.getX(n), color.getY(n), color.getZ(n)]).toEqual([0, 0, 1]);
   });
 
-  it('keeps non-bakeable materials in their own group with white vertices', () => {
+  it('puts bakeable materials first and gives non-bakeable ones white vertices', () => {
     const table = new MaterialTable();
     const glass = new MeshStandardMaterial({ color: '#00ff00', transparent: true });
+    const bakeable = standard('#ff0000');
     const merged = mergeMeshes(
       [
-        { geometry: new BoxGeometry(), matrix: null, material: standard('#ff0000') },
         { geometry: new BoxGeometry(), matrix: null, material: glass },
+        { geometry: new BoxGeometry(), matrix: null, material: bakeable },
         { geometry: new BoxGeometry(), matrix: null, material: red },
       ],
       table,
       { bake },
     );
-    expect(merged.groups.map((g) => table.list[g.materialIndex!])).toEqual([baked, glass, red]);
+    expect(merged.groups.map((g) => table.list[g.materialIndex!])).toEqual([bakeable, glass, red]);
+    expect(table.list).not.toContain(baked);
     const color = merged.getAttribute('color');
     const n = new BoxGeometry().getAttribute('position').count;
-    expect([color.getX(n), color.getY(n), color.getZ(n)]).toEqual([1, 1, 1]);
+    expect([color.getX(0), color.getY(0), color.getZ(0)]).toEqual([1, 1, 1]); // glass
+    expect([color.getX(n), color.getY(n), color.getZ(n)]).toEqual([1, 0, 0]);
   });
 
   it('multiplies existing vertex colors when the material uses them', () => {
@@ -255,7 +261,7 @@ describe('canBakeMaterial', () => {
   });
 });
 
-describe('mergeMeshes keepMaterialGroups / colorsBaked', () => {
+describe('mergeMeshes material groups / colorsBaked', () => {
   const baked = new MeshStandardMaterial({ vertexColors: true });
   const bake = { material: baked, colorOf: (m: Material) => bakedColorOf(m) };
 
@@ -273,7 +279,7 @@ describe('mergeMeshes keepMaterialGroups / colorsBaked', () => {
         { geometry: box, matrix: null, material: b },
       ],
       table,
-      { bake, keepMaterialGroups: true },
+      { bake },
     );
     expect(merged.groups.map((g) => table.list[g.materialIndex!])).toEqual([a, b, glass]);
     expect(table.list).not.toContain(baked);
@@ -291,13 +297,12 @@ describe('mergeMeshes keepMaterialGroups / colorsBaked', () => {
     geometry.setAttribute('color', new BufferAttribute(new Float32Array(count * 3).fill(0.5), 3));
     const first = mergeMeshes([{ geometry, matrix: null, material: tinted }], table, {
       bake,
-      keepMaterialGroups: true,
     });
     expect(first.getAttribute('color').getX(0)).toBe(0.25);
     const second = mergeMeshes(
       [{ geometry: first, matrix: null, material: table.list, colorsBaked: true }],
       table,
-      { bake, keepMaterialGroups: true },
+      { bake },
     );
     expect(second.getAttribute('color').getX(0)).toBe(0.25);
   });

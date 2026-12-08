@@ -77,8 +77,12 @@ describe('FadeMaterialCache', () => {
     const clones = cache.all(material);
     expect(clones).toHaveLength(2 * (FADE_STEPS - 1));
     expect(new Set(clones).size).toBe(clones.length);
-    expect(cache.get(material, 0.5, 'in')).toBe(cache.get(material, 0.51, 'in'));
-    expect(cache.get(material, 0.5, 'in')).not.toBe(cache.get(material, 0.5, 'out'));
+    expect(cache.clone(material, { opacity: 0.5, mode: 'in' })).toBe(
+      cache.clone(material, { opacity: 0.51, mode: 'in' }),
+    );
+    expect(cache.clone(material, { opacity: 0.5, mode: 'in' })).not.toBe(
+      cache.clone(material, { opacity: 0.5, mode: 'out' }),
+    );
     expect(cache.sourceOf(clones[3]!)).toBe(material);
     expect(cache.sourceOf(material)).toBe(material);
     // All clones share one program.
@@ -101,12 +105,16 @@ describe('FadeMaterialCache', () => {
     const cache = new FadeMaterialCache();
     const plane = new Plane(new Vector3(1, 0, 0), 0);
     const material = new MeshStandardMaterial({ clippingPlanes: [plane] });
-    const clones = [...cache.all(material), cache.instanced(material)];
+    const clones = [...cache.all(material), cache.clone(material, 'instanced')];
     for (const clone of clones) expect(clone.clippingPlanes).toBe(material.clippingPlanes);
     plane.constant = 2;
-    expect(cache.get(material, 0.5, 'in').clippingPlanes?.[0]?.constant).toBe(2);
+    expect(cache.clone(material, { opacity: 0.5, mode: 'in' }).clippingPlanes?.[0]?.constant).toBe(
+      2,
+    );
     // Materials without clipping keep none.
-    expect(cache.get(new MeshStandardMaterial(), 0.5, 'in').clippingPlanes).toBeNull();
+    expect(
+      cache.clone(new MeshStandardMaterial(), { opacity: 0.5, mode: 'in' }).clippingPlanes,
+    ).toBeNull();
   });
 });
 
@@ -204,11 +212,14 @@ describe('shadowVariantOf', () => {
     const cutout = new MeshStandardMaterial({ map: new Texture(), alphaTest: 0.5 });
     expect(shadowVariantOf(cutout)).toBe(cutout);
     const cache = new FadeMaterialCache();
-    const depth = cache.shadow('depth', cutout, 0.5, 'in');
+    const depth = cache.shadowClone('depth', cutout, { opacity: 0.5, mode: 'in' });
     expect(cache.isShadowClone(depth)).toBe(true);
     expect(cache.allShadow('depth', cutout)).not.toBe(cache.allShadow('depth', null));
     // The shared set ignores maps (no alpha test), so its program does not depend on them.
-    const shared = cache.shadow('depth', new MeshStandardMaterial(), 0.5, 'in');
+    const shared = cache.shadowClone('depth', new MeshStandardMaterial(), {
+      opacity: 0.5,
+      mode: 'in',
+    });
     copyShadowState(shared, new MeshStandardMaterial({ map: new Texture() }));
     expect((shared as MeshDepthMaterial).map).toBeNull();
     copyShadowState(depth, cutout);
@@ -240,19 +251,21 @@ describe('instanced fade clones', () => {
   it('are one shared clone per material, released with it', () => {
     const cache = new FadeMaterialCache();
     const material = new MeshStandardMaterial();
-    const clone = cache.instanced(material);
-    expect(cache.instanced(material)).toBe(clone);
+    const clone = cache.clone(material, 'instanced');
+    expect(cache.clone(material, 'instanced')).toBe(clone);
     expect(cache.sourceOf(clone)).toBe(material);
     expect(clone.customProgramCacheKey()).toContain('hlod-fade-instanced');
-    expect(cache.instancedShadow('depth', material)).toBe(cache.instancedShadow('depth', material));
-    expect(cache.instancedShadow('depth', material)).not.toBe(
-      cache.shadow('depth', material, 0.5, 'in'),
+    expect(cache.shadowClone('depth', material, 'instanced')).toBe(
+      cache.shadowClone('depth', material, 'instanced'),
+    );
+    expect(cache.shadowClone('depth', material, 'instanced')).not.toBe(
+      cache.shadowClone('depth', material, { opacity: 0.5, mode: 'in' }),
     );
     let disposed = false;
     clone.addEventListener('dispose', () => (disposed = true));
     material.dispose();
     expect(disposed).toBe(true);
-    expect(cache.instanced(material)).not.toBe(clone);
+    expect(cache.clone(material, 'instanced')).not.toBe(clone);
   });
 });
 
@@ -260,12 +273,12 @@ describe('setNodeFade', () => {
   it('applies to existing and new clones with their spec', () => {
     const cache = new FadeMaterialCache();
     const a = new MeshStandardMaterial();
-    const existing = cache.get(a, 0.25, 'out');
+    const existing = cache.clone(a, { opacity: 0.25, mode: 'out' });
     const seen = new Map<unknown, FadeSpec>();
     cache.setNodeFade((clone, spec) => seen.set(clone, spec));
     expect(seen.get(existing)).toEqual({ opacity: 0.25, mode: 'out' });
     expect(seen.size).toBe(2 * (FADE_STEPS - 1));
-    const instanced = cache.instanced(new MeshStandardMaterial());
+    const instanced = cache.clone(new MeshStandardMaterial(), 'instanced');
     expect(seen.get(instanced)).toBe('instanced');
   });
 });

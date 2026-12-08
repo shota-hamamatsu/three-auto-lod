@@ -58,7 +58,7 @@ const result = await precompileFade(renderer, scene, camera);
 
 `InstancedLod` はインスタンスごとにフェードします。切り替え中のインスタンスは新旧 2 つのレベルの
 `InstancedMesh` に入り、インスタンスごとの属性（`lodFade`）でディザの割合と向きを決めます。
-不透明度は量子化せず、元マテリアルごとにクローンは 1 つです（`fadeMaterialCache.instanced(material)`）。
+不透明度は量子化せず、元マテリアルごとにクローンは 1 つです（`fadeMaterialCache.clone(material, 'instanced')`）。
 フェード中のインスタンスがあるレベルだけ、そのクローンに差し替えます。`precompileFade` はこれもコンパイルします。
 
 `BatchedLod`（`BatchedMesh`）はフェードせず、即時に切り替わります。

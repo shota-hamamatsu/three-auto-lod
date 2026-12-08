@@ -9,7 +9,7 @@ import {
   Vector3,
 } from 'three';
 import type { Camera, Intersection, Material, Raycaster } from 'three';
-import { fadeMaterialCache, INSTANCED_FADE_ATTRIBUTE } from '../render/crossFade.js';
+import { fadeClonesOf, INSTANCED_FADE_ATTRIBUTE, setMaterials } from '../render/crossFade.js';
 import { fadeClock } from '../render/FadeController.js';
 import {
   DEFAULT_HYSTERESIS,
@@ -586,24 +586,12 @@ function inFrustum(centers: Float32Array, i: number, radius: number): boolean {
 
 /** Shows the level's materials, or their instanced fade clones while instances fade. */
 function setLevelMaterials(level: InstancedLodLevel, source: InstancedMesh, fading: boolean): void {
-  const mesh = level.object;
-  const base = level.material;
-  if (!fading) {
-    mesh.material = base;
-    mesh.customDepthMaterial = source.customDepthMaterial;
-    mesh.customDistanceMaterial = source.customDistanceMaterial;
-    return;
-  }
-  const cache = fadeMaterialCache;
-  mesh.material = Array.isArray(base) ? base.map((m) => cache.instanced(m)) : cache.instanced(base);
-  const first = Array.isArray(base) ? base[0] : base;
-  const shadow = (
-    kind: 'depth' | 'distance',
-    custom: Material | undefined,
-  ): Material | undefined =>
-    custom ? cache.instanced(custom) : first ? cache.instancedShadow(kind, first) : undefined;
-  mesh.customDepthMaterial = shadow('depth', source.customDepthMaterial);
-  mesh.customDistanceMaterial = shadow('distance', source.customDistanceMaterial);
+  const base = {
+    material: level.material,
+    depth: source.customDepthMaterial,
+    distance: source.customDistanceMaterial,
+  };
+  setMaterials(level.object, fading ? fadeClonesOf(base, 'instanced') : base);
 }
 
 /** Type guard for {@link InstancedLod}. */
