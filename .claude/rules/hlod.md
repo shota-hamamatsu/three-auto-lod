@@ -15,7 +15,7 @@ paths:
 
 ## 構築（buildHlod.ts）
 
-- メインスレッドの長いループ（`partition`・clone・`nodeBorderLocks`・`collectItems`・`analyzeTextures`・保存データの
+- メインスレッドの長いループ（`partition`・clone・`nodeBorderLocks`・`collectItems`・`createBake`（テクスチャ解析）・`buildAtlas`・保存データの
   読み書き）は `createSlicer`（`src/utils/slicer.ts`, 8 ms ごとに yield・中断確認）で区切る。ループを足すときも区切る。
   `partition` はノード番号を深さ優先に保つため子を順に await する。
 - `BuildHlodOptions` は簡略化のオプションのうち `normalWeight` / `colorWeight` / `prune` だけを受け付けて Worker へ渡す
@@ -27,7 +27,7 @@ paths:
 - 誤差予算は `maxError` で渡す（比率だけだと `Prune` が物体を丸ごと消す）。三角形があったのに結果が空なら proxy を
   作らず `lost`（誤差は子の最大）。子が `lost` なら親も `lost`（結合すると穴）。保存データでは proxy が null のノード。
 - 元メッシュは `cloneOriginal`（`new Mesh(geometry, material).copy(source)`。サブクラスは `clone()`）で、
-  `originalIndices` を設定する（保存データの対応付け）。**`collectItems` / 分割 / `applyBakeLayouts` の順序を変えたら
+  呼び出し側が入力の番号を `originalIndices`（`hlodRecords` に入る）に記録する（保存データの対応付け）。**`collectItems` / 分割 / `bakeLayouts` の順序を変えたら
   保存データの `FORMAT_VERSION` を上げる**。対象外は `collectItems` の `skipReasonOf`。ライト等は持ち越さない。
 - proxy の影フラグは `applyShadowFlags`（下の元メッシュのどれかが持てば true）。
 - `readLinearTexture`: sRGB は最大 512 px で読み、画素ごとに linear にしてから box 縮小（canvas の縮小は sRGB のまま
@@ -35,14 +35,15 @@ paths:
 
 ## 結合・焼き込み（mergeMeshes.ts / mergeCore.ts / bakeMaterial.ts）
 
-- 本体は three 非依存の `mergeCore.mergeArrays`（Worker でも同期でも同じコード）。`mergeMeshes` は薄い層。
+- 本体は three 非依存の `mergeCore.mergeArrays`（Worker で動く）。`mergeMeshes.ts` はメインで入力を作る
+  `createMergeJob` だけ（同期で結合するのはテスト用ヘルパー `test/helpers/mergeMeshes.ts`）。
 - 欠けた属性の扱いは docs/logic/hlod.md の通り。`uv` などを「全入力が持つときだけ」に戻さない。
 - 焼けるかは `bakedColorOf`、roughness / metalness は `bakedSurfaceOf`（Phong は sqrt(2 / (shininess + 2))、
   Lambert は 1、どちらも metalness 0）。**`roughnessMap` / `metalnessMap` の平均（G / B）を必ず掛ける**
   （glTF は係数 1 + マップ）。読めないマップは roughness 1 / metalness 0。`transmission > 0` は焼かない。
 - 複数マテリアルで共有される頂点は最初のマテリアルの色（頂点を複製しない）。
 - group は `materialRank` 順（0 焼ける・テクスチャなし → 1 アトラス → 2 その他のテクスチャ → 3 焼けない）。頂点色は
-  常に書くので、`applyBakeLayouts` で同じバッファを 3 通りの group（テクスチャ版 rank 0 / アトラス版 0〜1 /
+  常に書くので、`bakeLayouts` と `createProxies` で同じバッファを 3 通りの group（テクスチャ版 rank 0 / アトラス版 0〜1 /
   焼き込み版 0〜2）で描く。
 
 ## テクスチャアトラス（textureAtlas.ts）

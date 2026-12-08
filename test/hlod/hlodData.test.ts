@@ -11,13 +11,14 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildHlod, type BuildHlodResult } from '../../src/hlod/buildHlod.js';
 import { exportHlod, importHlod, importTuning } from '../../src/hlod/hlodData.js';
-import type { Hlod } from '../../src/hlod/Hlod.js';
+import { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { ContainerReader } from '../../src/io/container.js';
 import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import type { SimplifyRequest } from '../../src/worker/protocol.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
+import { proxyOf } from '../helpers/hlodProxy.js';
 
 function checker(): DataTexture {
   const data = new Uint8Array(8 * 8 * 4);
@@ -100,7 +101,7 @@ describe('exportHlod / importHlod', () => {
   it('restores the hierarchy, errors and proxies without building', async () => {
     const root = createCity();
     const built = await build(root);
-    expect(built.hlod.nodes.some((n) => n.bakedProxy)).toBe(true);
+    expect(built.hlod.nodes.some((n) => proxyOf(n, 'baked'))).toBe(true);
     const imported = await importHlod(root, await exportHlod(built.hlod));
     const { hlod } = imported;
 
@@ -111,19 +112,18 @@ describe('exportHlod / importHlod', () => {
       expect(node.depth).toBe(reference.depth);
       expect(node.box.equals(reference.box)).toBe(true);
       expect(node.sphere.equals(reference.sphere)).toBe(true);
-      expect([node.error, node.textureError, node.bakedError]).toEqual([
-        reference.error,
-        reference.textureError,
-        reference.bakedError,
-      ]);
+      expect(node.error).toBe(reference.error);
+      expect(node.proxies.map((p) => [p.kind, p.error])).toEqual(
+        reference.proxies.map((p) => [p.kind, p.error]),
+      );
       expect(node.children.length).toBe(reference.children.length);
       expect(node.originals.map((m) => m.name)).toEqual(reference.originals.map((m) => m.name));
       expect(node.originals.map((m) => m.matrix.toArray())).toEqual(
         reference.originals.map((m) => m.matrix.toArray()),
       );
-      for (const key of ['proxy', 'bakedProxy'] as const) {
-        const proxy = node[key];
-        const expected = reference[key];
+      for (const kind of ['textured', 'baked', 'atlas'] as const) {
+        const proxy = proxyOf(node, kind);
+        const expected = proxyOf(reference, kind);
         expect(proxy === null).toBe(expected === null);
         if (!proxy || !expected) continue;
         expect(proxy.name).toBe(expected.name);
@@ -176,8 +176,10 @@ describe('exportHlod / importHlod', () => {
         }
       }
       // The baked variant shares the buffers of the proxy.
-      if (node.bakedProxy) {
-        expect(node.bakedProxy.geometry.getIndex()).toBe(node.proxy!.geometry.getIndex());
+      if (proxyOf(node, 'baked')) {
+        expect(proxyOf(node, 'baked')!.geometry.getIndex()).toBe(
+          proxyOf(node)!.geometry.getIndex(),
+        );
       }
     });
 
@@ -207,7 +209,7 @@ describe('exportHlod / importHlod', () => {
       }
     });
     expect(hlod.materials.map((m) => m.name)).toContain('hlod-atlas');
-    const withAtlas = (h: Hlod): number => h.nodes.filter((n) => n.atlasProxy).length;
+    const withAtlas = (h: Hlod): number => h.nodes.filter((n) => proxyOf(n, 'atlas')).length;
     expect(withAtlas(hlod)).toBe(withAtlas(built.hlod));
     expect(withAtlas(hlod)).toBeGreaterThan(0);
   });
@@ -240,11 +242,11 @@ describe('exportHlod / importHlod', () => {
       }
     }
     const built = await build(root);
-    expect(built.hlod.root.proxy).toBeNull();
+    expect(proxyOf(built.hlod.root)).toBeNull();
     const data = await exportHlod(built.hlod);
     const imported = (await importHlod(root, new Uint8Array(data))).hlod;
-    expect(imported.nodes.map((n) => n.proxy === null)).toEqual(
-      built.hlod.nodes.map((n) => n.proxy === null),
+    expect(imported.nodes.map((n) => n.proxies.length === 0)).toEqual(
+      built.hlod.nodes.map((n) => n.proxies.length === 0),
     );
     expect(imported.nodes.map((n) => n.error)).toEqual(built.hlod.nodes.map((n) => n.error));
     expect(new Uint8Array(await exportHlod(imported))).toEqual(new Uint8Array(data));
@@ -254,7 +256,7 @@ describe('exportHlod / importHlod', () => {
     const built = await build(createCity());
     let raw = 0;
     for (const node of built.hlod.nodes) {
-      const geometry = node.proxy?.geometry;
+      const geometry = proxyOf(node)?.geometry;
       if (!geometry) continue;
       raw += geometry.getIndex()!.array.byteLength;
       for (const attribute of Object.values(geometry.attributes)) {
@@ -273,6 +275,15 @@ describe('exportHlod / importHlod', () => {
     const changed = createCity();
     (changed.children[3] as Mesh).geometry = new SphereGeometry(1, 23, 12);
     await expect(importHlod(changed, data)).rejects.toThrow('mesh #3');
+  });
+
+  it('exports only an Hlod made by buildHlod or importHlod, with its original meshes', async () => {
+    const { hlod } = await build(createCity());
+    const copy = new Hlod(hlod.root, hlod.materials);
+    await expect(exportHlod(copy)).rejects.toThrow(/created by buildHlod or importHlod/);
+    const leaf = hlod.nodes.find((n) => n.originals.length > 0)!;
+    leaf.originals[0] = leaf.originals[0]!.clone();
+    await expect(exportHlod(hlod)).rejects.toThrow(/original meshes of this Hlod were changed/);
   });
 
   it('rejects data of another format version', async () => {
@@ -317,7 +328,7 @@ describe('exportHlod / importHlod', () => {
 /** Proxy buffers of every node, as plain arrays (position, index, ...). */
 function proxyData(hlod: Hlod): unknown[] {
   return hlod.nodes.map((node) => {
-    const geometry = node.proxy?.geometry;
+    const geometry = proxyOf(node)?.geometry;
     if (!geometry) return null;
     return [
       geometry.getIndex()!.array,

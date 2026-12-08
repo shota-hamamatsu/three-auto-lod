@@ -33,7 +33,7 @@ Types: `BuildLodOptions`, `BuildLodAsyncOptions`, `BuildLodResult` (`root`, `lod
 | `exportHlod(hlod, options?)`       | Saves the hierarchy, errors and proxies, compressed. `Promise<ArrayBuffer>`                                                                   |
 | `importHlod(root, data, options?)` | Rebuilds the HLOD from saved data without merging or simplifying (proxies decompressed in workers). `Promise<BuildHlodResult>`                |
 
-Types: `BuildHlodOptions`, `BuildHlodResult`, `BuildHlodStats`, `HlodDepthStats`, `HlodNode`, `HlodSelection`, `HlodSelectionDepth`, `ExportHlodOptions` (`signal`), `ImportHlodOptions` (`signal`, `workers`, `pool`)
+Types: `BuildHlodOptions`, `BuildHlodResult`, `BuildHlodStats`, `HlodDepthStats`, `HlodNode`, `HlodProxy`, `HlodProxyKind`, `HlodSelection`, `HlodSelectionDepth`, `ExportHlodOptions` (`signal`), `ImportHlodOptions` (`signal`, `workers`, `pool`)
 
 ## Simplification
 

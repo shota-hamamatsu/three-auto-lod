@@ -1,10 +1,6 @@
 import { BoxGeometry, TorusKnotGeometry } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  initSimplifier,
-  simplifyArrays,
-  transferablesOf,
-} from '../../src/simplify/simplifyCore.js';
+import { initSimplifier, simplifyArrays } from '../../src/simplify/simplifyCore.js';
 import { prepareGeometry } from '../../src/simplify/simplifyGeometry.js';
 
 beforeAll(async () => {
@@ -25,16 +21,5 @@ describe('simplifyArrays', () => {
     const raw = simplifyArrays(prepared, 0.5);
     expect(raw.indices.byteOffset).toBe(0);
     expect(raw.indices.buffer.byteLength).toBe(raw.indices.byteLength);
-  });
-});
-
-describe('transferablesOf', () => {
-  it('lists each distinct buffer once', () => {
-    const prepared = prepareGeometry(new BoxGeometry(1, 1, 1, 4, 4, 4));
-    const buffers = transferablesOf(prepared);
-    expect(new Set(buffers).size).toBe(buffers.length);
-    expect(buffers).toContain(prepared.indices.buffer);
-    expect(buffers).toContain(prepared.positions.buffer);
-    expect(buffers).toContain(prepared.vertexLock!.buffer);
   });
 });

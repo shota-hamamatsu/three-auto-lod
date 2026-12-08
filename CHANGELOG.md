@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `HlodNode` holds its proxy variants in one array, `proxies: HlodProxy[]`
+  (`{ kind: 'baked' | 'atlas' | 'textured', mesh, error }`, fewest draw calls first; empty for a node without a
+  proxy), instead of `proxy` / `bakedProxy` / `atlasProxy`, `bakedError` / `atlasError` and `textureError` /
+  `atlasTextureError`. `HlodNode.error` is still the geometric error. The saved data format is unchanged.
+- **Breaking:** `SimplifyWorkerPool.simplify` (simplifying already prepared arrays) was removed; the builders use
+  `prepareAndSimplify`, which also prepares the geometry in the worker.
+- Fix: the atlas variant of an HLOD proxy did not cast or receive shadows (its shadow flags were never set), so
+  shadows disappeared where it was shown.
+- Fix: custom shadow materials (`customDepthMaterial` / `customDistanceMaterial`) were lost: `buildLod` (unless
+  `inPlace`) and `buildHlod` work on clones, which three.js makes without them, and the simplified levels of an
+  `AutoLod` never had them. Shadows of alpha-tested or displaced meshes now keep their shape.
+- Fix: `precompileFade` compiled the dithered clones of a mesh's own `customDepthMaterial` /
+  `customDistanceMaterial` without the side and alpha test that three.js copies into them from the mesh's
+  material, so the first fade of such a mesh still compiled a shadow program.
+
 ## 0.3.0
 
 See [Migrating to 0.3](docs/guide/migration.md) for the breaking changes, with before / after code.

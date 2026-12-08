@@ -4,13 +4,14 @@ import {
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   SphereGeometry,
   TorusKnotGeometry,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { AutoLod, isAutoLod } from '../../src/lod/AutoLod.js';
 import { buildLod, buildLodAsync } from '../../src/lod/buildLod.js';
-import { prepareGeometry } from '../../src/simplify/simplifyGeometry.js';
+import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
@@ -68,6 +69,21 @@ describe('buildLod', () => {
     const level1 = lod.levels[1]!.object as Mesh;
     expect(level1.material).toBe(level0.material);
     expect(lod.levelErrors[1]).toBeLessThanOrEqual(lod.levelErrors[2]!);
+  });
+
+  it('draws every level like the original (shadows, order, layers, shadow materials)', () => {
+    const { root, knot } = createScene();
+    knot.castShadow = true;
+    knot.renderOrder = 3;
+    knot.layers.set(2);
+    knot.customDepthMaterial = new MeshDepthMaterial({ alphaTest: 0.5 });
+    const { lods } = buildLod(root, { ratios: [0.5, 0.1] });
+    for (const { object } of lods[0]!.levels) {
+      expect(object.castShadow).toBe(true);
+      expect(object.renderOrder).toBe(3);
+      expect(object.layers.mask).toBe(knot.layers.mask);
+      expect(object.customDepthMaterial).toBe(knot.customDepthMaterial);
+    }
   });
 
   it('skips small and morphed meshes, and instanced ones with convertInstances: false', () => {
@@ -128,9 +144,8 @@ describe('buildLod', () => {
       [1, 1],
     ]);
     // A pool passed by the caller stays usable.
-    await expect(
-      pool.simplify(prepareGeometry(new SphereGeometry(1, 16, 8)), [0.5]),
-    ).resolves.toHaveLength(1);
+    const { raw, transfer } = toRawGeometry(new SphereGeometry(1, 16, 8), { forTransfer: true });
+    await expect(pool.borderPositions(raw, transfer)).resolves.toBeInstanceOf(Float32Array);
     pool.dispose();
   });
 

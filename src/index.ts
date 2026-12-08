@@ -31,6 +31,8 @@ export {
   Hlod,
   isHlod,
   type HlodNode,
+  type HlodProxy,
+  type HlodProxyKind,
   type HlodSelection,
   type HlodSelectionDepth,
 } from './hlod/Hlod.js';

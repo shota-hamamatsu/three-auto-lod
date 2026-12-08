@@ -1,12 +1,5 @@
-import { BufferAttribute, BufferGeometry } from 'three';
-import type { Color, Material, Matrix4 } from 'three';
-import { toBufferAttribute } from '../io/attributes.js';
-import {
-  ATLAS_TILE,
-  mergeArrays,
-  type MergeInput,
-  type MergeRange,
-} from '../simplify/mergeCore.js';
+import type { BufferGeometry, Color, Material, Matrix4 } from 'three';
+import { ATLAS_TILE, type MergeInput, type MergeRange } from '../simplify/mergeCore.js';
 import type { RawGeometry } from '../simplify/prepareCore.js';
 import { toRawGeometry } from '../simplify/simplifyGeometry.js';
 
@@ -26,7 +19,7 @@ export class MaterialTable {
   }
 }
 
-/** One input of {@link mergeMeshes}. */
+/** One input of {@link createMergeJob}. */
 export interface MergeItem {
   geometry: BufferGeometry;
   /** Transform into the merged space; `null` = identity. */
@@ -103,7 +96,23 @@ export interface MergeJob {
 /**
  * Converts merge items into plain data: geometries (each listed once), ranges per material
  * with their table index, rank and baked color. Runs on the main thread; the vertex work
- * happens in `mergeArrays`.
+ * happens in `mergeArrays` (in a worker for `buildHlod`), which merges the items into one
+ * indexed geometry in a common space:
+ *
+ * - Positions are transformed by each item's matrix, normals by its normal matrix.
+ *   Triangle winding is flipped for mirroring transforms.
+ * - `normal`, `uv` and `uv1` are kept when any item has them (items without UVs get zeros,
+ *   what three.js reads for a missing attribute; items without normals get smooth normals
+ *   from their triangles). `color` is kept when every item has it.
+ * - Triangles are sorted by material: the result has one group per material, whose
+ *   `materialIndex` refers to `table` (so all merged geometries share one material array).
+ * - Non-indexed inputs are welded first (bit-identical vertices).
+ * - With `options.bake`, triangles of bakeable materials go into the single group of
+ *   `bake.material` and their color (times the vertex color when the material uses
+ *   `vertexColors`) is written to the `color` attribute, which is then always present.
+ *   Other materials keep their own group. A vertex shared by triangles of different
+ *   materials gets the color of the first one. With `keepMaterialGroups`, the groups stay
+ *   per material (ordered by {@link materialRank}) instead.
  */
 export function createMergeJob(
   items: readonly MergeItem[],
@@ -152,44 +161,6 @@ export function createMergeJob(
     };
   });
   return { geometries, inputs, transfer, triangles };
-}
-
-/**
- * Merges several meshes into one indexed geometry in a common space (on the calling thread;
- * `buildHlod` runs the same code in a worker).
- *
- * - Positions are transformed by each item's matrix, normals by its normal matrix.
- *   Triangle winding is flipped for mirroring transforms.
- * - `normal`, `uv` and `uv1` are kept when any item has them (items without UVs get zeros,
- *   what three.js reads for a missing attribute; items without normals get smooth normals
- *   from their triangles). `color` is kept when every item has it.
- * - Triangles are sorted by material: the result has one group per material, whose
- *   `materialIndex` refers to `table` (so all merged geometries share one material array).
- * - Non-indexed inputs are welded first (bit-identical vertices).
- * - With `options.bake`, triangles of bakeable materials go into the single group of
- *   `bake.material` and their color (times the vertex color when the material uses
- *   `vertexColors`) is written to the `color` attribute, which is then always present.
- *   Other materials keep their own group. A vertex shared by triangles of different
- *   materials gets the color of the first one. With `keepMaterialGroups`, the groups stay
- *   per material (ordered by {@link materialRank}) instead.
- */
-export function mergeMeshes(
-  items: readonly MergeItem[],
-  table: MaterialTable,
-  options: MergeOptions = {},
-): BufferGeometry {
-  const job = createMergeJob(items, table, options);
-  const raw = mergeArrays(job.geometries, job.inputs, {
-    bake: options.bake !== undefined,
-    atlas: options.atlas ?? false,
-  });
-  const merged = new BufferGeometry();
-  for (const [name, a] of Object.entries(raw.attributes)) {
-    merged.setAttribute(name, toBufferAttribute(a));
-  }
-  merged.setIndex(new BufferAttribute(raw.index as Uint32Array, 1));
-  for (const g of raw.groups) merged.addGroup(g.start, g.count, g.materialIndex);
-  return merged;
 }
 
 /** Triangle ranges of `geometry` with the material each is drawn with (like `Mesh`). */

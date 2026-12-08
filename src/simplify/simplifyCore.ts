@@ -122,15 +122,6 @@ export function simplifyArrays(
   return { indices, rangeCounts: parts.map((p) => p.length), error, triangleCount: total / 3 };
 }
 
-/** Returns the buffers of `input` that can be transferred to a worker (without duplicates). */
-export function transferablesOf(input: SimplifyInput): ArrayBuffer[] {
-  const buffers = new Set<ArrayBuffer>();
-  for (const array of [input.indices, input.positions, input.attributes, input.vertexLock]) {
-    if (array && array.buffer instanceof ArrayBuffer) buffers.add(array.buffer);
-  }
-  return [...buffers];
-}
-
 /** Converts the indices of `level` to 16 bit when every vertex index fits. */
 export function compactIndices(level: RawLevel, vertexCount: number): RawLevel {
   if (vertexCount > 65535 || level.indices instanceof Uint16Array) return level;

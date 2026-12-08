@@ -168,7 +168,11 @@ export async function precompileFade(
             const clones = clonesOf(custom);
             shadowMaterials += clones.length;
             baseShadowMaterials++;
-            stage(shadowStaging, mesh, [...clones, custom]);
+            // three.js copies the side, alpha test, maps and clipping of the mesh's material into
+            // a custom shadow material too (the first material, as for the shared set).
+            const first = meshMaterials[0];
+            stage(shadowStaging, mesh, clones, first && fadeMaterialCache.sourceOf(first));
+            stage(shadowStaging, mesh, [custom]);
             continue;
           }
           for (const material of meshMaterials) {

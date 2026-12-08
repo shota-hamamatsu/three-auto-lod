@@ -30,24 +30,24 @@ Terms used in this documentation and in the code.
 
 ## HLOD
 
-| Term                                  | Meaning                                                                                                                                         |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| HLOD (Hierarchical LoD)               | Partitioning space into a hierarchy and drawing distant regions with merged proxy meshes (`Hlod`)                                               |
-| Node / leaf                           | An element of the HLOD tree (`HlodNode`). Leaves are the terminal nodes that hold the original meshes                                           |
-| Original                              | A clone of an input mesh. Held by leaf nodes and shown up close                                                                                 |
-| Proxy                                 | One mesh made by merging and simplifying everything under a node                                                                                |
-| Textured proxy (`proxy`)              | A proxy that keeps textured and unbakeable materials in their own groups. Its error is the geometric error only                                 |
-| Baked proxy (`bakedProxy`)            | A proxy that also bakes textures as their average color, drawing everything bakeable in one draw call. Its error is `bakedError`                |
-| Atlas proxy (`atlasProxy`)            | A proxy that draws everything bakeable, including the textures in the atlas, in one draw call. Its error is `atlasError`                        |
-| Bake                                  | Writing a material's color (the average color for textures) into vertex colors so that one shared `hlod-baked` material can draw it             |
-| Texture atlas                         | One texture holding several shrunk textures side by side; the area of each is a tile (`textureAtlas`)                                           |
-| Border locking (`lockNodeBorders`)    | Keeping border vertices where meshes of different nodes meet fixed when simplifying proxies, so that neighboring proxies join without gaps      |
-| Quantization (`quantizeProxies`)      | Storing proxy normals and vertex colors as 8-bit integers (less memory and smaller saved data)                                                  |
-| Error budget (`proxyErrorRatio`)      | How far a proxy may be simplified, relative to the radius of the node's bounding sphere                                                         |
-| Texture detail error (`textureError`) | An estimate, in world units, of the texture detail lost by baking                                                                               |
-| Contrast                              | How much a texture differs from its average color (RMS of the per-texel maximum RGB difference, linear). Compared with `textureDetailTolerance` |
-| UV scale                              | World length per UV unit. Used to convert the size of texture detail into world units                                                           |
-| Frustum culling                       | Skipping whole nodes outside the camera's view (`frustumCulling`)                                                                               |
+| Term                               | Meaning                                                                                                                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| HLOD (Hierarchical LoD)            | Partitioning space into a hierarchy and drawing distant regions with merged proxy meshes (`Hlod`)                                               |
+| Node / leaf                        | An element of the HLOD tree (`HlodNode`). Leaves are the terminal nodes that hold the original meshes                                           |
+| Original                           | A clone of an input mesh. Held by leaf nodes and shown up close                                                                                 |
+| Proxy                              | One mesh made by merging and simplifying everything under a node                                                                                |
+| Textured proxy (`textured`)        | A proxy that keeps textured and unbakeable materials in their own groups. Its error is the geometric error only                                 |
+| Baked proxy (`baked`)              | A proxy that also bakes textures as their average color, drawing everything bakeable in one draw call. Its error includes the texture detail    |
+| Atlas proxy (`atlas`)              | A proxy that draws everything bakeable, including the textures in the atlas, in one draw call. Its error includes the detail lost by the atlas  |
+| Bake                               | Writing a material's color (the average color for textures) into vertex colors so that one shared `hlod-baked` material can draw it             |
+| Texture atlas                      | One texture holding several shrunk textures side by side; the area of each is a tile (`textureAtlas`)                                           |
+| Border locking (`lockNodeBorders`) | Keeping border vertices where meshes of different nodes meet fixed when simplifying proxies, so that neighboring proxies join without gaps      |
+| Quantization (`quantizeProxies`)   | Storing proxy normals and vertex colors as 8-bit integers (less memory and smaller saved data)                                                  |
+| Error budget (`proxyErrorRatio`)   | How far a proxy may be simplified, relative to the radius of the node's bounding sphere                                                         |
+| Texture detail error               | An estimate, in world units, of the texture detail lost by baking                                                                               |
+| Contrast                           | How much a texture differs from its average color (RMS of the per-texel maximum RGB difference, linear). Compared with `textureDetailTolerance` |
+| UV scale                           | World length per UV unit. Used to convert the size of texture detail into world units                                                           |
+| Frustum culling                    | Skipping whole nodes outside the camera's view (`frustumCulling`)                                                                               |
 
 ## Cross-fade
 

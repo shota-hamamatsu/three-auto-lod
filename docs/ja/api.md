@@ -34,7 +34,7 @@
 | `exportHlod(hlod, options?)`       | 階層・誤差・proxy を圧縮して保存。`Promise<ArrayBuffer>`                                                                                      |
 | `importHlod(root, data, options?)` | 保存したデータから結合・簡略化せずに HLOD を作り直す（proxy は Worker で展開）。`Promise<BuildHlodResult>`                                    |
 
-型: `BuildHlodOptions`, `BuildHlodResult`, `BuildHlodStats`, `HlodDepthStats`, `HlodNode`, `HlodSelection`, `HlodSelectionDepth`, `ExportHlodOptions`（`signal`）、`ImportHlodOptions`（`signal`, `workers`, `pool`）
+型: `BuildHlodOptions`, `BuildHlodResult`, `BuildHlodStats`, `HlodDepthStats`, `HlodNode`, `HlodProxy`, `HlodProxyKind`, `HlodSelection`, `HlodSelectionDepth`, `ExportHlodOptions`（`signal`）、`ImportHlodOptions`（`signal`, `workers`, `pool`）
 
 ## 簡略化
 

@@ -36,3 +36,7 @@ examples では見つからない。公開 API や Worker の読み込み、pack
 - 0.1.0: 全組み合わせ（Vite dev / build・webpack 5 × r170 / r187）。
 - 0.2.0: Vite build（Worker 含む）で WebGL / WebGPU（影・アトラス）を r170 / r187。webpack はやり直していない。
 - 0.3（PR #16 の後）: Vite（dev / build）と webpack 5 × r170 / r187 × WebGL / WebGPU で上の内容すべて。
+- PR #26（リファクタ）: 同じ組み合わせ（Vite dev は r187 のみ）。確認ページの knot に `customDepthMaterial`
+  （alphaTest あり）を付けたら、`precompileFade` がそのクローンに影の状態を写していない既存の漏れが見つかった（修正済み）。
+  確認ページの LoD のメッシュには custom 影マテリアル・InstancedMesh・BatchedMesh を入れておく。
+  WebGPU の HLOD はフェード中にパイプラインが増える（r187 で 12 → 16。WebGPU では影を事前コンパイルしない既知の制限）。

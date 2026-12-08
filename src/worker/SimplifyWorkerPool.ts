@@ -1,10 +1,5 @@
 import type { PrepareOptions, RawGeometry } from '../simplify/prepareCore.js';
-import {
-  transferablesOf,
-  type CoreSimplifyOptions,
-  type RawLevel,
-  type SimplifyInput,
-} from '../simplify/simplifyCore.js';
+import type { CoreSimplifyOptions, RawLevel } from '../simplify/simplifyCore.js';
 import type { MergeInput } from '../simplify/mergeCore.js';
 import type { EncodedArray } from '../io/decodeCore.js';
 import type { TypedArray } from '../simplify/prepareCore.js';
@@ -14,13 +9,11 @@ import type {
   MergeAndSimplifyRequest,
   PrepareAndSimplifyRequest,
   PreparedLevels,
-  SimplifyArraysRequest,
   SimplifyFromPortRequest,
   SimplifyResponse,
 } from './protocol.js';
 
 type RequestBody =
-  | Omit<SimplifyArraysRequest, 'id'>
   | Omit<PrepareAndSimplifyRequest, 'id'>
   | Omit<SimplifyFromPortRequest, 'id'>
   | Omit<MergeAndSimplifyRequest, 'id'>
@@ -131,41 +124,6 @@ export class SimplifyWorkerPool {
   }
 
   /**
-   * Simplifies `input` once per ratio in a single worker.
-   * The typed arrays of `input` are transferred and become unusable on the calling side.
-   */
-  simplify(
-    input: SimplifyInput,
-    ratios: readonly number[],
-    options: CoreSimplifyOptions = {},
-    signal?: AbortSignal,
-  ): Promise<RawLevel[]> {
-    const body: RequestBody = {
-      kind: 'simplify',
-      input: {
-        indices: input.indices,
-        positions: input.positions,
-        attributes: input.attributes,
-        attributeStride: input.attributeStride,
-        attributeWeights: [...input.attributeWeights],
-        vertexLock: input.vertexLock,
-        ranges: input.ranges.map(({ start, count }) => ({ start, count })),
-      },
-      ratios: [...ratios],
-      options: pickOptions(options),
-    };
-    const transfer = transferablesOf(input);
-    return this.submit<RawLevel[]>(
-      {
-        desiredWorkers: 1,
-        split: () => [{ body, transfer }],
-        assemble: (results) => results[0],
-      },
-      signal,
-    );
-  }
-
-  /**
    * Prepares (decodes, welds) and simplifies a raw geometry in workers, once per ratio.
    * Large geometries (see `parallelLevelsMinTriangles`) are simplified by several workers.
    * Buffers listed in `transfer` are moved to the worker; everything else is cloned.
@@ -183,11 +141,7 @@ export class SimplifyWorkerPool {
   ): Promise<PreparedLevels> {
     const compact = options.compact ?? false;
     const coreOptions = pickOptions(options);
-    const prepareOptions = {
-      ...coreOptions,
-      ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
-      ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
-    };
+    const prepareOptions = pickPrepareOptions(options);
     // Compaction needs the raw attributes, which only the preparing worker has.
     const parallel = !compact && estimateTriangles(geometry) >= this.parallelLevelsMinTriangles;
     // Ratio indices handled by each worker; filled in by split().
@@ -257,9 +211,7 @@ export class SimplifyWorkerPool {
       atlas: options.atlas ?? false,
       ratio,
       options: {
-        ...pickOptions(options),
-        ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
-        ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
+        ...pickPrepareOptions(options),
         ...(options.lockPositions && { lockPositions: options.lockPositions }),
       },
       quantize: options.quantize ?? false,
@@ -500,6 +452,17 @@ function pickOptions(options: CoreSimplifyOptions): CoreSimplifyOptions {
     ...(options.maxError !== undefined && { maxError: options.maxError }),
     ...(options.lockBorder !== undefined && { lockBorder: options.lockBorder }),
     ...(options.prune !== undefined && { prune: options.prune }),
+  };
+}
+
+/** The core options and the attribute weights used when preparing a geometry. */
+function pickPrepareOptions(
+  options: CoreSimplifyOptions & PrepareOptions,
+): CoreSimplifyOptions & Pick<PrepareOptions, 'normalWeight' | 'colorWeight'> {
+  return {
+    ...pickOptions(options),
+    ...(options.normalWeight !== undefined && { normalWeight: options.normalWeight }),
+    ...(options.colorWeight !== undefined && { colorWeight: options.colorWeight }),
   };
 }
 

@@ -15,7 +15,8 @@ import {
 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { bakedColorOf, canBakeMaterial } from '../../src/hlod/bakeMaterial.js';
-import { MaterialTable, mergeMeshes } from '../../src/hlod/mergeMeshes.js';
+import { MaterialTable } from '../../src/hlod/mergeMeshes.js';
+import { mergeMeshes } from '../helpers/mergeMeshes.js';
 import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
 
 const red = new MeshBasicMaterial({ color: 'red' });

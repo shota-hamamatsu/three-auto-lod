@@ -19,6 +19,9 @@
   10 万球で中から 14 ms → 4.7 ms（docs/logic/performance.md「Many instances」）。
 - 選択の省略（`sameSelection`）: レベルは距離だけで決まるので回転では省ける。100 万インスタンスで静止 10 ms → 0、
   平行移動中は 35 ms のまま（インスタンス数に比例）。
+- レベル選択のループ（`THREE.LOD` と同じ規則）は AutoLod / InstancedLod / BatchedLod で共通化しない。共有関数
+  `selectLevel(levels, current, distance, scale)` にすると 100 万インスタンスの `update` が 32 → 42 ms（2026-12-08、
+  Node で計測。既定引数をやめても同じ）。閾値の計算（`errorToDistance`）だけ共有している。
 
 ## 簡略化・Worker
 

@@ -109,6 +109,8 @@ A few things had to match three.js.
   alpha test and the like. In the same way, there is a dedicated set (per original material) and a shared set.
 - Whether there is a map changes the program, but three does not rebuild the program when the map changes. In the
   shared set the map has no effect (no alpha test), so map / alphaMap are always fixed to null.
+- three copies that state into a mesh's own `customDepthMaterial` / `customDistanceMaterial` too, so precompiling
+  copies it into their dithered clones as well (from the first material of a material array).
 - Precompiling uses the same conditions as the shadow pass (a bound render target = no tone mapping and linear
   output, lights but no fog or environment).
 

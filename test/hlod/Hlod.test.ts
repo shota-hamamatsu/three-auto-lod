@@ -13,6 +13,7 @@ import type { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
+import { proxyOf } from '../helpers/hlodProxy.js';
 
 beforeAll(async () => {
   await initSimplifier();
@@ -49,7 +50,7 @@ describe('Hlod cross-fade', () => {
   it('switches instantly on the first update, then cross-fades over fadeDuration', async () => {
     const hlod = await buildScene();
     hlod.fadeDuration = 1;
-    const proxy = hlod.root.proxy!;
+    const proxy = proxyOf(hlod.root)!;
     const originals = hlod.root.originals;
 
     look(100000); // far: proxy
@@ -76,7 +77,7 @@ describe('Hlod cross-fade', () => {
     for (const fadeDuration of [0, 1]) {
       const hlod = await buildScene();
       hlod.fadeDuration = fadeDuration;
-      const proxy = hlod.root.proxy!;
+      const proxy = proxyOf(hlod.root)!;
       look(100000);
       for (const time of [0, 0.5, 5, 10, 10.01]) {
         hlod.update(camera, 800, time);
@@ -112,7 +113,7 @@ describe('Hlod cross-fade', () => {
   it('reverses a fade from its current opacity', async () => {
     const hlod = await buildScene();
     hlod.fadeDuration = 1;
-    const proxy = hlod.root.proxy!;
+    const proxy = proxyOf(hlod.root)!;
     look(100000);
     hlod.update(camera, 800, 0);
     look(3);
@@ -131,7 +132,7 @@ describe('Hlod cross-fade', () => {
     hlod.update(camera, 800, 0);
     look(3);
     hlod.update(camera, 800, 0.01);
-    expect(hlod.root.proxy!.visible).toBe(false);
+    expect(proxyOf(hlod.root)!.visible).toBe(false);
     expect(hlod.selection.fading).toBe(0);
 
     hlod.fadeDuration = 1;
@@ -142,14 +143,14 @@ describe('Hlod cross-fade', () => {
     expect(hlod.root.originals.some(isFaded)).toBe(false);
   });
   it('lets proxies cast shadows when an original below them does', async () => {
-    expect((await buildScene(true)).root.proxy!.castShadow).toBe(true);
-    expect((await buildScene(false)).root.proxy!.castShadow).toBe(false);
+    expect(proxyOf((await buildScene(true)).root)!.castShadow).toBe(true);
+    expect(proxyOf((await buildScene(false)).root)!.castShadow).toBe(false);
   });
 
   it('lists proxies and originals as fade objects', async () => {
     const hlod = await buildScene();
     const objects = new Set(hlod.fadeObjects());
-    expect(objects.has(hlod.root.proxy!)).toBe(true);
+    expect(objects.has(proxyOf(hlod.root)!)).toBe(true);
     expect(hlod.root.originals.every((m) => objects.has(m))).toBe(true);
   });
 });
@@ -204,7 +205,7 @@ describe('Hlod world matrices', () => {
     const scene = new Group();
     scene.add(hlod);
     const original = hlod.nodes.find((n) => n.originals.length > 0)!.originals[0]!;
-    const proxy = hlod.root.proxy!;
+    const proxy = proxyOf(hlod.root)!;
     const x = original.position.x;
 
     scene.updateMatrixWorld();

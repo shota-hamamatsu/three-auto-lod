@@ -31,10 +31,12 @@ import {
 } from '../../src/hlod/bakeMaterial.js';
 import { buildHlod } from '../../src/hlod/buildHlod.js';
 import { distanceFactor } from '../../src/lod/AutoLod.js';
-import { MaterialTable, mergeMeshes } from '../../src/hlod/mergeMeshes.js';
+import { MaterialTable } from '../../src/hlod/mergeMeshes.js';
+import { mergeMeshes } from '../helpers/mergeMeshes.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
+import { proxyOf, errorOf } from '../helpers/hlodProxy.js';
 
 /** 2x1 RGBA8 texture: one opaque red pixel and one black pixel. */
 function redBlackTexture(colorSpace: string): DataTexture {
@@ -277,9 +279,8 @@ describe('texture detail in HLOD errors', () => {
     const { hlod, stats } = await buildPlanes();
     const expected = 0.5 * Math.sqrt(8);
     for (const node of hlod.nodes) {
-      expect(node.textureError).toBeCloseTo(expected);
       // The textured proxy keeps its (geometric) error; only the baked variant pays for it.
-      expect(node.bakedError).toBeGreaterThanOrEqual(expected - 1e-9);
+      expect(errorOf(node, 'baked')).toBeCloseTo(expected);
       expect(node.error).toBeLessThan(expected);
     }
     // Flat planes simplify with (almost) no geometric error, so texture detail is what
@@ -289,9 +290,9 @@ describe('texture detail in HLOD errors', () => {
 
   it('ignores texture detail when disabled or when textures are not baked', async () => {
     const off = await buildPlanes({ textureDetailTolerance: Infinity });
-    expect(off.hlod.nodes.every((n) => n.textureError === 0)).toBe(true);
+    expect(off.hlod.nodes.every((n) => errorOf(n, 'baked') === n.error)).toBe(true);
     const notBaked = await buildPlanes({ bakeTextures: false });
-    expect(notBaked.hlod.nodes.every((n) => n.textureError === 0)).toBe(true);
+    expect(notBaked.hlod.nodes.every((n) => errorOf(n, 'baked') === n.error)).toBe(true);
   });
 });
 
@@ -311,8 +312,8 @@ describe('Hlod.update with baked and textured proxies', () => {
     const { hlod } = await buildHlod(root, { pool, maxMeshesPerLeaf: 8 }); // a single leaf
     pool.dispose();
     const node = hlod.root;
-    expect(node.bakedProxy).not.toBeNull();
-    expect(node.bakedError).toBeGreaterThan(node.error);
+    expect(proxyOf(node, 'baked')).not.toBeNull();
+    expect(errorOf(node, 'baked')).toBeGreaterThan(node.error);
     hlod.fadeDuration = 0; // check the selection itself, without cross-fades
 
     const camera = new PerspectiveCamera(50, 1, 0.01, 1e6);
@@ -323,12 +324,12 @@ describe('Hlod.update with baked and textured proxies', () => {
       camera.lookAt(center);
       camera.updateMatrixWorld();
       hlod.update(camera, 800);
-      if (node.bakedProxy!.visible) return 'baked';
-      if (node.proxy!.visible) return 'textured';
+      if (proxyOf(node, 'baked')!.visible) return 'baked';
+      if (proxyOf(node)!.visible) return 'textured';
       return node.originals.every((m) => m.visible) ? 'originals' : 'none';
     };
-    expect(showAt(node.bakedError * k * 1.1)).toBe('baked');
-    expect(showAt((node.error * k + node.bakedError * k) / 2)).toBe('textured');
+    expect(showAt(errorOf(node, 'baked') * k * 1.1)).toBe('baked');
+    expect(showAt((node.error * k + errorOf(node, 'baked') * k) / 2)).toBe('textured');
     expect(showAt(node.error * k * 0.5)).toBe('originals');
     expect(hlod.selection.depths.every((d) => d.baked === 0)).toBe(true);
   });
@@ -352,7 +353,8 @@ describe('proxy draw layouts', () => {
     const { hlod, stats } = await buildHlod(root, { pool, maxMeshesPerLeaf: 8 });
     pool.dispose();
 
-    const { proxy, bakedProxy } = hlod.root;
+    const proxy = proxyOf(hlod.root);
+    const bakedProxy = proxyOf(hlod.root, 'baked');
     const nameOf = (index: number | undefined) => hlod.materials[index ?? 0]!.name || index;
     const bakedIndex = hlod.materials.findIndex((m) => m.name === 'hlod-baked');
     // Textured proxy: one vertex-colored group for the plain materials, then each texture.

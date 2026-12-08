@@ -3,49 +3,54 @@ import type { Box3, Camera, Material, Mesh } from 'three';
 import { distanceFactor } from '../lod/AutoLod.js';
 import { FadeController, fadeClock } from '../render/FadeController.js';
 
+/** Which variant of a node's proxy an {@link HlodProxy} is (they share their buffers). */
+export type HlodProxyKind = 'baked' | 'atlas' | 'textured';
+
+/** One way of drawing the proxy of an {@link HlodNode}. */
+export interface HlodProxy {
+  /**
+   * - `textured`: textured materials keep their textures (one draw call each); untextured
+   *   bakeable materials share one vertex-colored draw call.
+   * - `atlas`: also the textured materials of the texture atlas are drawn from the atlas in
+   *   that draw call.
+   * - `baked`: textured materials are baked as their average color too, so all bakeable
+   *   materials share one draw call.
+   */
+  kind: HlodProxyKind;
+  mesh: Mesh;
+  /**
+   * Error of this variant in local units: the node's geometric `error`, or more when texture
+   * detail is lost (averaged colors, the atlas' downscaled tiles).
+   */
+  error: number;
+}
+
 /** One node of the HLOD hierarchy. Bounds and errors are in the {@link Hlod}'s local space. */
 export interface HlodNode {
   depth: number;
   box: Box3;
   sphere: Sphere;
   /**
-   * Geometric error of `proxy` relative to the original meshes, in local units
+   * Geometric error of the proxy relative to the original meshes, in local units
    * (accumulated over the levels below, so it never decreases towards the root).
    */
   error: number;
   /**
-   * World-space size of texture detail lost in this node's proxy because textured materials
-   * were baked as their average color (0 when none). Included in `bakedError`.
-   */
-  textureError: number;
-  /**
-   * Merged and simplified stand-in for everything below this node. Textured materials keep
-   * their textures (one draw call each); untextured bakeable materials share one draw call.
-   * `null` when the simplification removed everything (all objects below the node were
+   * Merged and simplified stand-ins for everything below this node, preferred (fewest draw
+   * calls) first. The last one is always the `textured` proxy, which owns the buffers; the
+   * `baked` and `atlas` variants exist only when they differ from it.
+   * Empty when the simplification removed everything (all objects below the node were
    * smaller than its error budget), and then for its ancestors too: the children are drawn.
    */
-  proxy: Mesh | null;
-  /**
-   * The same proxy with textured materials baked as their average color too, so all
-   * bakeable materials share one draw call (shares the buffers of `proxy`). `null` when
-   * nothing textured was baked (it would equal `proxy`).
-   */
-  bakedProxy: Mesh | null;
-  /** Error of `bakedProxy`: `max(error, textureError)`. */
-  bakedError: number;
-  /**
-   * The same proxy with the textured materials of the texture atlas drawn from the atlas,
-   * so that they share one draw call with the untextured bakeable materials (shares the
-   * buffers of `proxy`). `null` when no material of the node is in the atlas.
-   */
-  atlasProxy: Mesh | null;
-  /** World-space size of texture detail lost by the atlas' downscaled tiles (0 when none). */
-  atlasTextureError: number;
-  /** Error of `atlasProxy`: `max(error, atlasTextureError)`. */
-  atlasError: number;
+  proxies: HlodProxy[];
   children: HlodNode[];
   /** Original meshes (leaf nodes only). */
   originals: Mesh[];
+}
+
+/** The `textured` proxy of `node` (the one owning the buffers), or `null`. */
+export function texturedProxy(node: HlodNode): Mesh | null {
+  return node.proxies.at(-1)?.mesh ?? null;
 }
 
 /** Proxies selected at one node depth by {@link Hlod.update}. */
@@ -186,12 +191,11 @@ export class Hlod extends Object3D {
     this.nodes = [];
     const visit = (node: HlodNode): void => {
       this.nodes.push(node);
-      for (const proxy of [node.proxy, node.atlasProxy, node.bakedProxy]) {
-        if (!proxy) continue;
+      for (const { mesh } of node.proxies) {
         // Raycasting tests the original meshes only (see the class comment).
-        proxy.raycast = noRaycast;
-        this.proxiesGroup.add(proxy);
-        this.meshes.push(proxy);
+        mesh.raycast = noRaycast;
+        this.proxiesGroup.add(mesh);
+        this.meshes.push(mesh);
       }
       for (const mesh of node.originals) {
         this.originalsGroup.add(mesh);
@@ -247,11 +251,8 @@ export class Hlod extends Object3D {
   override dispose(): void {
     this.fader.dispose();
     this.lastView.fill(NaN);
-    for (const node of this.nodes) {
-      node.proxy?.geometry.dispose();
-      node.bakedProxy?.geometry.dispose(); // shares attributes with the proxy
-      node.atlasProxy?.geometry.dispose();
-    }
+    // The variants share attributes with the textured proxy; each geometry is disposed.
+    for (const node of this.nodes) for (const { mesh } of node.proxies) mesh.geometry.dispose();
     // Materials made for this HLOD (the baked and atlas materials, and the atlas texture);
     // materials of the input are left alone.
     for (const material of this.ownMaterials) material.dispose();
@@ -314,25 +315,17 @@ export class Hlod extends Object3D {
         return;
       }
       const distance = Math.max(_sphere.distanceToPoint(_cameraPosition), 0);
-      // Prefer the one-draw-call variants; they may need more distance (lost texture detail):
-      // averaged textures, then the atlas' downscaled textures, then the textured proxy.
-      const fits = (error: number): boolean => error * worldScale * k <= distance;
-      const proxy =
-        node.bakedProxy && fits(node.bakedError)
-          ? node.bakedProxy
-          : node.atlasProxy && fits(node.atlasError)
-            ? node.atlasProxy
-            : node.proxy && fits(node.error)
-              ? node.proxy
-              : null;
+      // Prefer the variants with fewer draw calls; they may need more distance (lost
+      // texture detail).
+      const proxy = node.proxies.find((p) => p.error * worldScale * k <= distance);
       if (proxy) {
-        selected.add(proxy);
+        selected.add(proxy.mesh);
         const depths = selection.depths;
         while (depths.length <= node.depth) depths.push({ proxies: 0, baked: 0, atlas: 0 });
         const counts = depths[node.depth] as HlodSelectionDepth;
         counts.proxies++;
-        if (proxy === node.bakedProxy) counts.baked++;
-        if (proxy === node.atlasProxy) counts.atlas++;
+        if (proxy.kind === 'baked') counts.baked++;
+        if (proxy.kind === 'atlas') counts.atlas++;
         return;
       }
       if (node.children.length === 0) {

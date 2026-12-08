@@ -14,9 +14,11 @@ import { fadeClock } from '../render/FadeController.js';
 import {
   DEFAULT_HYSTERESIS,
   defaultDistance,
-  distanceFactor,
+  errorToDistance,
   type ScreenSpaceErrorParams,
 } from './AutoLod.js';
+import { copyDrawState } from '../utils/drawState.js';
+import { shareGeometry } from '../utils/shareGeometry.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** One level of an {@link InstancedLod}. */
@@ -215,13 +217,7 @@ export class InstancedLod extends Object3D {
     mesh.count = 0;
     mesh.visible = false;
     mesh.name = this.levels.length === 0 ? source.name : `${source.name}_lod${this.levels.length}`;
-    mesh.castShadow = source.castShadow;
-    mesh.receiveShadow = source.receiveShadow;
-    mesh.renderOrder = source.renderOrder;
-    mesh.frustumCulled = source.frustumCulled;
-    mesh.layers.mask = source.layers.mask;
-    mesh.customDepthMaterial = source.customDepthMaterial;
-    mesh.customDistanceMaterial = source.customDistanceMaterial;
+    copyDrawState(source, mesh);
     // Raycasting goes through the source (instance ids of the source).
     mesh.raycast = () => undefined;
     this.add(mesh);
@@ -239,10 +235,9 @@ export class InstancedLod extends Object3D {
 
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
-    const worldScale = this.matrixWorld.getMaxScaleOnAxis();
-    const k = distanceFactor(params);
+    const k = errorToDistance(this, params);
     this.levels.forEach((level, i) => {
-      level.distance = (this.levelErrors[i] ?? 0) * worldScale * k;
+      level.distance = (this.levelErrors[i] ?? 0) * k;
     });
   }
 
@@ -289,6 +284,8 @@ export class InstancedLod extends Object3D {
       const scale = scales[i] as number;
       const current = selected[i] as number;
 
+      // Same selection as AutoLod (THREE.LOD), inlined: a shared function made this loop about
+      // 30% slower (1,000,000 instances: 32 -> 42 ms per update).
       let l = 1;
       for (; l < levels.length; l++) {
         const level = levels[l] as InstancedLodLevel;
@@ -607,23 +604,6 @@ function setLevelMaterials(level: InstancedLodLevel, source: InstancedMesh, fadi
     custom ? cache.instanced(custom) : first ? cache.instancedShadow(kind, first) : undefined;
   mesh.customDepthMaterial = shadow('depth', source.customDepthMaterial);
   mesh.customDistanceMaterial = shadow('distance', source.customDistanceMaterial);
-}
-
-/** A new geometry sharing the attributes, index and groups (and their GPU buffers). */
-function shareGeometry(geometry: BufferGeometry): BufferGeometry {
-  const shared = new BufferGeometry();
-  shared.name = geometry.name;
-  shared.setIndex(geometry.getIndex());
-  for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    shared.setAttribute(name, attribute);
-  }
-  for (const group of geometry.groups) {
-    shared.addGroup(group.start, group.count, group.materialIndex);
-  }
-  shared.setDrawRange(geometry.drawRange.start, geometry.drawRange.count);
-  if (geometry.boundingBox) shared.boundingBox = geometry.boundingBox.clone();
-  if (geometry.boundingSphere) shared.boundingSphere = geometry.boundingSphere.clone();
-  return shared;
 }
 
 /** Type guard for {@link InstancedLod}. */
