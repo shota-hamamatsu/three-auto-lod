@@ -147,8 +147,12 @@ export interface LodRecord {
   geometries: { geometry: BufferGeometry; triangles: number; levels: SimplifiedLevel[] }[];
 }
 
-/** @internal */
-export const lodRecords = new WeakMap<BuildLodResult, LodRecord>();
+/**
+ * The {@link LodRecord} of each build, keyed by its `root` (not the result object, so that a
+ * copied or spread result can still be exported). A later build in place replaces it.
+ * @internal
+ */
+export const lodRecords = new WeakMap<Object3D, LodRecord>();
 
 /**
  * Replaces every eligible `Mesh` under `root` with an {@link AutoLod} holding the
@@ -374,7 +378,7 @@ export function applyPlan(
       buildTimeMs: performance.now() - plan.startTime,
     },
   };
-  lodRecords.set(result, {
+  lodRecords.set(result.root, {
     ratios: plan.ratios,
     minTriangles: plan.minTriangles,
     hysteresis: plan.hysteresis,

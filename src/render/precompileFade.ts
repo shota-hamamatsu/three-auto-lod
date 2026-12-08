@@ -1,3 +1,5 @@
+// precompileFade: compiles the fade clones (and shadow-pass materials) of meshes that may
+// fade, on temporary stand-in meshes, before the first fade needs them.
 import {
   Group,
   InstancedBufferAttribute,
@@ -112,103 +114,176 @@ export async function precompileFade(
     renderer.setRenderTarget !== undefined &&
     renderer.getRenderTarget !== undefined;
   if (!shadows) kinds.clear();
-
-  const staging = new Group();
-  const shadowStaging = new Group();
-  const seen = new Set<string>();
-  let variants = 0;
-  let materials = 0;
-  let shadowMaterials = 0;
-  let baseShadowMaterials = 0;
-  /** Plain shadow materials staged in this call (texture references cleared afterwards). */
-  const plainShadows = new Set<Material>();
   const vsm = renderer.shadowMap?.type === VSMShadowMap;
   // three.js does not render point-light shadows with VSM.
   if (vsm) kinds.delete('distance');
-  const stage = (group: Group, mesh: Mesh, clones: Material[], base?: Material): void => {
-    for (const clone of clones) {
-      if (base) copyShadowState(clone, base, vsm);
-      group.add(standIn(mesh, clone));
-    }
+
+  const staging: Staging = {
+    group: new Group(),
+    shadowGroup: new Group(),
+    seen: new Set(),
+    vsm,
+    plainShadows: new Set(),
+    result: {
+      variants: 0,
+      materials: 0,
+      baseMaterials: 0,
+      shadowMaterials: 0,
+      baseShadowMaterials: 0,
+    },
   };
   for (const source of list) {
     for (const object of source.fadeObjects()) {
       object.traverse((child) => {
         if (!(child instanceof Mesh)) return;
         const mesh = child as Mesh;
-        const layout = layoutKey(mesh);
-        // Level meshes of an InstancedLod fade per instance: one clone per material.
-        const instanced =
-          (mesh as Partial<InstancedMesh>).isInstancedMesh === true &&
-          mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) !== undefined;
-        const clonesOf = (material: Material): Material[] =>
-          fadeMaterialCache.all(material, instanced);
-        const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const material of meshMaterials) {
-          // A mesh that is fading shows clones; stage its own material.
-          const base = fadeMaterialCache.sourceOf(material);
-          const key = `${base.uuid}|${layout}|${instanced}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          variants++;
-          const clones = clonesOf(base);
-          materials += clones.length;
-          stage(staging, mesh, [...clones, base]);
-        }
+        const target: StagedMesh = {
+          mesh,
+          layout: layoutKey(mesh),
+          // Level meshes of an InstancedLod fade per instance: one clone per material.
+          instanced:
+            (mesh as Partial<InstancedMesh>).isInstancedMesh === true &&
+            mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) !== undefined,
+          // A mesh that is fading shows clones: stage its own materials.
+          materials: (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) =>
+            fadeMaterialCache.sourceOf(m),
+          ),
+        };
+        stageMaterials(staging, target);
         // VSM also draws shadow receivers into the shadow map.
         if (!mesh.castShadow && !(vsm && mesh.receiveShadow)) return;
-        for (const kind of kinds) {
-          const custom = ownShadowMaterial(
-            kind === 'depth' ? mesh.customDepthMaterial : mesh.customDistanceMaterial,
-          );
-          if (custom) {
-            const key = `${kind}|${custom.uuid}|${layout}|${instanced}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            const clones = clonesOf(custom);
-            shadowMaterials += clones.length;
-            baseShadowMaterials++;
-            // three.js copies the side, alpha test, maps and clipping of the mesh's material into
-            // a custom shadow material too (the first material, as for the shared set).
-            const first = meshMaterials[0];
-            stage(shadowStaging, mesh, clones, first && fadeMaterialCache.sourceOf(first));
-            stage(shadowStaging, mesh, [custom]);
-            continue;
-          }
-          for (const material of meshMaterials) {
-            const base = fadeMaterialCache.sourceOf(material);
-            const variant = shadowVariantOf(base);
-            const key = `${kind}|${variant?.uuid ?? 'shared'}|${layout}|${instanced}`;
-            if (!seen.has(key)) {
-              seen.add(key);
-              const clones = fadeMaterialCache.allShadow(kind, variant, instanced);
-              shadowMaterials += clones.length;
-              stage(shadowStaging, mesh, clones, base);
-            }
-            // What three.js draws the shadow with when the mesh does not fade.
-            const plain = plainShadowMaterial(kind, base, vsm);
-            const plainKey = `${kind}|plain|${plain.key}|${layout}|${mesh.type}`;
-            if (seen.has(plainKey)) continue;
-            seen.add(plainKey);
-            baseShadowMaterials++;
-            plainShadows.add(plain.material);
-            shadowStaging.add(standIn(mesh, plain.material));
-          }
-        }
+        for (const kind of kinds) stageShadows(staging, target, kind);
       });
     }
   }
 
-  const compile = (objects: Object3D, target: Scene): Promise<unknown> =>
+  await compileStaged(renderer, scene, camera, staging);
+  // The programs stay with the cached materials; do not keep the scene's textures alive.
+  for (const material of staging.plainShadows) releaseTextures(material);
+  return staging.result;
+}
+
+/** The temporary meshes of one {@link precompileFade} call and what they count. */
+interface Staging {
+  /** Meshes compiled like the scene draws them. */
+  group: Group;
+  /** Meshes compiled like the shadow pass draws them. */
+  shadowGroup: Group;
+  /** Keys of the (material, layout) combinations staged so far. */
+  seen: Set<string>;
+  /** Whether the shadow map is a `VSMShadowMap`. */
+  vsm: boolean;
+  /** Plain shadow materials staged in this call (texture references cleared afterwards). */
+  plainShadows: Set<Material>;
+  result: PrecompileFadeResult;
+}
+
+/** A mesh that may fade, with what decides its programs. */
+interface StagedMesh {
+  mesh: Mesh;
+  layout: string;
+  instanced: boolean;
+  /** Its own materials (not fade clones). */
+  materials: Material[];
+}
+
+/** Adds `key` to the staged combinations; false if it was already staged. */
+function firstTime(staging: Staging, key: string): boolean {
+  if (staging.seen.has(key)) return false;
+  staging.seen.add(key);
+  return true;
+}
+
+/** Puts `materials` on stand-ins of `mesh` in `group`, with the shadow state of `base` if given. */
+function stage(
+  staging: Staging,
+  group: Group,
+  mesh: Mesh,
+  materials: readonly Material[],
+  base?: Material,
+): void {
+  for (const material of materials) {
+    if (base) copyShadowState(material, base, staging.vsm);
+    group.add(standIn(mesh, material));
+  }
+}
+
+/** Stages the fade clones of each material of the mesh, and the material itself. */
+function stageMaterials(
+  staging: Staging,
+  { mesh, layout, instanced, materials }: StagedMesh,
+): void {
+  for (const base of materials) {
+    if (!firstTime(staging, `${base.uuid}|${layout}|${instanced}`)) continue;
+    const clones = fadeMaterialCache.all(base, instanced);
+    staging.result.variants++;
+    staging.result.baseMaterials++;
+    staging.result.materials += clones.length;
+    stage(staging, staging.group, mesh, [...clones, base]);
+  }
+}
+
+/**
+ * Stages what the shadow pass of `kind` draws the mesh with: the dithering clones of its own
+ * custom shadow material and that material, or otherwise the dithering stand-ins for three's
+ * internal depth material and the plain one three.js uses when the mesh does not fade.
+ */
+function stageShadows(staging: Staging, target: StagedMesh, kind: ShadowKind): void {
+  const { mesh, layout, instanced, materials } = target;
+  const result = staging.result;
+  const custom = ownShadowMaterial(
+    kind === 'depth' ? mesh.customDepthMaterial : mesh.customDistanceMaterial,
+  );
+  if (custom) {
+    if (!firstTime(staging, `${kind}|${custom.uuid}|${layout}|${instanced}`)) return;
+    const clones = fadeMaterialCache.all(custom, instanced);
+    result.shadowMaterials += clones.length;
+    result.baseShadowMaterials++;
+    // three.js copies the side, alpha test, maps and clipping of the mesh's material into a
+    // custom shadow material too (the first material, as for the shared set).
+    stage(staging, staging.shadowGroup, mesh, clones, materials[0]);
+    stage(staging, staging.shadowGroup, mesh, [custom]);
+    return;
+  }
+  for (const base of materials) {
+    const variant = shadowVariantOf(base);
+    if (firstTime(staging, `${kind}|${variant?.uuid ?? 'shared'}|${layout}|${instanced}`)) {
+      const clones = fadeMaterialCache.allShadow(kind, variant, instanced);
+      result.shadowMaterials += clones.length;
+      stage(staging, staging.shadowGroup, mesh, clones, base);
+    }
+    // What three.js draws the shadow with when the mesh does not fade.
+    const plain = plainShadowMaterial(kind, base, staging.vsm);
+    if (!firstTime(staging, `${kind}|plain|${plain.key}|${layout}|${mesh.type}`)) continue;
+    result.baseShadowMaterials++;
+    staging.plainShadows.add(plain.material);
+    staging.shadowGroup.add(standIn(mesh, plain.material));
+  }
+}
+
+/**
+ * Compiles the staged meshes with the lights, fog and environment of `scene`, and the shadow
+ * ones the way the shadow pass draws them: into a render target, with the scene's lights but
+ * without its fog and environment (three passes no scene there).
+ */
+async function compileStaged(
+  renderer: FadeShaderCompiler,
+  scene: Scene,
+  camera: Camera,
+  staging: Staging,
+): Promise<void> {
+  const compile = (objects: Object3D): Promise<unknown> =>
     renderer.compileAsync
-      ? renderer.compileAsync(objects, camera, target)
-      : Promise.resolve(renderer.compile(objects, camera, target));
+      ? renderer.compileAsync(objects, camera, scene)
+      : Promise.resolve(renderer.compile(objects, camera, scene));
 
   // compileAsync creates the programs synchronously and only waits for them afterwards.
-  const done = [compile(staging, scene)];
-  if (shadowStaging.children.length > 0 && renderer.setRenderTarget && renderer.getRenderTarget) {
-    // The shadow pass draws into a render target with the scene's lights but without its fog
-    // and environment (three passes no scene there).
+  const done = [compile(staging.group)];
+  if (
+    staging.shadowGroup.children.length > 0 &&
+    renderer.setRenderTarget &&
+    renderer.getRenderTarget
+  ) {
     const previous = renderer.getRenderTarget();
     const target = new WebGLRenderTarget(1, 1);
     const { fog, environment } = scene;
@@ -216,7 +291,7 @@ export async function precompileFade(
       renderer.setRenderTarget(target);
       scene.fog = null;
       scene.environment = null;
-      done.push(compile(shadowStaging, scene));
+      done.push(compile(staging.shadowGroup));
     } finally {
       scene.fog = fog;
       scene.environment = environment;
@@ -225,9 +300,6 @@ export async function precompileFade(
     }
   }
   await Promise.all(done);
-  // The programs stay with the cached materials; do not keep the scene's textures alive.
-  for (const material of plainShadows) releaseTextures(material);
-  return { variants, materials, baseMaterials: variants, shadowMaterials, baseShadowMaterials };
 }
 
 /**

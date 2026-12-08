@@ -21,7 +21,7 @@ paths:
 
 ## メッシュ LoD（lodData.ts）
 
-- `exportLod` は `lodRecords`（`applyPlan` が記録する WeakMap）から書く。`importLod` は保存した `ratios` / `minTriangles` で
+- `exportLod` は `lodRecords`（`applyPlan` が `result.root` をキーに記録する WeakMap）から書く。`importLod` は保存した `ratios` / `minTriangles` で
   `createPlan` し直し、`plan.geometries` と頂点数・三角形数で照合してから `applyPlan` する。
 - 溶接したジオメトリは溶接後の属性も保存する（再溶接より速く決定的）。`levelGeometry` がビルドと読み込みの共通部分。
 

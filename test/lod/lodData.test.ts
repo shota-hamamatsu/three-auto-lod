@@ -149,6 +149,12 @@ describe('exportLod / importLod', () => {
     }
   });
 
+  it('exports a copied result (the record follows the root)', async () => {
+    const result = buildLod(createScene(), { ratios: [0.5] });
+    const data = await exportLod(result);
+    expect(await exportLod({ ...result })).toEqual(data);
+  });
+
   it('rejects data of another format version', async () => {
     const data = await exportLod(buildLod(createScene(), { ratios: [0.5] }));
     new DataView(data).setUint32(4, 2, true);

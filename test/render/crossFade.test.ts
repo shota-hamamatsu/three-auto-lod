@@ -97,7 +97,6 @@ describe('FadeMaterialCache', () => {
     for (const clone of clones) clone.addEventListener('dispose', () => disposed++);
     material.dispose();
     expect(disposed).toBe(clones.length);
-    expect(cache.size).toBe(0);
     expect(cache.all(material)).not.toBe(clones);
   });
 
@@ -128,7 +127,6 @@ describe('FadeMaterials', () => {
     const clone = mesh.material;
     expect(clone).not.toBe(material);
     expect(clone.color.getHexString()).toBe('ff0000');
-    expect(fade.isFading(mesh)).toBe(true);
 
     const shader = compile(clone);
     expect(shader.fragmentShader).toContain('discard');
@@ -144,7 +142,8 @@ describe('FadeMaterials', () => {
 
     fade.restore(mesh);
     expect(mesh.material).toBe(material);
-    expect(fade.isFading(mesh)).toBe(false);
+    fade.restore(mesh); // no-op once restored
+    expect(mesh.material).toBe(material);
     // The original material is untouched.
     expect(compile(material).fragmentShader).not.toContain('discard');
   });

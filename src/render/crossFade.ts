@@ -214,11 +214,6 @@ export class FadeMaterialCache {
     return this.shadowSet.has(material);
   }
 
-  /** Number of source materials that have clones. */
-  get size(): number {
-    return this.clones.size;
-  }
-
   /** Disposes all clones (meshes still showing them must be restored first). */
   dispose(): void {
     const sources = new Set([...this.clones.keys(), ...this.instancedClones.keys()]);
@@ -365,11 +360,6 @@ export class FadeMaterials {
   private readonly originals = new Map<Mesh, MeshMaterials>();
 
   constructor(readonly cache: FadeMaterialCache = fadeMaterialCache) {}
-
-  /** Whether `mesh` currently shows fade clones. */
-  isFading(mesh: Mesh): boolean {
-    return this.originals.has(mesh);
-  }
 
   /**
    * Shows `mesh` with fade clones of its materials, at `opacity` (0..1) in `mode`.
