@@ -371,13 +371,6 @@ export function compactVertices(
   };
 }
 
-/** Wraps welded / compacted attributes as raw attributes. */
-export function rawAttributesOf(
-  attributes: Record<string, WeldedAttribute>,
-): Record<string, RawAttribute> {
-  return Object.fromEntries(Object.entries(attributes).map(([n, a]) => [n, rawFromWelded(a)]));
-}
-
 /** Copies the given vertices of `a` into a new de-interleaved array of the same type. */
 function gather(a: RawAttribute, vertices: readonly number[]): WeldedAttribute {
   const Ctor = a.array.constructor as new (length: number) => TypedArray;

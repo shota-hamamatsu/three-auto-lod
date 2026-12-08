@@ -1,10 +1,10 @@
 import { BoxGeometry, SphereGeometry, TorusKnotGeometry } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  createLevels,
   isSimplifiable,
-  prepareGeometry,
   simplifyGeometry,
-  simplifyPrepared,
+  simplifyOnThisThread,
 } from '../../src/simplify/simplifyGeometry.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
@@ -40,25 +40,28 @@ describe('simplifyGeometry', () => {
 
   it('welds non-indexed geometry before simplifying', () => {
     const geometry = new SphereGeometry(1, 64, 32).toNonIndexed();
-    const prepared = prepareGeometry(geometry);
+    const { prepared, levels } = simplifyOnThisThread(geometry, [0.25]);
     expect(prepared.welded).not.toBeNull();
-    expect(prepared.source).not.toBe(geometry);
     // Welding merges the duplicated vertices of the non-indexed sphere.
     const indexed = new SphereGeometry(1, 64, 32);
     expect(prepared.vertexCount).toBeLessThanOrEqual(indexed.getAttribute('position').count);
-    expect(prepared.source.getAttribute('position').count).toBe(prepared.vertexCount);
-    expect(prepared.source.getAttribute('uv')).toBeDefined();
 
-    const level = simplifyPrepared(prepared, 0.25);
-    expect(level.triangleCount).toBeLessThan(countGeometryTriangles(geometry) * 0.3);
-    expect(level.geometry.getAttribute('position')).toBe(prepared.source.getAttribute('position'));
+    const [level] = createLevels(geometry, prepared, levels);
+    const position = level!.geometry.getAttribute('position');
+    expect(position).not.toBe(geometry.getAttribute('position'));
+    expect(position.count).toBe(prepared.vertexCount);
+    expect(level!.geometry.getAttribute('uv')).toBeDefined();
+    expect(level!.triangleCount).toBeLessThan(countGeometryTriangles(geometry) * 0.3);
   });
 
   it('does not weld indexed geometry', () => {
     const geometry = new SphereGeometry(1, 16, 8);
-    const prepared = prepareGeometry(geometry);
-    expect(prepared.welded).toBeNull();
-    expect(prepared.source).toBe(geometry);
+    expect(simplifyOnThisThread(geometry, []).prepared.welded).toBeNull();
+  });
+
+  it('uses 16-bit indices when every vertex index fits', () => {
+    const [level] = simplifyGeometry(new SphereGeometry(1, 64, 32), [0.5]);
+    expect(level!.geometry.getIndex()!.array).toBeInstanceOf(Uint16Array);
   });
 
   it('keeps material groups and simplifies each group', () => {
@@ -83,6 +86,6 @@ describe('simplifyGeometry', () => {
     const geometry = new SphereGeometry();
     geometry.morphAttributes.position = [geometry.getAttribute('position').clone()];
     expect(isSimplifiable(geometry)).toBe(false);
-    expect(() => prepareGeometry(geometry)).toThrow();
+    expect(() => simplifyGeometry(geometry, [0.5])).toThrow();
   });
 });

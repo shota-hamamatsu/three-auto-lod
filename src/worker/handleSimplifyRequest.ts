@@ -3,21 +3,20 @@ import { borderPositions, mergeArrays } from '../simplify/mergeCore.js';
 import {
   compactVertices,
   prepareArrays,
-  rawAttributesOf,
   type PrepareOptions,
   type RawGeometry,
   type WeldedAttribute,
 } from '../simplify/prepareCore.js';
 import {
-  compactIndices,
   initSimplifier,
-  simplifyArrays,
+  simplifyLevels,
   type CoreSimplifyOptions,
   type RawLevel,
   type SimplifyInput,
 } from '../simplify/simplifyCore.js';
-import type { CompactedMesh } from '../simplify/prepareCore.js';
 import type {
+  MergeAndSimplifyRequest,
+  MergedProxy,
   PreparedLevels,
   SharedInputMessage,
   SimplifyRequest,
@@ -47,7 +46,7 @@ export async function handleSimplifyRequest(request: SimplifyRequest): Promise<H
         if (!message.ok) throw new Error(message.error);
         return levelsResponse(
           request.id,
-          simplifyAll(message.input, message.vertexCount, request.ratios, request.options),
+          simplifyLevels(message.input, message.vertexCount, request.ratios, request.options),
         );
       }
       case 'prepareAndSimplify':
@@ -58,15 +57,8 @@ export async function handleSimplifyRequest(request: SimplifyRequest): Promise<H
           request.options,
           request.shareWith,
         );
-      case 'mergeAndSimplify': {
-        const merged = mergeArrays(request.geometries, request.inputs, {
-          bake: request.bake,
-          atlas: request.atlas,
-        });
-        return prepareAndSimplify(request.id, merged, [request.ratio], request.options, [], {
-          quantize: request.quantize,
-        });
-      }
+      case 'mergeAndSimplify':
+        return mergeAndSimplify(request);
       case 'borders': {
         const result = borderPositions(request.geometry);
         return {
@@ -93,8 +85,6 @@ function prepareAndSimplify(
   ratios: readonly number[],
   options: CoreSimplifyOptions & PrepareOptions,
   shareWith: readonly MessagePort[],
-  /** Give each level its own vertex buffers with only the vertices it uses (HLOD proxies). */
-  compact?: { quantize: boolean },
 ): Handled {
   const prepared = prepareArrays(geometry, options);
   const input: SimplifyInput = {
@@ -109,34 +99,47 @@ function prepareAndSimplify(
   // Cloning for helpers happens here, on this worker thread (not on the main thread).
   broadcast(shareWith, { ok: true, input, vertexCount: prepared.vertexCount });
 
-  let levels = simplifyAll(input, prepared.vertexCount, ratios, options);
-  let levelAttributes: PreparedLevels['levelAttributes'] = null;
-  if (compact) {
-    const source = prepared.welded ? rawAttributesOf(prepared.welded) : geometry.attributes;
-    const compacted = levels.map((level) => compactVertices(level.indices, source));
-    levels = levels.map((level, i) => ({
-      ...level,
-      indices: (compacted[i] as CompactedMesh).indices,
-    }));
-    levelAttributes = compacted.map((c) =>
-      compact.quantize ? quantizeAttributes(c.attributes) : c.attributes,
-    );
-  }
-  const welded = compact ? null : prepared.welded;
+  const levels = simplifyLevels(input, prepared.vertexCount, ratios, options);
   const result: PreparedLevels = {
     levels,
     ranges: prepared.ranges,
     triangleCount: prepared.triangleCount,
     vertexCount: prepared.vertexCount,
-    welded,
-    levelAttributes,
+    welded: prepared.welded,
   };
   const transfer = levels.map((l) => l.indices.buffer as ArrayBuffer);
-  for (const set of [welded, ...(levelAttributes ?? [])]) {
-    if (!set) continue;
-    for (const a of Object.values(set)) transfer.push(a.array.buffer as ArrayBuffer);
-  }
+  for (const a of Object.values(prepared.welded ?? {}))
+    transfer.push(a.array.buffer as ArrayBuffer);
   return { response: { id, ok: true, result }, transfer };
+}
+
+/**
+ * Merges the meshes, simplifies the result once and gives it its own vertex buffers with only
+ * the vertices it uses (HLOD proxies must not keep the merged input alive).
+ */
+function mergeAndSimplify(request: MergeAndSimplifyRequest): Handled {
+  // Merged geometries are indexed, so preparing does not weld: the indices refer to `merged`.
+  const merged = mergeArrays(request.geometries, request.inputs, {
+    bake: request.bake,
+    atlas: request.atlas,
+  });
+  const prepared = prepareArrays(merged, request.options);
+  const level = simplifyLevels(prepared, prepared.vertexCount, [request.ratio], request.options)[0];
+  if (!level) throw new Error('No simplified level.');
+  const compacted = compactVertices(level.indices, merged.attributes);
+  const attributes = request.quantize
+    ? quantizeAttributes(compacted.attributes)
+    : compacted.attributes;
+  const result: MergedProxy = {
+    indices: compacted.indices,
+    rangeCounts: level.rangeCounts,
+    ranges: prepared.ranges,
+    error: level.error,
+    attributes,
+  };
+  const transfer = [result.indices.buffer as ArrayBuffer];
+  for (const a of Object.values(attributes)) transfer.push(a.array.buffer as ArrayBuffer);
+  return { response: { id: request.id, ok: true, result }, transfer };
 }
 
 /**
@@ -173,15 +176,6 @@ function quantizeAttributes(
   if (normal) out.normal = normal;
   if (color) out.color = color;
   return out;
-}
-
-function simplifyAll(
-  input: SimplifyInput,
-  vertexCount: number,
-  ratios: readonly number[],
-  options: CoreSimplifyOptions,
-): RawLevel[] {
-  return ratios.map((ratio) => compactIndices(simplifyArrays(input, ratio, options), vertexCount));
 }
 
 function levelsResponse(id: number, levels: RawLevel[]): Handled {

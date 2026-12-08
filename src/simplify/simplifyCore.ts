@@ -122,8 +122,21 @@ export function simplifyArrays(
   return { indices, rangeCounts: parts.map((p) => p.length), error, triangleCount: total / 3 };
 }
 
+/**
+ * Simplifies `input` once per ratio. Indices are 16 bit when every vertex index fits
+ * (`vertexCount` vertices).
+ */
+export function simplifyLevels(
+  input: SimplifyInput,
+  vertexCount: number,
+  ratios: readonly number[],
+  options: CoreSimplifyOptions = {},
+): RawLevel[] {
+  return ratios.map((ratio) => compactIndices(simplifyArrays(input, ratio, options), vertexCount));
+}
+
 /** Converts the indices of `level` to 16 bit when every vertex index fits. */
-export function compactIndices(level: RawLevel, vertexCount: number): RawLevel {
+function compactIndices(level: RawLevel, vertexCount: number): RawLevel {
   if (vertexCount > 65535 || level.indices instanceof Uint16Array) return level;
   return { ...level, indices: Uint16Array.from(level.indices) };
 }

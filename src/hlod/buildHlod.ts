@@ -6,7 +6,7 @@ import { toBufferAttribute } from '../io/attributes.js';
 import type { SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import type { SkipReason } from '../utils/skipReason.js';
 import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
-import type { PreparedLevels } from '../worker/protocol.js';
+import type { MergedProxy } from '../worker/protocol.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { nodeBorderLocks } from './borderLocks.js';
 import { Hlod, texturedProxy, type HlodNode } from './Hlod.js';
@@ -426,7 +426,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
           signal,
         )
         .then((result) => {
-          if (inputTriangles > 0 && (result.levels[0]?.indices.length ?? 0) === 0) {
+          if (inputTriangles > 0 && result.indices.length === 0) {
             // Everything was pruned (only objects smaller than the error budget, e.g. the
             // root of a large city of small buildings). An empty proxy would make the
             // content vanish: leave the node without one, so its children are drawn.
@@ -437,7 +437,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
           const layouts = bake
             ? bakeLayouts(geometry, bake.bake, table, atlas?.material ?? null)
             : { textured: geometry.groups, atlas: null, baked: null };
-          node.error = childError + (result.levels[0]?.error ?? 0);
+          node.error = childError + result.error;
           node.proxies = createProxies(node, geometry, table.list, layouts, textureError);
           ctx.onProgress?.(++done, nodes.length);
         });
@@ -526,18 +526,15 @@ async function partition(
 }
 
 /** The geometry of a proxy compacted by a worker, with one group per merge range. */
-function createProxyGeometry(result: PreparedLevels): BufferGeometry {
-  const level = result.levels[0];
-  const attributes = result.levelAttributes?.[0];
-  if (!level || !attributes) throw new Error('Worker did not return a compacted proxy.');
-
+function createProxyGeometry(result: MergedProxy): BufferGeometry {
   const geometry = new BufferGeometry();
-  for (const [name, a] of Object.entries(attributes))
+  for (const [name, a] of Object.entries(result.attributes)) {
     geometry.setAttribute(name, toBufferAttribute(a));
-  geometry.setIndex(new BufferAttribute(level.indices, 1));
+  }
+  geometry.setIndex(new BufferAttribute(result.indices, 1));
   let offset = 0;
   result.ranges.forEach((range, i) => {
-    const count = level.rangeCounts[i] ?? 0;
+    const count = result.rangeCounts[i] ?? 0;
     if (count > 0) geometry.addGroup(offset, count, range.materialIndex ?? 0);
     offset += count;
   });

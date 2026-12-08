@@ -3,14 +3,13 @@ import type { InterleavedBufferAttribute } from 'three';
 import {
   prepareArrays,
   type PreparedArrays,
-  type PreparedRange,
   type PrepareOptions,
   type RawAttribute,
   type RawGeometry,
   type TypedArray,
   type WeldedAttribute,
 } from './prepareCore.js';
-import { simplifyArrays, type CoreSimplifyOptions, type RawLevel } from './simplifyCore.js';
+import { simplifyLevels, type CoreSimplifyOptions, type RawLevel } from './simplifyCore.js';
 
 type AnyAttribute = BufferAttribute | InterleavedBufferAttribute;
 
@@ -29,15 +28,6 @@ export interface SimplifiedLevel {
   error: number;
   /** Triangle count of this level. */
   triangleCount: number;
-}
-
-/**
- * Pre-computed data for repeated simplification of the same geometry.
- * Building this once and simplifying with several ratios avoids redundant work.
- */
-export interface PreparedGeometry extends PreparedArrays {
-  /** The geometry whose attributes the simplified levels reference (welded if needed). */
-  readonly source: BufferGeometry;
 }
 
 /** Returns `true` if the geometry can be simplified by {@link prepareGeometry}. */
@@ -111,79 +101,61 @@ export function toRawGeometry(
 }
 
 /**
- * Prepares a triangle geometry for simplification on the calling thread.
- * Non-indexed geometry is welded first, so the returned `source` may differ from the input.
- */
-export function prepareGeometry(
-  geometry: BufferGeometry,
-  options: PrepareOptions = {},
-): PreparedGeometry {
-  if (!isSimplifiable(geometry)) {
-    throw new Error('Geometry is not simplifiable (missing position or has morph targets).');
-  }
-  const arrays = prepareArrays(toRawGeometry(geometry).raw, options);
-  const source = arrays.welded ? createWeldedSource(geometry, arrays.welded) : geometry;
-  return { ...arrays, source };
-}
-
-/**
- * Simplifies a prepared geometry towards `ratio` of its original triangle count.
- * The result references the same vertex attributes as `prepared.source`; only the index is new.
- */
-export function simplifyPrepared(
-  prepared: PreparedGeometry,
-  ratio: number,
-  options: SimplifyOptions = {},
-): SimplifiedLevel {
-  return levelFromRaw(prepared, simplifyArrays(prepared, ratio, options));
-}
-
-/**
- * Generates one simplified level per entry of `ratios`.
- * Convenience wrapper around {@link prepareGeometry} and {@link simplifyPrepared}.
+ * Generates one simplified level per entry of `ratios`, on the calling thread.
+ * `initSimplifier()` must have resolved before calling this.
  */
 export function simplifyGeometry(
   geometry: BufferGeometry,
   ratios: readonly number[],
   options: SimplifyOptions = {},
 ): SimplifiedLevel[] {
-  const prepared = prepareGeometry(geometry, options);
-  return ratios.map((ratio) => simplifyPrepared(prepared, ratio, options));
-}
-
-/** Builds a level geometry from a raw simplification result of `prepared`. */
-export function levelFromRaw(prepared: PreparedGeometry, raw: RawLevel): SimplifiedLevel {
-  return createLevelGeometry(prepared.source, prepared.ranges, raw);
+  const { prepared, levels } = simplifyOnThisThread(geometry, ratios, options);
+  return createLevels(geometry, prepared, levels);
 }
 
 /**
- * Builds a level geometry that shares the vertex attributes of `source` and uses the
- * indices of `raw`. `ranges` gives the material index of each part of `raw.indices`.
+ * Prepares and simplifies `geometry` on the calling thread, like the worker does for
+ * `SimplifyWorkerPool.prepareAndSimplify` (same functions, same results).
  */
-export function createLevelGeometry(
-  source: BufferGeometry,
-  ranges: readonly PreparedRange[],
-  raw: RawLevel,
-): SimplifiedLevel {
-  const vertexCount = source.getAttribute('position').count;
-  const index =
-    raw.indices instanceof Uint32Array && vertexCount <= 65535
-      ? Uint16Array.from(raw.indices)
-      : raw.indices;
-  const groups: LevelGroup[] = [];
-  if (source.groups.length > 0) {
-    let offset = 0;
-    ranges.forEach((range, i) => {
-      const count = raw.rangeCounts[i] ?? 0;
-      groups.push({ start: offset, count, materialIndex: range.materialIndex ?? 0 });
-      offset += count;
-    });
+export function simplifyOnThisThread(
+  geometry: BufferGeometry,
+  ratios: readonly number[],
+  options: SimplifyOptions = {},
+): { prepared: PreparedArrays; levels: RawLevel[] } {
+  if (!isSimplifiable(geometry)) {
+    throw new Error('Geometry is not simplifiable (missing position or has morph targets).');
   }
-  return {
-    geometry: levelGeometry(source, index, groups),
-    error: raw.error,
-    triangleCount: raw.triangleCount,
-  };
+  const prepared = prepareArrays(toRawGeometry(geometry).raw, options);
+  return { prepared, levels: simplifyLevels(prepared, prepared.vertexCount, ratios, options) };
+}
+
+/**
+ * Builds the level geometries of `geometry` from simplification results (of this thread or of
+ * a worker): they share the vertex attributes of `geometry`, or of its welded copy when
+ * `prepared.welded` is set, and use the indices of `levels`.
+ */
+export function createLevels(
+  geometry: BufferGeometry,
+  prepared: Pick<PreparedArrays, 'ranges' | 'welded'>,
+  levels: readonly RawLevel[],
+): SimplifiedLevel[] {
+  const source = prepared.welded ? createWeldedSource(geometry, prepared.welded) : geometry;
+  return levels.map((level) => {
+    const groups: LevelGroup[] = [];
+    if (source.groups.length > 0) {
+      let offset = 0;
+      prepared.ranges.forEach((range, i) => {
+        const count = level.rangeCounts[i] ?? 0;
+        groups.push({ start: offset, count, materialIndex: range.materialIndex ?? 0 });
+        offset += count;
+      });
+    }
+    return {
+      geometry: levelGeometry(source, level.indices, groups),
+      error: level.error,
+      triangleCount: level.triangleCount,
+    };
+  });
 }
 
 /** A draw group of a level geometry. */

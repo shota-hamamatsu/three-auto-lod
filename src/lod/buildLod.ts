@@ -1,13 +1,11 @@
 import { Color, Mesh } from 'three';
 import type { BatchedMesh, BufferGeometry, InstancedMesh, Object3D } from 'three';
 import { clone as cloneHierarchy } from 'three/addons/utils/SkeletonUtils.js';
-import { simplifyArrays, type RawLevel } from '../simplify/simplifyCore.js';
+import type { RawLevel } from '../simplify/simplifyCore.js';
 import {
-  createLevelGeometry,
-  createWeldedSource,
+  createLevels,
   isSimplifiable,
-  levelFromRaw,
-  prepareGeometry,
+  simplifyOnThisThread,
   toRawGeometry,
   type SimplifiedLevel,
   type SimplifyOptions,
@@ -166,13 +164,9 @@ export function buildLod(root: Object3D, options: BuildLodOptions = {}): BuildLo
   const plan = createPlan(root, options);
   const levels = new Map<BufferGeometry, SimplifiedLevel[]>();
   for (const [geometry, triangles] of plan.geometries) {
-    const prepared = prepareGeometry(geometry, options);
-    const raws = plan.ratios.map((ratio) => simplifyArrays(prepared, ratio, options));
+    const { prepared, levels: raws } = simplifyOnThisThread(geometry, plan.ratios, options);
     const kept = selectLevels(raws, triangles, plan.minReduction);
-    levels.set(
-      geometry,
-      kept.map((raw) => levelFromRaw(prepared, raw)),
-    );
+    levels.set(geometry, createLevels(geometry, prepared, kept));
   }
   return applyPlan(plan, levels);
 }
@@ -207,10 +201,9 @@ export async function buildLodAsync(
       const job = pool
         .prepareAndSimplify(raw, plan.ratios, options, transfer, signal)
         .then((result): [BufferGeometry, SimplifiedLevel[]] => {
-          const source = result.welded ? createWeldedSource(geometry, result.welded) : geometry;
           const kept = selectLevels(result.levels, triangles, plan.minReduction);
           options.onProgress?.(++done, total);
-          return [geometry, kept.map((level) => createLevelGeometry(source, result.ranges, level))];
+          return [geometry, createLevels(geometry, result, kept)];
         });
       // Jobs started before an abort reject too; keep them from being reported as unhandled.
       job.catch(() => undefined);

@@ -35,7 +35,7 @@ export interface SimplifyFromPortRequest {
 
 /**
  * Merge meshes (`mergeArrays`), then prepare, simplify and compact the result once
- * (HLOD proxies). The result is a {@link PreparedLevels} with `levelAttributes`.
+ * (HLOD proxies). The result is a {@link MergedProxy}.
  */
 export interface MergeAndSimplifyRequest {
   id: number;
@@ -86,7 +86,7 @@ export type SimplifyRequest =
   | BorderPositionsRequest
   | DecodeArraysRequest;
 
-/** Result of a {@link PrepareAndSimplifyRequest} or a {@link MergeAndSimplifyRequest}. */
+/** Result of a {@link PrepareAndSimplifyRequest}. */
 export interface PreparedLevels {
   /** One level per requested ratio. */
   levels: RawLevel[];
@@ -96,15 +96,29 @@ export interface PreparedLevels {
   vertexCount: number;
   /** Welded attributes when the input was not indexed (see `PreparedArrays.welded`). */
   welded: Record<string, WeldedAttribute> | null;
-  /**
-   * Only for {@link MergeAndSimplifyRequest} (compacted proxies): the vertex attributes of
-   * each level (same order as `levels`); the level indices then refer to these. `welded` is
-   * null in that case.
-   */
-  levelAttributes: Record<string, WeldedAttribute>[] | null;
+}
+
+/**
+ * Result of a {@link MergeAndSimplifyRequest}: the simplified proxy with its own vertex
+ * buffers (only the vertices it uses).
+ */
+export interface MergedProxy {
+  /** Indices into {@link attributes}, all ranges concatenated in range order. */
+  indices: Uint16Array | Uint32Array;
+  /** Index count per range (same order as `ranges`). */
+  rangeCounts: number[];
+  /** Index ranges of the merged input, with their material index. */
+  ranges: PreparedRange[];
+  /** Approximate geometric deviation from the merged input, in local units. */
+  error: number;
+  attributes: Record<string, WeldedAttribute>;
 }
 
 /** Message sent back from a simplification worker. */
 export type SimplifyResponse =
-  | { id: number; ok: true; result: RawLevel[] | PreparedLevels | Float32Array | TypedArray[] }
+  | {
+      id: number;
+      ok: true;
+      result: RawLevel[] | PreparedLevels | MergedProxy | Float32Array | TypedArray[];
+    }
   | { id: number; ok: false; error: string };
