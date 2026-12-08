@@ -80,7 +80,7 @@ export async function exportLod(
   options: ExportLodOptions = {},
 ): Promise<ArrayBuffer> {
   options.signal?.throwIfAborted();
-  const record = lodRecords.get(result);
+  const record = lodRecords.get(result.root);
   if (!record) {
     throw new Error('exportLod expects the result of buildLod, buildLodAsync or importLod.');
   }
