@@ -142,7 +142,7 @@ export async function precompileFade(
           (mesh as Partial<InstancedMesh>).isInstancedMesh === true &&
           mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) !== undefined;
         const clonesOf = (material: Material): Material[] =>
-          instanced ? [fadeMaterialCache.instanced(material)] : fadeMaterialCache.all(material);
+          fadeMaterialCache.all(material, instanced);
         const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const material of meshMaterials) {
           // A mesh that is fading shows clones; stage its own material.

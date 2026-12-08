@@ -55,13 +55,6 @@ export interface VertexColorBake {
 export interface MergeOptions {
   /** Bake material colors into vertex colors (see {@link VertexColorBake}). */
   bake?: VertexColorBake | undefined;
-  /**
-   * With `bake`: still write the baked colors, but keep one group per original material,
-   * ordered by {@link materialRank} (untextured bakeable, textured bakeable, others), so that
-   * each rank is one contiguous index range. The caller can then draw the same buffers
-   * with different group layouts (e.g. textures intact, or everything bakeable in one call).
-   */
-  keepMaterialGroups?: boolean;
   /** With `bake.tileOf`: write the per-vertex `atlasTile` attribute. */
   atlas?: boolean;
 }
@@ -87,7 +80,7 @@ const MERGE_ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color', ATLAS_TILE
 export interface MergeJob {
   geometries: RawGeometry[];
   inputs: MergeInput[];
-  /** Buffers that may be transferred to a worker (copies made for the job). */
+  /** Buffers that may be transferred to a worker (copies of views into larger buffers). */
   transfer: ArrayBuffer[];
   /** Triangles of the merged result. */
   triangles: number;
@@ -107,17 +100,18 @@ export interface MergeJob {
  * - Triangles are sorted by material: the result has one group per material, whose
  *   `materialIndex` refers to `table` (so all merged geometries share one material array).
  * - Non-indexed inputs are welded first (bit-identical vertices).
- * - With `options.bake`, triangles of bakeable materials go into the single group of
- *   `bake.material` and their color (times the vertex color when the material uses
- *   `vertexColors`) is written to the `color` attribute, which is then always present.
- *   Other materials keep their own group. A vertex shared by triangles of different
- *   materials gets the color of the first one. With `keepMaterialGroups`, the groups stay
- *   per material (ordered by {@link materialRank}) instead.
+ * - With `options.bake`, the color of each bakeable material (times the vertex color when
+ *   the material uses `vertexColors`) is written to the `color` attribute, which is then
+ *   always present. The groups stay per material, ordered by {@link materialRank}
+ *   (untextured bakeable, atlased, other textured bakeable, others), so that each rank is
+ *   one contiguous index range: the caller draws the same buffers with different group
+ *   layouts (textures intact, or everything bakeable in one call). A vertex shared by
+ *   triangles of different materials gets the color of the first one.
  */
 export function createMergeJob(
   items: readonly MergeItem[],
   table: MaterialTable,
-  options: MergeOptions & { forTransfer?: boolean } = {},
+  options: MergeOptions = {},
 ): MergeJob {
   const bake = options.bake;
   const geometryIndex = new Map<BufferGeometry, number>();
@@ -128,7 +122,7 @@ export function createMergeJob(
     let g = geometryIndex.get(item.geometry);
     if (g === undefined) {
       const raw = toRawGeometry(item.geometry, {
-        forTransfer: options.forTransfer ?? false,
+        forTransfer: true,
         only: MERGE_ATTRIBUTES,
       });
       g = geometries.length;
@@ -139,14 +133,12 @@ export function createMergeJob(
     const ranges = trianglesByMaterial(item.geometry, item.material).map(
       ({ start, count, material }): MergeRange => {
         const color = bake?.colorOf(material) ?? null;
-        const baked = bake !== undefined && !options.keepMaterialGroups && color !== null;
-        const materialIndex = table.indexOf(baked && bake ? bake.material : material);
         triangles += count / 3;
         return {
           start,
           count,
-          materialIndex,
-          rank: materialRank(table.list[materialIndex], bake),
+          materialIndex: table.indexOf(material),
+          rank: materialRank(material, bake),
           color: color ? [color.r, color.g, color.b] : null,
           vertexColors: material.vertexColors,
           tile: bake?.tileOf?.(material) ?? null,

@@ -116,7 +116,7 @@ export function fadeLevel(opacity: number, mode: FadeMode): number {
  */
 export class FadeMaterialCache {
   private readonly clones = new Map<Material, Material[]>();
-  private readonly instancedClones = new Map<Material, Material>();
+  private readonly instancedClones = new Map<Material, Material[]>();
   private readonly sources = new WeakMap<Material, Material>();
   private readonly specs = new WeakMap<Material, FadeSpec>();
   private nodeFade: NodeFadeApplier | null = null;
@@ -124,46 +124,46 @@ export class FadeMaterialCache {
   private readonly shadowClones = new Map<ShadowSetKey, Map<Material | null, Material[]>>();
   private readonly shadowSet = new WeakSet<Material>();
 
-  /** The clone of `material` showing `opacity` (quantized) in `mode`. */
-  get(material: Material, opacity: number, mode: FadeMode): Material {
-    return this.all(material)[cloneIndex(opacity, mode)] as Material;
+  /**
+   * The clone of `material` that draws `spec`: a fixed opacity (quantized) and direction, or
+   * `'instanced'` (read per instance from {@link INSTANCED_FADE_ATTRIBUTE}, for `InstancedMesh`).
+   */
+  clone(material: Material, spec: FadeSpec): Material {
+    return this.all(material, spec === 'instanced')[specIndex(spec)] as Material;
   }
 
   /**
-   * The dithering depth (or distance) material for the shadow pass of a mesh with `material`
-   * at `opacity` in `mode`, replacing three.js's internal `MeshDepthMaterial` /
-   * `MeshDistanceMaterial`. Like three.js, materials whose shadow needs its own program
-   * (alpha test, alpha map, displacement, clipping; see {@link shadowVariantOf}) get their
-   * own set; all others share one.
+   * The dithering depth (or distance) material for the shadow pass of a mesh with `material`,
+   * drawing `spec`, replacing three.js's internal `MeshDepthMaterial` / `MeshDistanceMaterial`.
+   * Like three.js, materials whose shadow needs its own program (alpha test, alpha map,
+   * displacement, clipping; see {@link shadowVariantOf}) get their own set; all others share one.
    */
-  shadow(kind: ShadowKind, material: Material, opacity: number, mode: FadeMode): Material {
-    return this.allShadow(kind, shadowVariantOf(material))[cloneIndex(opacity, mode)] as Material;
+  shadowClone(kind: ShadowKind, material: Material, spec: FadeSpec): Material {
+    const all = this.allShadow(kind, shadowVariantOf(material), spec === 'instanced');
+    return all[specIndex(spec)] as Material;
   }
 
   /**
-   * The clone of `material` whose fade is read per instance from
-   * {@link INSTANCED_FADE_ATTRIBUTE} (for `InstancedMesh`), created if needed.
+   * All clones of `material` (created if needed), e.g. to precompile them: one per fade level
+   * and direction, or with `instanced` the single per-instance clone.
    */
-  instanced(material: Material): Material {
-    let clone = this.instancedClones.get(material);
-    if (!clone) {
-      clone = this.createClone(material, 'instanced');
-      this.sources.set(clone, material);
-      this.instancedClones.set(material, clone);
-      this.onDispose(material);
-    }
-    return clone;
-  }
-
-  /** The dithering shadow material of {@link shadow} for instanced fades. */
-  instancedShadow(kind: ShadowKind, material: Material): Material {
-    return this.allShadow(kind, shadowVariantOf(material), true)[0] as Material;
+  all(material: Material, instanced = false): Material[] {
+    const map = instanced ? this.instancedClones : this.clones;
+    const existing = map.get(material);
+    if (existing) return existing;
+    const clones = instanced
+      ? [this.createClone(material, 'instanced')]
+      : createFadeClones(material, (m, spec) => this.createClone(m, spec));
+    for (const clone of clones) this.sources.set(clone, material);
+    map.set(material, clones);
+    this.onDispose(material);
+    return clones;
   }
 
   /**
    * All dithering shadow materials of `kind` for `variant` (a material from
    * {@link shadowVariantOf}, or null for the shared set), created if needed.
-   * With `instanced`, the single material of {@link instancedShadow}.
+   * With `instanced`, the single per-instance one.
    */
   allShadow(kind: ShadowKind, variant: Material | null, instanced = false): Material[] {
     const key: ShadowSetKey = instanced ? `${kind}-instanced` : kind;
@@ -189,17 +189,6 @@ export class FadeMaterialCache {
     return clones;
   }
 
-  /** All clones of `material` (created if needed), e.g. to precompile them. */
-  all(material: Material): Material[] {
-    const existing = this.clones.get(material);
-    if (existing) return existing;
-    const clones = createFadeClones(material, (m, spec) => this.createClone(m, spec));
-    for (const clone of clones) this.sources.set(clone, material);
-    this.clones.set(material, clones);
-    this.onDispose(material);
-    return clones;
-  }
-
   /** The source material of a fade clone, or `material` itself if it is not a clone. */
   sourceOf(material: Material): Material {
     return this.sources.get(material) ?? material;
@@ -215,7 +204,9 @@ export class FadeMaterialCache {
     for (const [source, clones] of this.clones) {
       for (const clone of clones) applier(clone, this.specs.get(clone) as FadeSpec, source);
     }
-    for (const [source, clone] of this.instancedClones) applier(clone, 'instanced', source);
+    for (const [source, clones] of this.instancedClones) {
+      for (const clone of clones) applier(clone, 'instanced', source);
+    }
   }
 
   /** Whether `material` is one of the dithering shadow-pass materials of {@link shadow}. */
@@ -259,7 +250,7 @@ export class FadeMaterialCache {
   private release(material: Material): void {
     for (const clone of this.clones.get(material) ?? []) clone.dispose();
     this.clones.delete(material);
-    this.instancedClones.get(material)?.dispose();
+    for (const clone of this.instancedClones.get(material) ?? []) clone.dispose();
     this.instancedClones.delete(material);
     for (const perKind of this.shadowClones.values()) {
       for (const clone of perKind.get(material) ?? []) clone.dispose();
@@ -339,13 +330,15 @@ function pinNull(material: Material, key: string): void {
   });
 }
 
-function cloneIndex(opacity: number, mode: FadeMode): number {
-  return (mode === 'in' ? 0 : FADE_STEPS - 1) + fadeLevel(opacity, mode) - 1;
+/** Position of the clone drawing `spec` in the lists of `all` / `allShadow`. */
+function specIndex(spec: FadeSpec): number {
+  if (spec === 'instanced') return 0;
+  return (spec.mode === 'in' ? 0 : FADE_STEPS - 1) + fadeLevel(spec.opacity, spec.mode) - 1;
 }
 
 type ShadowSetKey = ShadowKind | `${ShadowKind}-instanced`;
 
-/** One clone per fade level and direction, in {@link cloneIndex} order. */
+/** One clone per fade level and direction, in {@link specIndex} order. */
 function createFadeClones(
   material: Material,
   create: (material: Material, spec: FadeSpec) => Material,
@@ -385,38 +378,17 @@ export class FadeMaterials {
   apply(mesh: Mesh, opacity: number, mode: FadeMode): void {
     let base = this.originals.get(mesh);
     if (base === undefined) {
-      base = {
-        material: mesh.material,
-        depth: mesh.customDepthMaterial,
-        distance: mesh.customDistanceMaterial,
-      };
+      base = materialsOf(mesh);
       this.originals.set(mesh, base);
     }
-    const cache = this.cache;
-    const swap = (material: Material): Material => cache.get(material, opacity, mode);
-    mesh.material = Array.isArray(base.material) ? base.material.map(swap) : swap(base.material);
-
-    // Shadows fade too: a custom depth material is dithered like any material, otherwise the
-    // dithering stand-in for three's internal depth material is used. (With a material array
-    // the first material picks the stand-in; three copies each group's state into it.)
-    const first = Array.isArray(base.material) ? base.material[0] : base.material;
-    const shadow = (kind: ShadowKind, custom: Material | undefined): Material | undefined =>
-      custom
-        ? cache.get(custom, opacity, mode)
-        : first
-          ? cache.shadow(kind, first, opacity, mode)
-          : undefined;
-    mesh.customDepthMaterial = shadow('depth', base.depth);
-    mesh.customDistanceMaterial = shadow('distance', base.distance);
+    setMaterials(mesh, fadeClonesOf(base, { opacity, mode }, this.cache));
   }
 
   /** Gives `mesh` its own materials back (no-op if it is not fading). */
   restore(mesh: Mesh): void {
     const base = this.originals.get(mesh);
     if (base === undefined) return;
-    mesh.material = base.material;
-    mesh.customDepthMaterial = base.depth;
-    mesh.customDistanceMaterial = base.distance;
+    setMaterials(mesh, base);
     this.originals.delete(mesh);
   }
 
@@ -426,10 +398,48 @@ export class FadeMaterials {
   }
 }
 
-interface MeshMaterials {
+/** The materials a mesh is drawn with, in its own passes and in the shadow passes. */
+export interface MeshMaterials {
   material: Material | Material[];
   depth: Material | undefined;
   distance: Material | undefined;
+}
+
+function materialsOf(mesh: Mesh): MeshMaterials {
+  return {
+    material: mesh.material,
+    depth: mesh.customDepthMaterial,
+    distance: mesh.customDistanceMaterial,
+  };
+}
+
+/** Draws `mesh` with `materials`. */
+export function setMaterials(mesh: Mesh, materials: MeshMaterials): void {
+  mesh.material = materials.material;
+  mesh.customDepthMaterial = materials.depth;
+  mesh.customDistanceMaterial = materials.distance;
+}
+
+/**
+ * The fade clones (see {@link FadeMaterialCache}) that draw `spec` in place of `base`.
+ * Shadows fade too: a custom depth material is dithered like any material, otherwise the
+ * dithering stand-in for three's internal depth material is used. (With a material array the
+ * first material picks the stand-in; three copies each group's state into it.)
+ */
+export function fadeClonesOf(
+  base: MeshMaterials,
+  spec: FadeSpec,
+  cache: FadeMaterialCache = fadeMaterialCache,
+): MeshMaterials {
+  const swap = (material: Material): Material => cache.clone(material, spec);
+  const first = Array.isArray(base.material) ? base.material[0] : base.material;
+  const shadow = (kind: ShadowKind, custom: Material | undefined): Material | undefined =>
+    custom ? swap(custom) : first ? cache.shadowClone(kind, first, spec) : undefined;
+  return {
+    material: Array.isArray(base.material) ? base.material.map(swap) : swap(base.material),
+    depth: shadow('depth', base.depth),
+    distance: shadow('distance', base.distance),
+  };
 }
 
 function createFadeClone(material: Material, spec: FadeSpec): Material {

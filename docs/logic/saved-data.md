@@ -5,10 +5,11 @@ How `exportLod` / `exportHlod` store a build and how `importLod` / `importHlod` 
 
 ## Container
 
-One `ArrayBuffer`: the magic `TALD`, the format version (currently **3**), a JSON header (options, the
+One `ArrayBuffer`: the magic `TALD`, the format version (currently **4**), a JSON header (options, the
 hierarchy, errors, groups, materials and a list of arrays) and the arrays themselves. Data of another
 version is rejected with an error that says to build again. Version 3 added the compression below;
-version 2 data (0.1.0) is not read.
+version 4 (0.4.0) dropped HLOD node fields kept only for older readers. Data of 0.1.0 – 0.3.x
+(versions 2 and 3) is not read.
 
 ## Compression
 

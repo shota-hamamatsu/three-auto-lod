@@ -161,7 +161,9 @@ describe('InstancedLod', () => {
       }
       // Levels with fading instances show the instanced fade clone.
       const material = mesh.material as MeshStandardMaterial;
-      expect(material === fadeMaterialCache.instanced(lod.source.material as never)).toBe(fading);
+      expect(material === fadeMaterialCache.clone(lod.source.material as never, 'instanced')).toBe(
+        fading,
+      );
     }
 
     lod.update(createCamera(-200), 11.1);

@@ -19,16 +19,16 @@ describe('enableWebGPUFade', () => {
   it('gives fade clones a TSL mask, keeping an existing one', () => {
     const cache = new FadeMaterialCache();
     const plain = new MeshStandardMaterial();
-    const before = cache.get(plain, 0.5, 'in') as Masked;
+    const before = cache.clone(plain, { opacity: 0.5, mode: 'in' }) as Masked;
     expect(before.maskNode ?? null).toBeNull();
     enableWebGPUFade(cache);
     expect(before.maskNode?.isNode).toBe(true);
-    expect((cache.instanced(plain) as Masked).maskNode?.isNode).toBe(true);
+    expect((cache.clone(plain, 'instanced') as Masked).maskNode?.isNode).toBe(true);
 
     const masked = new MeshStandardMaterial() as MeshStandardMaterial & Masked;
     const own = fadeMaskNode({ opacity: 0.5, mode: 'out' });
     masked.maskNode = own;
-    const clone = cache.get(masked, 0.5, 'out') as Masked;
+    const clone = cache.clone(masked, { opacity: 0.5, mode: 'out' }) as Masked;
     expect(clone.maskNode).not.toBe(own);
     expect(clone.maskNode?.isNode).toBe(true);
     // The source material is not modified.
@@ -41,7 +41,7 @@ describe('fadeSourceOf', () => {
   it('reads the fade from the drawn material, or from the mesh in the shadow pass', () => {
     const cache = new FadeMaterialCache();
     enableWebGPUFade(cache);
-    const clone = cache.get(new MeshStandardMaterial(), 0.5, 'out');
+    const clone = cache.clone(new MeshStandardMaterial(), { opacity: 0.5, mode: 'out' });
     const mesh = new Mesh<BufferGeometry, Material | Material[]>(new BufferGeometry(), clone);
     // Main pass: the clone itself is drawn.
     expect(fadeSourceOf({ material: clone, object: mesh })).toBe(clone);
@@ -66,12 +66,13 @@ describe('enableWebGPU', () => {
 
     const atlas = atlasMaterial();
     expect(atlas.colorNode?.isNode).toBe(true);
-    const clone = cache.get(atlas, 0.5, 'in') as Masked;
+    const clone = cache.clone(atlas, { opacity: 0.5, mode: 'in' }) as Masked;
     expect(clone.colorNode?.isNode).toBe(true);
     expect(clone.maskNode?.isNode).toBe(true);
     // Other materials keep their color.
     expect(
-      (cache.get(new MeshStandardMaterial(), 0.5, 'in') as Masked).colorNode ?? null,
+      (cache.clone(new MeshStandardMaterial(), { opacity: 0.5, mode: 'in' }) as Masked).colorNode ??
+        null,
     ).toBeNull();
     // Atlases of different HLODs do not share a shader (it holds the texture).
     expect(atlas.customProgramCacheKey()).not.toBe(atlasMaterial().customProgramCacheKey());

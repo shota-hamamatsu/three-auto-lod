@@ -44,10 +44,11 @@ describe('handleSimplifyRequest', () => {
 
 describe('SimplifyWorkerPool', () => {
   it('transfers input buffers to the worker', async () => {
-    const { raw, transfer } = toRawGeometry(new SphereGeometry(1, 32, 16), {
-      forTransfer: true,
-      transferOwned: true,
-    });
+    const { raw } = toRawGeometry(new SphereGeometry(1, 32, 16));
+    const transfer = [
+      raw.attributes.position!.array.buffer as ArrayBuffer,
+      raw.index!.buffer as ArrayBuffer,
+    ];
     const pool = createPool(1);
     const promise = pool.borderPositions(raw, transfer);
     expect(raw.attributes.position!.array.byteLength).toBe(0);

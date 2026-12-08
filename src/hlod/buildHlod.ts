@@ -435,9 +435,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
       // serve the textured proxy and, with other groups, the one-draw-call baked proxy.
       const merge = createMergeJob(mergeInputs(node, table), table, {
         bake: bake?.bake,
-        keepMaterialGroups: true,
         atlas: atlas !== null,
-        forTransfer: true,
       });
       mergeTimeMs += performance.now() - mergeStart;
       const inputTriangles = merge.triangles;
@@ -980,7 +978,7 @@ interface Atlas {
 
 /**
  * The draw layouts of a proxy whose groups are per material, ordered by `materialRank`
- * (see `keepMaterialGroups`):
+ * (see `createMergeJob`):
  *
  * - `textured`: untextured bakeable materials in one vertex-colored group, textured and
  *   non-bakeable materials in their own groups (textures intact).

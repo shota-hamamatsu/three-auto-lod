@@ -20,7 +20,7 @@ import {
 
 const MAGIC = 0x444c4154; // "TALD"
 /** Bumped on incompatible changes; older data is rejected with a clear error. */
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 
 /** Index of an array in the container. */
 export type ArrayRef = number;

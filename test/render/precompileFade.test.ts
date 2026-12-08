@@ -343,10 +343,12 @@ describe('precompileFade with InstancedLod', () => {
     compiler.shadowMap = { enabled: true };
     const result = await precompileFade(compiler, scene, new PerspectiveCamera());
     expect(result.variants).toBe(1);
-    expect(compiler.clones.map((c) => c.material)).toEqual([fadeMaterialCache.instanced(material)]);
+    expect(compiler.clones.map((c) => c.material)).toEqual([
+      fadeMaterialCache.clone(material, 'instanced'),
+    ]);
     expect((compiler.clones[0]!.mesh as InstancedMesh).isInstancedMesh).toBe(true);
     expect(compiler.shadowClones.map((c) => c.material)).toEqual([
-      fadeMaterialCache.instancedShadow('depth', material),
+      fadeMaterialCache.shadowClone('depth', material, 'instanced'),
     ]);
   });
 

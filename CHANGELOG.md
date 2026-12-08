@@ -5,9 +5,16 @@
 - **Breaking:** `HlodNode` holds its proxy variants in one array, `proxies: HlodProxy[]`
   (`{ kind: 'baked' | 'atlas' | 'textured', mesh, error }`, fewest draw calls first; empty for a node without a
   proxy), instead of `proxy` / `bakedProxy` / `atlasProxy`, `bakedError` / `atlasError` and `textureError` /
-  `atlasTextureError`. `HlodNode.error` is still the geometric error. The saved data format is unchanged.
+  `atlasTextureError`. `HlodNode.error` is still the geometric error.
 - **Breaking:** `SimplifyWorkerPool.simplify` (simplifying already prepared arrays) was removed; the builders use
-  `prepareAndSimplify`, which also prepares the geometry in the worker.
+  `prepareAndSimplify`, which also prepares the geometry in the worker. Its undocumented `compact` option was
+  removed as well.
+- **Breaking:** the saved data format version is now 4 (HLOD nodes no longer carry the `textureError` /
+  `atlasTextureError` fields kept for older readers). Data saved by 0.3 or earlier is rejected by `importLod` /
+  `importHlod`: build and save it again.
+- **Breaking:** `fadeMaterialCache` has one accessor per use instead of six: `clone(material, spec)` and
+  `shadowClone(kind, material, spec)`, where `spec` is `{ opacity, mode }` or `'instanced'` (replacing `get`,
+  `instanced`, `shadow` and `instancedShadow`), and `all(material, instanced?)` / `allShadow(...)` for every clone.
 - Fix: the atlas variant of an HLOD proxy did not cast or receive shadows (its shadow flags were never set), so
   shadows disappeared where it was shown.
 - Fix: custom shadow materials (`customDepthMaterial` / `customDistanceMaterial`) were lost: `buildLod` (unless

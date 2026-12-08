@@ -22,11 +22,6 @@ export interface PrepareAndSimplifyRequest {
    * to each port so that helpers can simplify other levels in parallel.
    */
   shareWith: MessagePort[];
-  /**
-   * Return each level with its own compacted vertex buffers (only referenced vertices)
-   * instead of indices into the input. Requires all ratios on this worker (no helpers).
-   */
-  compact: boolean;
 }
 
 /** Simplify input that another worker prepares and sends through `port`. */
@@ -91,7 +86,7 @@ export type SimplifyRequest =
   | BorderPositionsRequest
   | DecodeArraysRequest;
 
-/** Result of a {@link PrepareAndSimplifyRequest}. */
+/** Result of a {@link PrepareAndSimplifyRequest} or a {@link MergeAndSimplifyRequest}. */
 export interface PreparedLevels {
   /** One level per requested ratio. */
   levels: RawLevel[];
@@ -102,8 +97,9 @@ export interface PreparedLevels {
   /** Welded attributes when the input was not indexed (see `PreparedArrays.welded`). */
   welded: Record<string, WeldedAttribute> | null;
   /**
-   * With `compact`: the vertex attributes of each level (same order as `levels`); the level
-   * indices then refer to these. `welded` is null in that case.
+   * Only for {@link MergeAndSimplifyRequest} (compacted proxies): the vertex attributes of
+   * each level (same order as `levels`); the level indices then refer to these. `welded` is
+   * null in that case.
    */
   levelAttributes: Record<string, WeldedAttribute>[] | null;
 }

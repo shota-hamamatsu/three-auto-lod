@@ -30,8 +30,8 @@ paths:
 
 ## InstancedLod
 
-- クローンは元マテリアルごとに 1 つ（`fadeMaterialCache.instanced`、キーは `|hlod-fade-instanced`）。影は
-  `instancedShadow(kind, material)`。
+- クローンは元マテリアルごとに 1 つ（`fadeMaterialCache.clone(material, 'instanced')`、キーは `|hlod-fade-instanced`）。
+  影は `shadowClone(kind, material, 'instanced')`。差し替えは `FadeMaterials` と同じ `fadeClonesOf`。
 - 差し替えるのはフェード中のインスタンスがあるレベルだけ。レベルのマテリアルは `levels[i].material`
   （`object.material` は差し替わるので、利用者・examples はこちらを変える）。
 - `precompileFade` は `lodFade` 属性を持つ `InstancedMesh` に、1 インスタンスの一時 `InstancedMesh` でコンパイルする。
@@ -55,7 +55,7 @@ paths:
 
 ## 影
 
-- フェード中は `customDepthMaterial` / `customDistanceMaterial` にディザ入りのもの（`fadeMaterialCache.shadow(...)`）を付け、
+- フェード中は `customDepthMaterial` / `customDistanceMaterial` にディザ入りのもの（`fadeMaterialCache.shadowClone(...)`）を付け、
   終わったら元の値に戻す。メッシュが自前の custom を持つならそのクローンをディザする。
 - three の `getDepthMaterial` と同じ分け方で、専用セット（`shadowVariantOf`、元マテリアルごと）と共有セット（`null`）。
   共有セットは map / alphaMap を常に null に固定する（`pinNull`。map の有無でプログラムが決まってしまうため）。

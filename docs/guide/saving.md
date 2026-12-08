@@ -122,7 +122,7 @@ const gunzip = (data: ArrayBuffer) =>
 
 ### Compatibility
 
-The data starts with a format version (currently 3). When an update of the library changes the
+The data starts with a format version (currently 4). When an update of the library changes the
 format, importing old data rejects (during 0.x this can happen in a minor version). Build again and
 save it again in that case, for example:
 
