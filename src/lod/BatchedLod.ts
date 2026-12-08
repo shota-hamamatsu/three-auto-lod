@@ -13,7 +13,7 @@ import {
   defaultDistance,
   errorToDistance,
   type ScreenSpaceErrorParams,
-} from './AutoLod.js';
+} from './screenSpaceError.js';
 import { copyDrawState } from '../utils/drawState.js';
 import { inShadowPass } from './shadowPass.js';
 

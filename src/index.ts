@@ -1,13 +1,12 @@
 // Public API. Everything else under src/ is internal and may change without notice.
 
 // Mesh LoD
+export { AutoLod, isAutoLod } from './lod/AutoLod.js';
 export {
-  AutoLod,
   distanceFactor,
-  isAutoLod,
   updateLodThresholds,
   type ScreenSpaceErrorParams,
-} from './lod/AutoLod.js';
+} from './lod/screenSpaceError.js';
 export {
   buildLod,
   buildLodAsync,

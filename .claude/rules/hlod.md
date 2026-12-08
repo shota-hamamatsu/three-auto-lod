@@ -13,8 +13,11 @@ paths:
 流れ: `buildHlod(root, { pool })` → 毎フレーム `hlod.update(camera, viewportHeight, timeSeconds)` → render。
 構築後に `await precompileFade(...)`、不要になったら `hlod.dispose()`（proxy を解放し、フェード中のマテリアルを戻す）。
 
-## 構築（buildHlod.ts）
+## 構築（buildHlod.ts と分割先）
 
+- `buildHlod.ts` は流れ（分割・proxy の構築順・中断と後始末）だけ。入力の収集と複製は `hlodInputs.ts`、境界の固定は
+  `borderLocks.ts`、焼き込み・アトラス・variant の group は `proxyBake.ts`、build と import が共有する組み立て
+  （`createProxies`・影フラグ・統計・`hlodRecords`）は `hlodAssembly.ts`。
 - メインスレッドの長いループ（`partition`・clone・`nodeBorderLocks`・`collectItems`・`createBake`（テクスチャ解析）・`buildAtlas`・保存データの
   読み書き）は `createSlicer`（`src/utils/slicer.ts`, 8 ms ごとに yield・中断確認）で区切る。ループを足すときも区切る。
   `partition` はノード番号を深さ優先に保つため子を順に await する。

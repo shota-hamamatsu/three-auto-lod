@@ -1,6 +1,6 @@
 import { Frustum, Group, Matrix4, Object3D, Sphere, Vector3 } from 'three';
 import type { Box3, Camera, Material, Mesh } from 'three';
-import { distanceFactor } from '../lod/AutoLod.js';
+import { distanceFactor } from '../lod/screenSpaceError.js';
 import { FadeController, fadeClock } from '../render/FadeController.js';
 
 /** Which variant of a node's proxy an {@link HlodProxy} is (they share their buffers). */

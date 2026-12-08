@@ -15,6 +15,8 @@
 - **Breaking:** `fadeMaterialCache` has one accessor per use instead of six: `clone(material, spec)` and
   `shadowClone(kind, material, spec)`, where `spec` is `{ opacity, mode }` or `'instanced'` (replacing `get`,
   `instanced`, `shadow` and `instancedShadow`), and `all(material, instanced?)` / `allShadow(...)` for every clone.
+- `SimplifyWorkerPool.prepareAndSimplify` / `mergeAndSimplify` / `borderPositions` are marked internal: create a
+  pool and pass it as `pool`; the job methods may change without notice.
 - Fix: the atlas variant of an HLOD proxy did not cast or receive shadows (its shadow flags were never set), so
   shadows disappeared where it was shown.
 - Fix: custom shadow materials (`customDepthMaterial` / `customDistanceMaterial`) were lost: `buildLod` (unless

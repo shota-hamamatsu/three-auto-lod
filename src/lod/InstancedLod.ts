@@ -14,9 +14,9 @@ import { fadeClock } from '../render/FadeController.js';
 import {
   DEFAULT_HYSTERESIS,
   defaultDistance,
-  errorToDistance,
+  updateLevelDistances,
   type ScreenSpaceErrorParams,
-} from './AutoLod.js';
+} from './screenSpaceError.js';
 import { copyDrawState } from '../utils/drawState.js';
 import { shareGeometry } from '../utils/shareGeometry.js';
 import { inShadowPass } from './shadowPass.js';
@@ -235,10 +235,7 @@ export class InstancedLod extends Object3D {
 
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
-    const k = errorToDistance(this, params);
-    this.levels.forEach((level, i) => {
-      level.distance = (this.levelErrors[i] ?? 0) * k;
-    });
+    updateLevelDistances(this, params);
   }
 
   /**

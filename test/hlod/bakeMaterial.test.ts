@@ -30,7 +30,7 @@ import {
   uvWorldScale,
 } from '../../src/hlod/bakeMaterial.js';
 import { buildHlod } from '../../src/hlod/buildHlod.js';
-import { distanceFactor } from '../../src/lod/AutoLod.js';
+import { distanceFactor } from '../../src/lod/screenSpaceError.js';
 import { MaterialTable } from '../../src/hlod/mergeMeshes.js';
 import { mergeMeshes } from '../helpers/mergeMeshes.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';

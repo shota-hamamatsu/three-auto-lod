@@ -102,6 +102,8 @@ function defaultPoolSize(): number {
 
 /**
  * Runs mesh simplification in a pool of Web Workers so that the main thread stays responsive.
+ * Create one and pass it as `pool` to the builders and importers to share the workers; the
+ * methods that submit jobs are internal.
  *
  * Jobs are queued in FIFO order. When a job is dispatched it takes as many idle workers as it
  * can use (it never waits for busy ones, so jobs cannot deadlock each other). A large
@@ -131,6 +133,7 @@ export class SimplifyWorkerPool {
    *
    * When `signal` is aborted, the job is removed from the queue (or its workers are
    * terminated if it is running) and the promise rejects with `signal.reason`.
+   * @internal Used by `buildLodAsync`; may change without notice.
    */
   prepareAndSimplify(
     geometry: RawGeometry,
@@ -192,6 +195,7 @@ export class SimplifyWorkerPool {
    * Merges meshes (see `mergeArrays`) and simplifies the result once towards `ratio`,
    * compacting its vertices (HLOD proxies), all in one worker. Buffers in `transfer` are
    * moved to the worker; everything else is cloned.
+   * @internal Used by `buildHlod`; may change without notice.
    */
   mergeAndSimplify(
     job: { geometries: RawGeometry[]; inputs: MergeInput[]; transfer: readonly ArrayBuffer[] },
@@ -225,6 +229,7 @@ export class SimplifyWorkerPool {
 
   /**
    * Positions on the open border of a geometry (see `borderPositions`), in its local space.
+   * @internal Used by `buildHlod`; may change without notice.
    */
   borderPositions(
     geometry: RawGeometry,
