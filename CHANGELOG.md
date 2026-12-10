@@ -9,9 +9,11 @@
 - **Breaking:** `SimplifyWorkerPool.simplify` (simplifying already prepared arrays) was removed; the builders use
   `prepareAndSimplify`, which also prepares the geometry in the worker. Its undocumented `compact` option was
   removed as well.
-- **Breaking:** the saved data format version is now 4 (HLOD nodes no longer carry the `textureError` /
-  `atlasTextureError` fields kept for older readers). Data saved by 0.3 or earlier is rejected by `importLod` /
-  `importHlod`: build and save it again.
+- **Breaking:** the saved data format version is now 5 (HLOD nodes no longer carry the `textureError` /
+  `atlasTextureError` fields kept for older readers, and the list of arrays is a binary table instead of JSON). Data
+  saved by 0.3 or earlier is rejected by `importLod` / `importHlod`: build and save it again.
+- Opening saved data is faster: the JSON header of the 100x100 HLOD city went from 11.3 to 6.2 MB, and opening it
+  from 43–54 ms to 30–42 ms (one task, no longer a Long Task).
 - **Breaking:** `fadeMaterialCache` has one accessor per use instead of six: `clone(material, spec)` and
   `shadowClone(kind, material, spec)`, where `spec` is `{ opacity, mode }` or `'instanced'` (replacing `get`,
   `instanced`, `shadow` and `instancedShadow`), and `all(material, instanced?)` / `allShadow(...)` for every clone.

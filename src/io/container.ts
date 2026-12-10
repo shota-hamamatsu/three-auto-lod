@@ -1,10 +1,12 @@
 // Binary container for exported LoD / HLOD data: a JSON header plus typed arrays.
 //
 // Layout (little endian):
-//   magic "TALD" | u32 format version | u32 JSON byte length | JSON (UTF-8, padded to 8 bytes)
+//   magic "TALD" | u32 format version | u32 JSON byte length | u32 array count
+//   | array table (3 x u32 per array, see TABLE_WORDS) | JSON (UTF-8) | padding to 8 bytes
 //   | array data (in order; each array starts at a multiple of 8 bytes from the start of the data)
-// The JSON refers to arrays by their position in `arrays` (see ArrayRef). Since version 3,
+// The JSON refers to arrays by their position in the table (see ArrayRef). Since version 3,
 // arrays may be compressed with the meshoptimizer vertex / index codecs (see ArrayEntry).
+// Since version 5 the table is binary (as JSON it took a third of the header and of its parsing).
 
 import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import type { TypedArray } from '../simplify/prepareCore.js';
@@ -12,7 +14,6 @@ import {
   ARRAY_TYPES,
   decodeArray,
   decoderReady,
-  storedByteLength,
   type ArrayEntry,
   type ArrayTypeName,
   type Codec,
@@ -20,7 +21,7 @@ import {
 
 const MAGIC = 0x444c4154; // "TALD"
 /** Bumped on incompatible changes; older data is rejected with a clear error. */
-export const FORMAT_VERSION = 4;
+export const FORMAT_VERSION = 5;
 
 /** Index of an array in the container. */
 export type ArrayRef = number;
@@ -41,9 +42,18 @@ export type ArrayEncoding = 'raw' | 'index' | 'triangles' | { vertex: number };
 
 interface Header<T> {
   kind: string;
-  arrays: ArrayEntry[];
   body: T;
 }
+
+/** Bytes before the array table. */
+const PREFIX_BYTES = 16;
+/**
+ * u32 words per array in the table: type and codec (`type | codec << 8 | stride << 16`, see
+ * TYPE_NAMES / CODECS), element count, stored byte length.
+ */
+const TABLE_WORDS = 3;
+const TYPE_NAMES = Object.keys(ARRAY_TYPES) as ArrayTypeName[];
+const CODECS: (Codec | undefined)[] = [undefined, 'vertex', 'index', 'triangles'];
 
 /** Collects typed arrays while the JSON body is being built. */
 export class ContainerWriter {
@@ -67,36 +77,39 @@ export class ContainerWriter {
    */
   async finish<T>(kind: string, body: T, slice?: () => Promise<void>): Promise<ArrayBuffer> {
     await MeshoptEncoder.ready;
-    const entries: ArrayEntry[] = [];
+    const count = this.arrays.length;
+    const table = new DataView(new ArrayBuffer(count * TABLE_WORDS * 4));
     const chunks: Uint8Array[] = [];
     const offsets: number[] = [];
     let dataLength = 0;
-    for (const { array, encoding } of this.arrays) {
+    for (const [i, { array, encoding }] of this.arrays.entries()) {
       const { bytes, codec, stride } = encode(array, encoding);
-      const entry: ArrayEntry = { type: typeName(array), length: array.length };
+      const at = i * TABLE_WORDS * 4;
+      const word =
+        TYPE_NAMES.indexOf(typeName(array)) | (CODECS.indexOf(codec) << 8) | ((stride ?? 0) << 16);
+      table.setUint32(at, word, true);
+      table.setUint32(at + 4, array.length, true);
+      table.setUint32(at + 8, bytes.byteLength, true);
       offsets.push(dataLength);
-      if (codec) {
-        entry.codec = codec;
-        entry.byteLength = bytes.byteLength;
-        if (stride) entry.stride = stride;
-      }
-      entries.push(entry);
       chunks.push(bytes);
       dataLength = align8(dataLength + bytes.byteLength);
       await slice?.();
     }
-    const header: Header<T> = { kind, arrays: entries, body };
+    const header: Header<T> = { kind, body };
     const json = new TextEncoder().encode(JSON.stringify(header));
     await slice?.();
-    const headerLength = align8(12 + json.byteLength);
+    const jsonStart = PREFIX_BYTES + table.byteLength;
+    const headerLength = align8(jsonStart + json.byteLength);
 
     const buffer = new ArrayBuffer(headerLength + dataLength);
     const view = new DataView(buffer);
     view.setUint32(0, MAGIC, true);
     view.setUint32(4, FORMAT_VERSION, true);
     view.setUint32(8, json.byteLength, true);
+    view.setUint32(12, count, true);
     const bytes = new Uint8Array(buffer);
-    bytes.set(json, 12);
+    bytes.set(new Uint8Array(table.buffer), PREFIX_BYTES);
+    bytes.set(json, jsonStart);
     for (const [i, chunk] of chunks.entries()) {
       bytes.set(chunk, headerLength + (offsets[i] as number));
       await slice?.();
@@ -114,9 +127,10 @@ export class ContainerReader<T> {
   /** The whole container (do not modify). */
   readonly buffer: ArrayBuffer;
   private readonly dataStart: number;
-  private readonly entries: ArrayEntry[];
+  /** The array table (TABLE_WORDS per array). */
+  private readonly table: Uint32Array;
   /** Byte offset of each array from the start of the array data. */
-  private readonly offsets: number[];
+  private readonly offsets: Float64Array;
   /** Reused by temporary {@link get}s. */
   private scratch = new ArrayBuffer(0);
 
@@ -135,7 +149,7 @@ export class ContainerReader<T> {
       data instanceof ArrayBuffer
         ? data
         : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
-    if (buffer.byteLength < 12) throw new Error('Not three-auto-lod data (too short).');
+    if (buffer.byteLength < PREFIX_BYTES) throw new Error('Not three-auto-lod data (too short).');
     const view = new DataView(buffer);
     if (view.getUint32(0, true) !== MAGIC) throw new Error('Not three-auto-lod data.');
     const version = view.getUint32(4, true);
@@ -146,19 +160,27 @@ export class ContainerReader<T> {
       );
     }
     const jsonLength = view.getUint32(8, true);
-    const json = new TextDecoder().decode(new Uint8Array(buffer, 12, jsonLength));
+    const count = view.getUint32(12, true);
+    const jsonStart = PREFIX_BYTES + count * TABLE_WORDS * 4;
+    if (jsonStart + jsonLength > buffer.byteLength) {
+      throw new Error('Corrupt three-auto-lod data (truncated).');
+    }
+    const json = new TextDecoder().decode(new Uint8Array(buffer, jsonStart, jsonLength));
     const header = JSON.parse(json) as Header<T>;
     if (header.kind !== kind) {
       throw new Error(`Expected three-auto-lod ${kind} data, got ${header.kind}.`);
     }
     this.buffer = buffer;
-    this.dataStart = align8(12 + jsonLength);
-    this.entries = header.arrays;
-    this.offsets = [];
+    this.dataStart = align8(jsonStart + jsonLength);
+    this.table = new Uint32Array(count * TABLE_WORDS);
+    this.offsets = new Float64Array(count);
     let offset = 0;
-    for (const entry of this.entries) {
-      this.offsets.push(offset);
-      offset = align8(offset + storedByteLength(entry));
+    for (let i = 0; i < this.table.length; i++) {
+      this.table[i] = view.getUint32(PREFIX_BYTES + i * 4, true);
+      if (i % TABLE_WORDS !== TABLE_WORDS - 1) continue;
+      const ref = (i - TABLE_WORDS + 1) / TABLE_WORDS;
+      this.offsets[ref] = offset;
+      offset = align8(offset + (this.table[i] as number));
     }
     if (this.dataStart + offset > buffer.byteLength) {
       throw new Error('Corrupt three-auto-lod data (truncated).');
@@ -183,15 +205,28 @@ export class ContainerReader<T> {
 
   /** How the array `ref` is stored, and where (byte offset in {@link buffer}). */
   stored(ref: ArrayRef): { entry: ArrayEntry; byteOffset: number; byteLength: number } {
-    const entry = this.entries[ref];
-    if (!entry || !(entry.type in ARRAY_TYPES)) {
+    const at = ref * TABLE_WORDS;
+    const word = Number.isInteger(ref) && ref >= 0 ? this.table[at] : undefined;
+    const type = word === undefined ? undefined : TYPE_NAMES[word & 0xff];
+    const codecIndex = ((word ?? 0) >> 8) & 0xff;
+    const length = this.table[at + 1] as number;
+    const byteLength = this.table[at + 2] as number;
+    const codec = CODECS[codecIndex];
+    if (
+      word === undefined ||
+      !type ||
+      codecIndex >= CODECS.length ||
+      (!codec && byteLength !== length * ARRAY_TYPES[type].BYTES_PER_ELEMENT)
+    ) {
       throw new Error(`Corrupt three-auto-lod data (missing array ${ref}).`);
     }
-    return {
-      entry,
-      byteOffset: this.dataStart + (this.offsets[ref] as number),
-      byteLength: storedByteLength(entry),
-    };
+    const entry: ArrayEntry = { type, length };
+    if (codec) {
+      entry.codec = codec;
+      entry.byteLength = byteLength;
+      if (word >>> 16) entry.stride = word >>> 16;
+    }
+    return { entry, byteOffset: this.dataStart + (this.offsets[ref] as number), byteLength };
   }
 }
 

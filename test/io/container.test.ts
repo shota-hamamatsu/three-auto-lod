@@ -16,7 +16,7 @@ describe('container', () => {
     };
     const data = await writer.finish('test', body);
     expect(new DataView(data).getUint32(4, true)).toBe(FORMAT_VERSION);
-    expect(FORMAT_VERSION).toBe(4);
+    expect(FORMAT_VERSION).toBe(5);
     expect(data.byteLength).toBeLessThan(vertices.byteLength + index.byteLength);
 
     const reader = await ContainerReader.open<typeof body>(data, 'test');
@@ -25,6 +25,29 @@ describe('container', () => {
     expect(reader.get(reader.body.index)).toEqual(index);
     expect(reader.get(reader.body.odd)).toEqual(odd);
     expect(reader.get(reader.body.empty)).toEqual(new Uint32Array(0));
+  });
+
+  it('keeps the list of arrays out of the JSON header', async () => {
+    const writer = new ContainerWriter();
+    const refs = Array.from({ length: 50 }, (_, i) => writer.add(new Float32Array(12).fill(i)));
+    const data = await writer.finish('test', { refs });
+    const view = new DataView(data);
+    expect(view.getUint32(12, true)).toBe(50);
+    const jsonStart = 16 + 50 * 12;
+    const json = new TextDecoder().decode(new Uint8Array(data, jsonStart, view.getUint32(8, true)));
+    expect(JSON.parse(json)).toEqual({ kind: 'test', body: { refs } });
+
+    const reader = await ContainerReader.open<{ refs: number[] }>(data, 'test');
+    for (const [i, ref] of reader.body.refs.entries()) {
+      expect(reader.get(ref)).toEqual(new Float32Array(12).fill(i));
+    }
+    expect(() => reader.get(50)).toThrow('missing array 50');
+    // An unknown array type in the table.
+    const corrupt = data.slice(0);
+    new DataView(corrupt).setUint32(16, 99, true);
+    const bad = await ContainerReader.open<{ refs: number[] }>(corrupt, 'test');
+    expect(() => bad.get(0)).toThrow('missing array 0');
+    expect(bad.get(1)).toEqual(new Float32Array(12).fill(1));
   });
 
   it('keeps the triangles of the triangle codec (possibly rotated)', async () => {
