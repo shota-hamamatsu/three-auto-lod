@@ -7,6 +7,7 @@ import type {
   BorderPositionsRequest,
   DecodeArraysRequest,
   MergeAndSimplifyRequest,
+  MergedProxy,
   PrepareAndSimplifyRequest,
   PreparedLevels,
   SimplifyFromPortRequest,
@@ -203,7 +204,7 @@ export class SimplifyWorkerPool {
     options: CoreSimplifyOptions &
       PrepareOptions & { bake?: boolean; atlas?: boolean; quantize?: boolean } = {},
     signal?: AbortSignal,
-  ): Promise<PreparedLevels> {
+  ): Promise<MergedProxy> {
     const body: RequestBody = {
       kind: 'mergeAndSimplify',
       geometries: job.geometries,
@@ -217,7 +218,7 @@ export class SimplifyWorkerPool {
       },
       quantize: options.quantize ?? false,
     };
-    return this.submit<PreparedLevels>(
+    return this.submit<MergedProxy>(
       {
         desiredWorkers: 1,
         split: () => [{ body, transfer: [...job.transfer] }],

@@ -17,8 +17,9 @@ paths:
 - `prepareCore`: `RawGeometry` → 簡略化入力（属性のデコード・group を range に・group 間共有頂点のロック・
   非インデックスの完全一致溶接）。溶接後の属性は元の配列型のまま返し、level ジオメトリはそれを参照する。
 - `simplifyGeometry.ts`（three 側）: `toRawGeometry(geometry, { forTransfer })` は大きな buffer の一部を指す view だけ
-  コピーする（そのまま postMessage すると buffer 全体が複製される）。同期版も Worker 版と同じ `prepareArrays`。
-  `createLevelGeometry` / `createWeldedSource` はコピーなしで組み立てる。
+  コピーする（そのまま postMessage すると buffer 全体が複製される）。同期版（`simplifyOnThisThread`）も Worker 版と
+  同じ `prepareArrays` + `simplifyLevels` で、レベルはどちらも `createLevels` で組み立てる（同期版と結果を一致させるため、
+  経路を分けない）。`createLevels` / `createWeldedSource` はコピーなしで組み立てる。
 - `simplifyCore` は `vertexLock` があれば属性なしでも `simplifyWithAttributes`（`simplify` はロックを受け取らない）。
 
 ## src/worker/
@@ -28,7 +29,7 @@ paths:
 - `createSimplifyWorker()` の `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })` の形を
   崩さない（Vite / webpack 5 が解釈する）。差し替えは `createWorker`（サブパス `three-auto-lod/worker` がエントリ）。
 - `simplify.worker.ts` は薄いラッパーで、本体は `handleSimplifyRequest.ts`。HLOD 用のリクエスト（`protocol.ts`）は
-  `mergeAndSimplify`（`quantize` は compact 後、位置・UV は Float32 のまま）、`borders`、`decode`。
+  `mergeAndSimplify`（結果は proxy 専用の `MergedProxy`。`quantize` は compact 後、位置・UV は Float32 のまま）、`borders`、`decode`。
   `PrepareOptions.lockPositions` は `lockMatchingVertices` で `vertexLock` に足す。
 - `mergeCore` は `prepareCore` の `weld` / `positionRemap` を使う（逆向きは循環するので、共通部分は `prepareCore` に置く）。
 - テストでは `test/helpers/FakeWorker.ts`（`structuredClone` + transfer で buffer を detach する）を `createWorker` に渡す。
