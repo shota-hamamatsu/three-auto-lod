@@ -385,6 +385,32 @@ describe('importHlod in workers', () => {
     }
   });
 
+  it('copies and sends one chunk at a time, yielding in between', async () => {
+    const { root, data, expected } = await setup();
+    importTuning.chunkBytes = 2000;
+    const pool = new SimplifyWorkerPool({ size: 3, createWorker: () => new FakeWorker() });
+    const decodeArrays = pool.decodeArrays.bind(pool);
+    // A send while the previous send's microtask is pending ran in the same synchronous run.
+    let pending = false;
+    let together = 0;
+    let sent = 0;
+    pool.decodeArrays = (...args) => {
+      sent++;
+      if (pending) together++;
+      pending = true;
+      queueMicrotask(() => (pending = false));
+      return decodeArrays(...args);
+    };
+    try {
+      const { hlod } = await importHlod(root, data, { pool });
+      expect(proxyData(hlod)).toEqual(expected);
+      expect(sent).toBeGreaterThan(6);
+      expect(together).toBe(0);
+    } finally {
+      pool.dispose();
+    }
+  });
+
   it('falls back to the main thread when workers fail', async () => {
     const { root, data, expected } = await setup();
     importTuning.chunkBytes = 2000;

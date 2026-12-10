@@ -41,3 +41,5 @@ paths:
   - 送るのは `poolBusy()` でないときだけ。**取り戻しただけでは送信を止めない**。`take` のたびに `pump`。
   - 中断の signal のリスナーは全ジョブで 1 つ。
   - 同時に送るのは `pool.size × importTuning.chunksPerWorker` まで。`pool` なしは `importTuning.minWorkerBytes` 以上で一時プール。
+  - `pump` は 1 回に 1 チャンクだけ送り、次は `yieldToEventLoop` の後（4 MB のコピーと送信をまとめると 50 ms を超える）。
+    チャンク分けのループも `slice` で区切る。
