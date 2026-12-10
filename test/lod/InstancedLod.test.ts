@@ -300,6 +300,24 @@ describe('InstancedLod', () => {
       expect(drawn(lod)).toBeGreaterThanOrEqual(2);
     });
 
+    it('culls again when the instances move under the same camera', () => {
+      const { lod } = build();
+      lod.fadeDuration = 0;
+      lod.frustumCulling = true;
+      const camera = createCamera(0);
+      lod.update(camera, 0);
+      expect(drawn(lod)).toBe(1);
+      // Move the instance at x = 10 in front of the camera.
+      const matrix = new Matrix4();
+      lod.source.getMatrixAt(1, matrix);
+      matrix.setPosition(0, 0, -5);
+      lod.source.setMatrixAt(1, matrix);
+      lod.source.instanceMatrix.needsUpdate = true;
+      lod.update(camera, 1);
+      expect(drawn(lod)).toBe(2);
+      expect(lod.culledCount).toBe(3);
+    });
+
     it('includes instances within the margin', () => {
       const { lod } = build();
       lod.fadeDuration = 0;

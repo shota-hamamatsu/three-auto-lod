@@ -111,11 +111,13 @@ export class InstancedLod extends Object3D {
   /** Bounding sphere center (local) and radius per instance. */
   private centers = new Float32Array(0);
   private radii = new Float32Array(0);
-  private cullingActive = false;
-  private cullingMarginUsed = -1;
+  /**
+   * The margin {@link culled} was computed with: `null` while {@link frustumCulling} is off,
+   * `NaN` when it must be computed again for every instance.
+   */
+  private culledWith: number | null = null;
   /** Local-to-clip matrix of the last culling check (skipped while it is unchanged). */
-  private readonly cullingView = new Matrix4().makeScale(0, 0, 0);
-  private needsCulling = true;
+  private readonly cullingView = new Matrix4();
   /** What the last selection depended on (see `sameSelection`). */
   private selectionKey: number[] = [];
   private nextSelectionKey: number[] = [];
@@ -399,22 +401,19 @@ export class InstancedLod extends Object3D {
     const culled = this.culled;
     const n = this.source.count;
     if (!this.frustumCulling) {
-      if (!this.cullingActive) return false;
-      this.cullingActive = false;
+      if (this.culledWith === null) return false;
+      this.culledWith = null;
       culled.fill(0);
       this.culledInstances = 0;
       return true;
     }
     const margin = this.cullingMargin;
-    if (!this.cullingActive || margin !== this.cullingMarginUsed) {
-      this.cullingActive = true;
-      this.cullingMarginUsed = margin;
-      this.needsCulling = true;
-    }
+    // Turned on, margin changed or instances moved: check every instance.
+    const all = this.culledWith !== margin;
 
     _matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _matrix.multiply(this.matrixWorld);
-    if (!this.needsCulling && _matrix.equals(this.cullingView)) return false;
+    if (!all && _matrix.equals(this.cullingView)) return false;
     this.cullingView.copy(_matrix);
     _frustum.setFromProjectionMatrix(_matrix, camera.coordinateSystem, camera.reversedDepth);
     // The planes are normalized in local space: distances are in local units.
@@ -435,14 +434,14 @@ export class InstancedLod extends Object3D {
 
     // Lazy: recompute only when an instance that is not drawn comes into view, or a drawn one
     // is twice the margin away from it.
-    let recompute = this.needsCulling;
+    let recompute = all;
     for (let i = 0; i < n && !recompute; i++) {
       const radius = radii[i] as number;
       if (culled[i] === 1) recompute = inFrustum(centers, i, radius);
       else recompute = !inFrustum(centers, i, radius + 2 * margin * distanceTo(i));
     }
     if (!recompute) return false;
-    this.needsCulling = false;
+    this.culledWith = margin;
 
     let changed = false;
     let count = 0;
@@ -484,7 +483,7 @@ export class InstancedLod extends Object3D {
     this.matrixVersion = matrices.version;
     this.lastCount = source.count;
     this.needsRebuild = true;
-    this.needsCulling = true;
+    if (this.culledWith !== null) this.culledWith = NaN;
 
     // The renderer culls each level with one sphere around all instances (the level-0 geometry
     // bounds them all); computing it also computes the geometry's sphere.
