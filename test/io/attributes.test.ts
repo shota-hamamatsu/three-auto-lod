@@ -48,3 +48,24 @@ describe('quantizeToGrid', () => {
     expect(quantizeToGrid(new Float32Array([NaN]), 1, 1)).toBeNull();
   });
 });
+
+describe('writeAttributes / readAttributes', () => {
+  it('writes the normalized and float16 flags only when set', async () => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(new Float32Array(9).fill(1), 3));
+    geometry.setAttribute('color', new BufferAttribute(new Uint8Array(12).fill(200), 4, true));
+    const writer = new ContainerWriter();
+    const data = writeAttributes(writer, geometry);
+    expect(data).toEqual([
+      { name: 'position', array: 0, itemSize: 3 },
+      { name: 'color', array: 1, itemSize: 4, normalized: true },
+    ]);
+    const reader = await ContainerReader.open<typeof data>(
+      await writer.finish('test', data),
+      'test',
+    );
+    const read = readAttributes(reader, reader.body);
+    expect(read.position).toMatchObject({ itemSize: 3, normalized: false, float16: false });
+    expect(read.color).toMatchObject({ itemSize: 4, normalized: true, float16: false });
+  });
+});

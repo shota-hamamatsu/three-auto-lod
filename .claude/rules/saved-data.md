@@ -14,7 +14,8 @@ paths:
 
 ## 共通（src/io/）
 
-- 形式は `src/io/container.ts`。読み込んだ配列はデータの buffer の view（コピーしない）。
+- 形式は `src/io/container.ts`。読み込んだ配列はデータの buffer の view（コピーしない）。配列の一覧はバイナリの表
+  （JSON に戻さない。ヘッダの解析は区切れない 1 タスク）。ヘッダに配列ごと・頂点属性ごとの記述を足すときは既定値を省く。
   **互換性のない変更・走査順の変更では `FORMAT_VERSION` を上げる**。
 - 展開（meshopt + 格子 → Float32）は `src/io/decodeCore.ts`（Worker に入る）。読み込み中は `reader.get(ref, true)` で使い回すバッファへ展開する。
 - 読み書きは async（`MeshoptEncoder/Decoder.ready` を待つ）で、`createSlicer` で区切る。

@@ -184,6 +184,17 @@ Before these changes the shared pool took 1.31–1.36 s while building, against 
 thread only, whose code did not change. Without the limit on chunks in flight, the shared pool took 0.54–0.75 s
 against 0.70–0.80 s with it (4 alternated runs; within the noise, so the limit stays).
 
+### Smaller header (0.4)
+
+Opening the data parses the JSON header in one task. For the 100x100 city it was 11.3 MB (a tenth of the data):
+3.9 MB listed the 49,148 arrays, and 4.0 MB described the proxy attributes, mostly repeating `normalized: false` /
+`float16: false`. Opening took 43–54 ms (`JSON.parse` 37–46 ms), a Long Task in some runs. Format version 5 stores
+the list of arrays as a binary table (0.6 MB) and leaves false flags out: the JSON is 6.2 MB and the data
+107.9 → 103.4 MB. 9 runs, the three ways alternated, 8 s idle before each: opening takes 30–42 ms, and no Long Task
+came from it (before: 1 of 3 runs in each way). Writing the attributes as arrays instead of objects would take the
+JSON to about 4.5 MB (`JSON.parse` 17 ms against 21 ms, measured on a rewritten header), not worth a less readable
+format.
+
 ## A real model (Sponza, glTF Sample Assets)
 
 103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).

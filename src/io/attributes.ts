@@ -9,8 +9,10 @@ export interface AttributeData {
   name: string;
   array: ArrayRef;
   itemSize: number;
-  normalized: boolean;
-  float16: boolean;
+  /** Written only when true (most attributes are not: keeps the header small). */
+  normalized?: true;
+  /** Written only when true. */
+  float16?: true;
   /**
    * Float attribute stored on a grid (lossy): `array` holds Uint32 grid coordinates `q`
    * and the value of component `c` is `(origin[c] + q) * step`.
@@ -41,16 +43,13 @@ export function writeAttributes(
       throw new Error(`Cannot export the interleaved attribute "${name}".`);
     }
     const a = attribute as BufferAttribute;
-    const data: AttributeData = {
-      name,
-      array: 0,
-      itemSize: a.itemSize,
-      normalized: a.normalized,
-      float16: (a as { isFloat16BufferAttribute?: boolean }).isFloat16BufferAttribute === true,
-    };
+    const float16 = (a as { isFloat16BufferAttribute?: boolean }).isFloat16BufferAttribute === true;
+    const data: AttributeData = { name, array: 0, itemSize: a.itemSize };
+    if (a.normalized) data.normalized = true;
+    if (float16) data.float16 = true;
     const array = a.array;
     const step =
-      array instanceof Float32Array && !data.float16
+      array instanceof Float32Array && !float16
         ? (readGrids.get(array) ?? gridStep?.(name, array) ?? null)
         : null;
     const grid = step !== null ? quantizeToGrid(array as Float32Array, a.itemSize, step) : null;
@@ -133,8 +132,8 @@ export function readAttributes(
     attributes[a.name] = {
       array,
       itemSize: a.itemSize,
-      normalized: a.normalized,
-      float16: a.float16,
+      normalized: a.normalized === true,
+      float16: a.float16 === true,
     };
   }
   return attributes;
