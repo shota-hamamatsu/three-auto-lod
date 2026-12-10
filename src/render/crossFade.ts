@@ -85,7 +85,7 @@ export type FadeSpec = { readonly opacity: number; readonly mode: FadeMode } | '
 
 /**
  * Adds the fade to a clone for node-based renderers (`WebGPURenderer`), which ignore
- * `onBeforeCompile`. Set by `enableWebGPUFade` (`three-auto-lod/webgpu`). `source` is the
+ * `onBeforeCompile`. Set by `enableWebGPU` (`three-auto-lod/webgpu`). `source` is the
  * material the clone was made from.
  */
 export type NodeFadeApplier = (clone: Material, spec: FadeSpec, source: Material) => void;
@@ -196,7 +196,7 @@ export class FadeMaterialCache {
 
   /**
    * Sets how clones get their fade on node-based renderers (see {@link NodeFadeApplier}),
-   * applying it to the clones that already exist. Used by `enableWebGPUFade`.
+   * applying it to the clones that already exist. Used by `enableWebGPU`.
    */
   setNodeFade(applier: NodeFadeApplier | null): void {
     this.nodeFade = applier;

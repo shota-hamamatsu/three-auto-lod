@@ -1,9 +1,9 @@
 import { BufferGeometry, DataTexture, Material, Mesh, MeshStandardMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
-import { createAtlasMaterial } from '../src/hlod/textureAtlas.js';
+import { createAtlasMaterial, setAtlasNodeApplier } from '../src/hlod/textureAtlas.js';
 import { FadeMaterialCache } from '../src/render/crossFade.js';
 import { FADE_PROPERTY, fadeSourceOf } from '../src/render/webgpuFadeSource.js';
-import { enableWebGPU, enableWebGPUFade, fadeMaskNode } from '../src/webgpu.js';
+import { enableWebGPU, fadeMaskNode } from '../src/webgpu.js';
 
 type Masked = {
   maskNode?: { isNode?: boolean } | null;
@@ -15,13 +15,13 @@ function atlasMaterial(): MeshStandardMaterial & Masked {
   return createAtlasMaterial({ texture, tileSize: 32 }, 0.8, 0);
 }
 
-describe('enableWebGPUFade', () => {
+describe('enableWebGPU fades', () => {
   it('gives fade clones a TSL mask, keeping an existing one', () => {
     const cache = new FadeMaterialCache();
     const plain = new MeshStandardMaterial();
     const before = cache.clone(plain, { opacity: 0.5, mode: 'in' }) as Masked;
     expect(before.maskNode ?? null).toBeNull();
-    enableWebGPUFade(cache);
+    enableWebGPU(cache);
     expect(before.maskNode?.isNode).toBe(true);
     expect((cache.clone(plain, 'instanced') as Masked).maskNode?.isNode).toBe(true);
 
@@ -40,7 +40,7 @@ describe('enableWebGPUFade', () => {
 describe('fadeSourceOf', () => {
   it('reads the fade from the drawn material, or from the mesh in the shadow pass', () => {
     const cache = new FadeMaterialCache();
-    enableWebGPUFade(cache);
+    enableWebGPU(cache);
     const clone = cache.clone(new MeshStandardMaterial(), { opacity: 0.5, mode: 'out' });
     const mesh = new Mesh<BufferGeometry, Material | Material[]>(new BufferGeometry(), clone);
     // Main pass: the clone itself is drawn.
@@ -57,9 +57,10 @@ describe('fadeSourceOf', () => {
   });
 });
 
-describe('enableWebGPU', () => {
+describe('enableWebGPU atlases', () => {
   it('gives atlas materials and their fade clones the TSL atlas shader', () => {
     const cache = new FadeMaterialCache();
+    setAtlasNodeApplier(null); // set by the tests above
     const before = atlasMaterial();
     expect(before.colorNode ?? null).toBeNull();
     enableWebGPU(cache);
