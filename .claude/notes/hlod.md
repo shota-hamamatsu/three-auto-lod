@@ -48,6 +48,9 @@
   コンパイルなど）が入り、Long Task として数えられる。
 - `decodeInWorkers`: d767080 では取り戻したら送信を止めていた。FIFO なので空いたプールで自分のチャンクを取り戻すことは
   まずないが、ビルドが一時的にいただけで以後ずっと Worker を使わなくなった。
+- 2026-12: 簡略化のために `decodeInWorkers` を消すか検討し、残すと決めた。メインのみは 100x100 で約 1.7 倍遅い
+  （中央値 925 vs 559 ms）が、Long Task はむしろ少なかった（Worker 側は 9 回中 4〜6 回、最大 281 ms。原因未調査）。
+  消すなら約 150 行の状態機械・`importTuning`・プールの `onStart` / `pending` / `busyWorkers` が不要になる。
 - ジョブごとに signal のリスナーを付けると Node で MaxListeners の警告が出た。
 
 ## 実行時（Hlod.ts）

@@ -184,6 +184,20 @@ Before these changes the shared pool took 1.31–1.36 s while building, against 
 thread only, whose code did not change. Without the limit on chunks in flight, the shared pool took 0.54–0.75 s
 against 0.70–0.80 s with it (4 alternated runs; within the noise, so the limit stays).
 
+Is the worker path worth keeping? 100x100 city, render loop paused, the three ways alternated, 9 runs each (another
+session):
+
+| Way                                 | `importHlod` (median / min) | Runs with a Long Task | Longest Long Task |
+| ----------------------------------- | --------------------------- | --------------------- | ----------------- |
+| Main thread only (`workers: false`) | 925 / 880 ms                | 1 of 9                | 73 ms             |
+| Temporary pool (default)            | 559 / 487 ms                | 4 of 9                | 281 ms            |
+| Shared pool (`pool`)                | 651 / 457 ms                | 6 of 9                | 119 ms            |
+
+The workers save about 40% of the import (0.37 s here, more than 2 s for the 200x200 city), so they stay. The main
+thread only already yields in short slices, so the workers make the import shorter, not smoother. This time the worker
+ways had more Long Tasks than the main thread only, unlike the first table; the cause is not known (possibly garbage
+collection, as each run allocates 108 MB again).
+
 ## A real model (Sponza, glTF Sample Assets)
 
 103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).
