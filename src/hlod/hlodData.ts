@@ -16,7 +16,7 @@ import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { ATLAS_TILE } from '../simplify/mergeCore.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import type { Group } from '../utils/shareGeometry.js';
-import { createSlicer } from '../utils/slicer.js';
+import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { BuildHlodResult } from './buildHlod.js';
 import { applyShadowFlags, createProxies, hlodRecords, hlodStats } from './hlodAssembly.js';
 import { cloneOriginal, collectItems } from './hlodInputs.js';
@@ -337,7 +337,7 @@ async function importHlodData(
   const pool = decodePool(reader, body, options);
   if (pool) {
     used.pool = pool;
-    take = decodeInWorkers(reader, body, pool, decoded, decodingSignal);
+    take = await decodeInWorkers(reader, body, pool, decoded, decodingSignal, slice);
   }
 
   const sources = sourceMaterials(items.map((i) => i.mesh));
@@ -508,7 +508,8 @@ interface Chunk {
  * Decodes the stored proxy arrays in `pool`, in chunks of consecutive nodes (copies of their
  * bytes: `data` is not detached), and puts the decoded arrays in `decoded`. At most
  * `chunksPerWorker` chunks per worker are copied and sent at a time (the next one when one
- * settles), so the copies do not all exist at once.
+ * settles), so the copies do not all exist at once. One chunk is copied and sent per task
+ * (a copy takes a few milliseconds), and the chunks are planned in slices.
  *
  * Returns `take(node)`, to call before building a node's proxy: it waits for the node's chunk
  * only while a worker is decoding it. A chunk not sent yet, or still queued behind other jobs
@@ -518,13 +519,14 @@ interface Chunk {
  * workers, and sending resumes when they are done. It never rejects (a chunk that failed in
  * a worker is decoded on the main thread as well).
  */
-function decodeInWorkers(
+async function decodeInWorkers(
   reader: ContainerReader<HlodBody>,
   body: HlodBody,
   pool: SimplifyWorkerPool,
   decoded: Map<ArrayRef, TypedArray>,
   signal: AbortSignal,
-): (node: number) => Promise<void> {
+  slice: () => Promise<void>,
+): Promise<(node: number) => Promise<void>> {
   const chunks: Chunk[] = [];
   /** Chunk of each node with a proxy. */
   const nodeChunk: (Chunk | undefined)[] = [];
@@ -549,6 +551,7 @@ function decodeInWorkers(
       nodeChunk[i] = chunk;
     }
     if (chunk && chunk.end - chunk.start >= importTuning.chunkBytes) chunk = null;
+    await slice();
   }
 
   // One listener on `signal` for all jobs (not one each: many listeners warn in Node).
@@ -601,11 +604,20 @@ function decodeInWorkers(
         pump();
       });
   };
+  let pumpScheduled = false;
+  /** Sends the next chunk if there is room, and comes back in a new task for the one after. */
   const pump = (): void => {
-    while (inFlight.size < maxInFlight && next < chunks.length && !signal.aborted && !poolBusy()) {
-      const c = chunks[next++] as Chunk;
-      if (c.state === 'waiting') send(c);
-    }
+    if (inFlight.size >= maxInFlight || signal.aborted || poolBusy()) return;
+    while (next < chunks.length && chunks[next]?.state !== 'waiting') next++;
+    const c = chunks[next++];
+    if (!c) return;
+    send(c);
+    if (pumpScheduled) return;
+    pumpScheduled = true;
+    void yieldToEventLoop().then(() => {
+      pumpScheduled = false;
+      pump();
+    });
   };
   pump();
 
