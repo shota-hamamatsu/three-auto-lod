@@ -19,10 +19,8 @@ export interface HlodRecord {
   originalIndices: ReadonlyMap<Mesh, number>;
   /** The texture atlas the proxies are drawn with, if any. */
   atlas: TextureAtlas | null;
-  /** Build statistics that are kept in saved data. */
-  bakedMaterials: number;
-  bakedTexturedMaterials: number;
-  lockedBorderVertices: number;
+  /** The statistics returned with it (saved data keeps those not derived from the nodes). */
+  stats: BuildHlodStats;
 }
 
 /** The {@link HlodRecord} of each Hlod created by `buildHlod` or `importHlod`. */

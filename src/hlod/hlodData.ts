@@ -219,9 +219,9 @@ export async function exportHlod(
       ? { tileSize: atlas.tileSize, tiles: writer.add(atlas.pixels, { vertex: 4 }) }
       : null,
     nodes,
-    bakedMaterials: record.bakedMaterials,
-    bakedTexturedMaterials: record.bakedTexturedMaterials,
-    lockedBorderVertices: record.lockedBorderVertices,
+    bakedMaterials: record.stats.bake.materials,
+    bakedTexturedMaterials: record.stats.bake.texturedMaterials,
+    lockedBorderVertices: record.stats.lockedBorderVertices,
   };
   return writer.finish(KIND, body, slice);
 }
@@ -442,13 +442,7 @@ async function importHlodData(
       mergeTimeMs: 0,
       buildTimeMs: performance.now() - startTime,
     });
-    hlodRecords.set(hlod, {
-      originalIndices,
-      atlas: atlas ?? null,
-      bakedMaterials: body.bakedMaterials,
-      bakedTexturedMaterials: body.bakedTexturedMaterials,
-      lockedBorderVertices: stats.lockedBorderVertices,
-    });
+    hlodRecords.set(hlod, { originalIndices, atlas: atlas ?? null, stats });
     return { hlod, stats };
   } catch (error) {
     // Nothing was uploaded yet, but dispose anyway in case a renderer saw the objects.
