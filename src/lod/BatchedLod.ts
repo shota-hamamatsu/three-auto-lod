@@ -14,7 +14,10 @@ import {
   errorToDistance,
   type ScreenSpaceErrorParams,
 } from './screenSpaceError.js';
+import { compactVertices } from '../simplify/prepareCore.js';
+import { toBufferAttribute, toRawGeometry } from '../simplify/simplifyGeometry.js';
 import { copyDrawState } from '../utils/drawState.js';
+import { indexArray } from '../utils/indexArray.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** The internals of `BatchedMesh` read here (present in three r170 – r187). */
@@ -186,7 +189,7 @@ export function extractBatchedGeometries(mesh: BatchedMesh): BufferGeometry[] | 
     if (index) {
       const { indexStart, indexCount } = range as { indexStart: number; indexCount: number };
       const source = index.array;
-      const array = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+      const array = indexArray(indexCount, vertexCount);
       for (let i = 0; i < indexCount; i++) {
         array[i] = (source[indexStart + i] as number) - vertexStart;
       }
@@ -270,7 +273,7 @@ export function createBatchedLod(
 function withIndex(geometry: BufferGeometry): BufferGeometry {
   if (geometry.getIndex()) return geometry;
   const count = geometry.getAttribute('position').count;
-  const index = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+  const index = indexArray(count, count);
   for (let i = 0; i < count; i++) index[i] = i;
   const result = geometry.clone();
   result.setIndex(new BufferAttribute(index, 1));
@@ -279,34 +282,13 @@ function withIndex(geometry: BufferGeometry): BufferGeometry {
 
 /** A copy of an indexed geometry with only the vertices its index uses (attributes in order). */
 export function compactGeometry(geometry: BufferGeometry): BufferGeometry {
-  const index = geometry.getIndex();
-  if (!index) return geometry;
-  const vertexCount = geometry.getAttribute('position').count;
-  const remap = new Int32Array(vertexCount).fill(-1);
-  const used: number[] = [];
-  const newIndex =
-    vertexCount > 65535 ? new Uint32Array(index.count) : new Uint16Array(index.count);
-  for (let i = 0; i < index.count; i++) {
-    const v = index.getX(i);
-    let r = remap[v] as number;
-    if (r < 0) {
-      r = used.length;
-      remap[v] = r;
-      used.push(v);
-    }
-    newIndex[i] = r;
-  }
+  const { raw } = toRawGeometry(geometry);
+  if (!raw.index) return geometry;
+  const compacted = compactVertices(raw.index, raw.attributes);
   const result = new BufferGeometry();
-  for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    const a = attribute as BufferAttribute;
-    const size = a.itemSize;
-    const Array = a.array.constructor as new (length: number) => typeof a.array;
-    const array = new Array(used.length * size);
-    used.forEach((v, j) => {
-      for (let c = 0; c < size; c++) array[j * size + c] = a.array[v * size + c] as number;
-    });
-    result.setAttribute(name, new BufferAttribute(array, size, a.normalized));
+  for (const [name, a] of Object.entries(compacted.attributes)) {
+    result.setAttribute(name, toBufferAttribute(a));
   }
-  result.setIndex(new BufferAttribute(newIndex, 1));
+  result.setIndex(new BufferAttribute(compacted.indices, 1));
   return result;
 }

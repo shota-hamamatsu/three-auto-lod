@@ -1,8 +1,12 @@
 import {
   BatchedMesh,
   BoxGeometry,
+  BufferGeometry,
   Color,
+  Float16BufferAttribute,
   Group,
+  InterleavedBuffer,
+  InterleavedBufferAttribute,
   Matrix4,
   MeshStandardMaterial,
   PerspectiveCamera,
@@ -83,6 +87,28 @@ describe('compactGeometry', () => {
     expect(compact.getAttribute('position').getX(a)).toBe(
       geometry.getAttribute('position').getX(b),
     );
+  });
+
+  it('keeps half-float and interleaved attributes', () => {
+    const geometry = new BufferGeometry();
+    const interleaved = new InterleavedBuffer(
+      new Float32Array([0, 0, 0, 1, 1, 0, 0, 2, 0, 1, 0, 3, 9, 9, 9, 4]),
+      4,
+    );
+    geometry.setAttribute('position', new InterleavedBufferAttribute(interleaved, 3, 0));
+    geometry.setAttribute('uv', new Float16BufferAttribute(new Uint16Array(8).fill(15360), 2));
+    geometry.setIndex([2, 0, 1]);
+    const compact = compactGeometry(geometry);
+    expect(compact.getAttribute('position').count).toBe(3);
+    expect(compact.getAttribute('position').getY(compact.getIndex()!.getX(0))).toBe(1);
+    expect(compact.getAttribute('position').getX(compact.getIndex()!.getX(0))).toBe(0);
+    expect(compact.getAttribute('position').getX(compact.getIndex()!.getX(1))).toBe(0);
+    expect(compact.getAttribute('position').getX(compact.getIndex()!.getX(2))).toBe(1);
+    expect(
+      (compact.getAttribute('uv') as { isFloat16BufferAttribute?: boolean })
+        .isFloat16BufferAttribute,
+    ).toBe(true);
+    expect(compact.getIndex()!.array).toBeInstanceOf(Uint16Array);
   });
 });
 

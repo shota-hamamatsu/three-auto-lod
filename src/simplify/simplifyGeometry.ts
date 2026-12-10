@@ -9,6 +9,7 @@ import {
   type TypedArray,
   type WeldedAttribute,
 } from './prepareCore.js';
+import type { Group } from '../utils/shareGeometry.js';
 import { simplifyLevels, type CoreSimplifyOptions, type RawLevel } from './simplifyCore.js';
 
 type AnyAttribute = BufferAttribute | InterleavedBufferAttribute;
@@ -141,7 +142,7 @@ export function createLevels(
 ): SimplifiedLevel[] {
   const source = prepared.welded ? createWeldedSource(geometry, prepared.welded) : geometry;
   return levels.map((level) => {
-    const groups: LevelGroup[] = [];
+    const groups: Group[] = [];
     if (source.groups.length > 0) {
       let offset = 0;
       prepared.ranges.forEach((range, i) => {
@@ -158,13 +159,6 @@ export function createLevels(
   });
 }
 
-/** A draw group of a level geometry. */
-export interface LevelGroup {
-  start: number;
-  count: number;
-  materialIndex: number;
-}
-
 /**
  * Builds a geometry that shares the vertex attributes (and bounds, user data) of `source`
  * with its own index and groups.
@@ -172,7 +166,7 @@ export interface LevelGroup {
 export function levelGeometry(
   source: BufferGeometry,
   index: Uint16Array | Uint32Array,
-  groups: readonly LevelGroup[],
+  groups: readonly Group[],
 ): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.name = source.name;
@@ -198,14 +192,18 @@ export function createWeldedSource(
   const source = new BufferGeometry();
   source.name = original.name;
   for (const [name, a] of Object.entries(welded)) {
-    const attribute = a.float16
-      ? new Float16BufferAttribute(a.array as Uint16Array, a.itemSize, a.normalized)
-      : new BufferAttribute(a.array, a.itemSize, a.normalized);
-    source.setAttribute(name, attribute);
+    source.setAttribute(name, toBufferAttribute(a));
   }
   for (const g of original.groups) source.addGroup(g.start, g.count, g.materialIndex);
   if (original.boundingBox) source.boundingBox = original.boundingBox.clone();
   if (original.boundingSphere) source.boundingSphere = original.boundingSphere.clone();
   source.userData = { ...original.userData };
   return source;
+}
+
+/** Wraps a plain attribute in a `BufferAttribute` (no copy). */
+export function toBufferAttribute(a: WeldedAttribute): BufferAttribute {
+  return a.float16
+    ? new Float16BufferAttribute(a.array as Uint16Array, a.itemSize, a.normalized)
+    : new BufferAttribute(a.array, a.itemSize, a.normalized);
 }

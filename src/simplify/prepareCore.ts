@@ -1,5 +1,6 @@
 // Geometry preparation on plain typed arrays. Must not import three.js:
 // this module runs inside the simplification worker.
+import { fitIndices } from '../utils/indexArray.js';
 import type { SimplifyInput, SimplifyRange } from './simplifyCore.js';
 
 export type TypedArray =
@@ -345,7 +346,7 @@ export interface CompactedMesh {
  * Used for proxies, which must not keep the vertex data of the merged input alive.
  */
 export function compactVertices(
-  indices: Uint16Array | Uint32Array,
+  indices: Uint8Array | Uint16Array | Uint32Array,
   attributes: Record<string, RawAttribute>,
 ): CompactedMesh {
   const count = (attributes.position as RawAttribute).count;
@@ -365,7 +366,7 @@ export function compactVertices(
   const compacted: Record<string, WeldedAttribute> = {};
   for (const [name, a] of Object.entries(attributes)) compacted[name] = gather(a, order);
   return {
-    indices: order.length <= 65535 ? Uint16Array.from(remapped) : remapped,
+    indices: fitIndices(remapped, order.length),
     attributes: compacted,
     vertexCount: order.length,
   };

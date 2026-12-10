@@ -2,6 +2,7 @@
 // this module is shared by the main thread and the simplification worker.
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import type { SimplifierFlags } from 'meshoptimizer/simplifier';
+import { fitIndices } from '../utils/indexArray.js';
 
 /** A contiguous range of the index buffer (e.g. one material group). */
 export interface SimplifyRange {
@@ -137,6 +138,5 @@ export function simplifyLevels(
 
 /** Converts the indices of `level` to 16 bit when every vertex index fits. */
 function compactIndices(level: RawLevel, vertexCount: number): RawLevel {
-  if (vertexCount > 65535 || level.indices instanceof Uint16Array) return level;
-  return { ...level, indices: Uint16Array.from(level.indices) };
+  return { ...level, indices: fitIndices(level.indices, vertexCount) };
 }

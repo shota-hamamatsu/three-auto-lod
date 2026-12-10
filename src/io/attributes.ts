@@ -1,5 +1,4 @@
-import { BufferAttribute, Float16BufferAttribute } from 'three';
-import type { BufferGeometry, InterleavedBufferAttribute } from 'three';
+import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute } from 'three';
 import type { TypedArray, WeldedAttribute } from '../simplify/prepareCore.js';
 import type { ArrayRef, ContainerReader, ContainerWriter } from './container.js';
 import { fromGrid } from './decodeCore.js';
@@ -137,13 +136,6 @@ export function readAttributes(
     };
   }
   return attributes;
-}
-
-/** Wraps a plain attribute in a `BufferAttribute` (no copy). */
-export function toBufferAttribute(a: WeldedAttribute): BufferAttribute {
-  return a.float16
-    ? new Float16BufferAttribute(a.array as Uint16Array, a.itemSize, a.normalized)
-    : new BufferAttribute(a.array, a.itemSize, a.normalized);
 }
 
 /** Reads an index array, checking its type. */

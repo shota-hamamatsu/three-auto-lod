@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry } from 'three';
-import { toBufferAttribute } from '../../src/io/attributes.js';
+import { toBufferAttribute } from '../../src/simplify/simplifyGeometry.js';
 import {
   createMergeJob,
   type MaterialTable,

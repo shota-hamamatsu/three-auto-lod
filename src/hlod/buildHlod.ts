@@ -2,8 +2,7 @@
 // abort). The parts live in hlodInputs, borderLocks, proxyBake and hlodAssembly.
 import { Box3, BufferAttribute, BufferGeometry, Sphere, Vector3 } from 'three';
 import type { Mesh, Object3D } from 'three';
-import { toBufferAttribute } from '../io/attributes.js';
-import type { SimplifyOptions } from '../simplify/simplifyGeometry.js';
+import { toBufferAttribute, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import type { SkipReason } from '../utils/skipReason.js';
 import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { MergedProxy } from '../worker/protocol.js';
