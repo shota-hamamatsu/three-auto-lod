@@ -234,9 +234,12 @@ export class Hlod extends Object3D {
     selection.depths = [];
     selection.originals = 0;
     selection.culledNodes = 0;
-    if (this.enabled) this.select(camera, viewportHeight, selected);
-    else for (const node of this.nodes) for (const mesh of node.originals) selected.add(mesh);
-    if (!this.enabled) selection.originals = selected.size;
+    if (this.enabled) {
+      this.select(camera, viewportHeight, selected);
+    } else {
+      for (const node of this.nodes) for (const mesh of node.originals) selected.add(mesh);
+      selection.originals = selected.size;
+    }
 
     this.fader.update(selected, time);
     selection.fading = this.fader.fading;

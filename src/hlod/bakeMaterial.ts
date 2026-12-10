@@ -288,7 +288,7 @@ function readLinearImage(image: unknown, srgb: boolean, maxSize: number): Linear
 }
 
 /** Box-filters `image` (in linear space) so that its longest side is at most `size`. */
-export function fitWithin(image: LinearImage, size: number): LinearImage {
+function fitWithin(image: LinearImage, size: number): LinearImage {
   const scale = Math.min(1, size / Math.max(image.width, image.height));
   if (scale === 1) return image;
   return resampleLinear(
