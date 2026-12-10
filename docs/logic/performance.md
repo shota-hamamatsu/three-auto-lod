@@ -184,6 +184,34 @@ Before these changes the shared pool took 1.31–1.36 s while building, against 
 thread only, whose code did not change. Without the limit on chunks in flight, the shared pool took 0.54–0.75 s
 against 0.70–0.80 s with it (4 alternated runs; within the noise, so the limit stays).
 
+Is the worker path worth keeping? 100x100 city, render loop paused, the three ways alternated, 9 runs each (another
+session):
+
+| Way                                 | `importHlod` (median / min) | Runs with a Long Task | Longest Long Task |
+| ----------------------------------- | --------------------------- | --------------------- | ----------------- |
+| Main thread only (`workers: false`) | 925 / 880 ms                | 1 of 9                | 73 ms             |
+| Temporary pool (default)            | 559 / 487 ms                | 4 of 9                | 281 ms            |
+| Shared pool (`pool`)                | 651 / 457 ms                | 6 of 9                | 119 ms            |
+
+The workers save about 40% of the import (0.37 s here, more than 2 s for the 200x200 city), so they stay. The main
+thread only already yields in short slices, so the workers make the import shorter, not smoother.
+
+The worker ways had more Long Tasks than the main thread only, unlike the first table. Where the slices stalled
+(gaps between the slicer's checks, with their stacks):
+
+- Opening the data (`ContainerReader.open`, mostly the header): one task of 43–54 ms in every way, just under or over
+  the 50 ms of a Long Task.
+- Starting the worker decoding: planning the chunks over the 8,191 nodes (about 25 ms, not sliced), then copying and
+  sending the first 8 chunks of 4 MB in the same task (and creating the workers of a temporary pool): 50–56 ms.
+- The longer ones (73–281 ms) came in the middle of building the proxies, at a different node each time, and only when
+  the runs followed each other: with 8 s idle before each run, none of 8 worker runs had them (4 of 8 without). Most
+  likely garbage collection of the previous runs (each leaves 35,299 cloned meshes and 108 MB of chunk copies, in a
+  heap of about 790 MB), so not something a single import meets.
+
+The chunks are now planned in slices and sent one per task (0.3). 8 s idle before each run, 3 runs each: no Long Task
+left apart from opening the data (45–54 ms, 1 of 3 runs in each way); temporary pool 597–713 ms, shared pool 609–641 ms,
+main thread only 1.01–1.17 s (before: 601–646 ms and 587–591 ms with the pools).
+
 ## A real model (Sponza, glTF Sample Assets)
 
 103 meshes, 262 K triangles, 25 textured materials (1024², including alpha test).

@@ -88,7 +88,7 @@ main thread.
 
 At most two chunks per worker are copied and sent at a time; the next one is sent when one is done, so the
 copies of the 100x100 city do not all exist at once (about 8 chunks of 4 MB with 4 workers, instead of
-108 MB). When the main thread reaches a node whose chunk has not been sent yet, or is still queued in the
+108 MB). The chunks are copied and sent one per task, as copying 4 MB takes a few milliseconds. When the main thread reaches a node whose chunk has not been sent yet, or is still queued in the
 pool behind other jobs (a pool shared with `buildHlod`, for example), it takes the chunk back and decodes
 it itself: the pool only uses idle workers, and the import never waits for busy ones.
 
