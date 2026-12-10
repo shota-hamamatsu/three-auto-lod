@@ -29,9 +29,8 @@ export function distanceFactor({
 /**
  * Screen-space error parameters assumed until thresholds are set with `updateLodThresholds`
  * (or `updateThresholds`): fov 50°, a 1080 px high viewport, 2 px error, world scale 1.
- * @internal
  */
-export const DEFAULT_SCREEN_SPACE_ERROR: Readonly<ScreenSpaceErrorParams> = {
+const DEFAULT_SCREEN_SPACE_ERROR: Readonly<ScreenSpaceErrorParams> = {
   fov: 50,
   viewportHeight: 1080,
   pixelError: 2,

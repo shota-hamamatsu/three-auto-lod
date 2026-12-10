@@ -34,11 +34,10 @@ export function createBakedMaterial(roughness: number, metalness: number): MeshS
 }
 
 export interface Bake {
-  bake: VertexColorBake;
+  /** How merges fold the materials into vertex colors (drawn with the baked material). */
+  vertexColors: VertexColorBake & { material: MeshStandardMaterial };
   /** Textured materials among {@link materials}. */
   textured: number;
-  roughness: number;
-  metalness: number;
   /** Baked materials, in first-use order. */
   materials: Material[];
 }
@@ -76,13 +75,7 @@ export async function createBake(
   if (seen.size === 0) return undefined;
   const material = createBakedMaterial(roughness / weight, metalness / weight);
   // The baked material can itself be baked again when child proxies are merged.
-  return {
-    bake: { material, colorOf },
-    textured,
-    roughness: roughness / weight,
-    metalness: metalness / weight,
-    materials: [...seen],
-  };
+  return { vertexColors: { material, colorOf }, textured, materials: [...seen] };
 }
 
 /**
@@ -111,6 +104,8 @@ export function leafTextureError(
 export interface Atlas {
   atlas: TextureAtlas;
   material: Material;
+  /** The atlas tile of a baked material's map (see {@link VertexColorBake.tileOf}). */
+  tileOf: (material: Material) => [number, number, number, number] | null;
 }
 
 /**
@@ -163,7 +158,7 @@ export function bakeLayouts(
 /**
  * Builds the texture atlas of the baked textured materials whose maps can be atlased,
  * reading the images in slices (yielding between them), and the material that draws it.
- * Sets `bake.tileOf`. `null` when no map could be read.
+ * `null` when no map could be read.
  */
 export async function buildAtlas(
   bake: Bake,
@@ -193,13 +188,14 @@ export async function buildAtlas(
   tiles.forEach((tile, i) => pixels.set(tile, i * tile.length));
   const { texture, columns } = createAtlasTexture(pixels, tileSize);
   const atlas: TextureAtlas = { texture, tileSize, columns, tiles: tileOfTexture, pixels };
-  const material = createAtlasMaterial(atlas, bake.roughness, bake.metalness);
-  bake.bake.tileOf = (m: Material) => {
+  const baked = bake.vertexColors.material;
+  const material = createAtlasMaterial(atlas, baked.roughness, baked.metalness);
+  const tileOf = (m: Material): [number, number, number, number] | null => {
     const map = (m as Partial<MeshStandardMaterial>).map;
-    if (!map || !tileOfTexture.has(map) || bake.bake.colorOf(m) === null) return null;
+    if (!map || !tileOfTexture.has(map) || bake.vertexColors.colorOf(m) === null) return null;
     return tileCode(atlas, map);
   };
-  return { atlas, material };
+  return { atlas, material, tileOf };
 }
 
 /**

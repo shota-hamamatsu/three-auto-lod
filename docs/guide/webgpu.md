@@ -28,7 +28,7 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 ```
 
 The fade clones inject their dither for WebGL with `onBeforeCompile`, so fading on WebGPU without
-`enableWebGPUFade()` draws both the old and the new level in full.
+`enableWebGPU()` draws both the old and the new level in full.
 
 ## Enabling cross-fades and atlas proxies
 
@@ -42,7 +42,7 @@ enableWebGPU(); // once, before building (or importing) and rendering
 ([HLOD](/guide/hlod)). The atlas material samples its tiles with `onBeforeCompile` on WebGL; on WebGPU it
 gets the same sampling as a TSL `colorNode` (its fade clones too). It applies to atlas materials created
 after the call, so call it before `buildHlod` / `importHlod`. Without it, atlas proxies on WebGPU show the
-textures' average colors only (like the baked proxies). `enableWebGPUFade()` enables only the cross-fades.
+textures' average colors only (like the baked proxies).
 
 - The fade clones get the same dither as on WebGL (interleaved gradient noise) as a TSL
   `maskNode`. The WebGPU shadow pass uses `maskNode` too, so shadows fade along. The shadow pass

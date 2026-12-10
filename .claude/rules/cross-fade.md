@@ -48,7 +48,7 @@ paths:
   `isShadowPassMaterial`（r174+）/ `isShadowNodeMaterial`（r170〜173））で無視する。
 - `customDepthMaterial` は WebGPU では使われない。クリップは r171+ では `ClippingGroup` だけ（r170 はマテリアルの面）で、
   フェードの影響を受けない。
-- `enableWebGPUFade` は `cache.setNodeFade(applier)`。元の maskNode は WeakMap に覚えて `and` する（2 回呼んでも重ならない）。
+- `enableWebGPU` は `cache.setNodeFade(applier)`（と `setAtlasNodeApplier`）。元の maskNode は WeakMap に覚えて `and` する（2 回呼んでも重ならない）。
   シャドウ用クローンには付けない。`NodeFadeApplier` は `(clone, spec, source)`（HLOD のアトラスを付け直すため）。
 - `precompileFade` は `renderer.isWebGPURenderer` なら影のステージングをしない。
 - `src/webgpu.ts` は HLOD のアトラスの TSL（`setAtlasNodeApplier`）も持つ。注意は `hlod.md` の「テクスチャアトラス」。

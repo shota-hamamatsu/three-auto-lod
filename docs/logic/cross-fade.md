@@ -69,7 +69,7 @@ each level gets its own `BufferGeometry` sharing the attributes, which holds `lo
 ### WebGPU (TSL)
 
 `WebGPURenderer` does not use `onBeforeCompile` and converts built-in materials to node
-materials (copying all properties of the original). `enableWebGPUFade()` sets the clones'
+materials (copying all properties of the original). `enableWebGPU()` sets the clones'
 `maskNode` to a condition on the same noise (computed from `screenCoordinate`); the shadow pass
 uses `maskNode` too.
 

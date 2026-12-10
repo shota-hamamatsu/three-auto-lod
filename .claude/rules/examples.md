@@ -17,7 +17,7 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
   （キーはファイル名 + バイト数 + ビルドオプション）。読めない保存データ（古い形式など）は警告を出してビルドし直す。
 - 新しいビルドを始めると前のビルドを `AbortController` で中断する。
 - マテリアルを変える操作（色分け・ワイヤーフレーム等）の後は `fadeMaterialCache.dispose()` と事前コンパイルをやり直す。
-- `?renderer=webgpu` では three/webgpu の PMREMGenerator を使い、`enableWebGPU()`（glTF ビューアは `enableWebGPUFade()`）を呼ぶ。
+- `?renderer=webgpu` では three/webgpu の PMREMGenerator を使い、`enableWebGPU()` を呼ぶ。
 
 ## glTF ビューア（examples/gltf）
 

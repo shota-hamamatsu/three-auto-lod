@@ -218,14 +218,7 @@ export class SimplifyWorkerPool {
       },
       quantize: options.quantize ?? false,
     };
-    return this.submit<MergedProxy>(
-      {
-        desiredWorkers: 1,
-        split: () => [{ body, transfer: [...job.transfer] }],
-        assemble: (results) => results[0],
-      },
-      signal,
-    );
+    return this.submitOne<MergedProxy>(body, [...job.transfer], signal);
   }
 
   /**
@@ -237,14 +230,7 @@ export class SimplifyWorkerPool {
     transfer: readonly ArrayBuffer[] = [],
     signal?: AbortSignal,
   ): Promise<Float32Array> {
-    return this.submit<Float32Array>(
-      {
-        desiredWorkers: 1,
-        split: () => [{ body: { kind: 'borders', geometry }, transfer: [...transfer] }],
-        assemble: (results) => results[0],
-      },
-      signal,
-    );
+    return this.submitOne<Float32Array>({ kind: 'borders', geometry }, [...transfer], signal);
   }
 
   /**
@@ -259,15 +245,7 @@ export class SimplifyWorkerPool {
     signal?: AbortSignal,
     onStart?: () => void,
   ): Promise<TypedArray[]> {
-    return this.submit<TypedArray[]>(
-      {
-        desiredWorkers: 1,
-        split: () => [{ body: { kind: 'decode', data, arrays }, transfer: [data] }],
-        assemble: (results) => results[0],
-        ...(onStart && { onStart }),
-      },
-      signal,
-    );
+    return this.submitOne<TypedArray[]>({ kind: 'decode', data, arrays }, [data], signal, onStart);
   }
 
   /** Number of jobs waiting for a worker. */
@@ -332,6 +310,24 @@ export class SimplifyWorkerPool {
       this.queue.push(job);
       this.dispatch();
     });
+  }
+
+  /** Submits a job for one worker. */
+  private submitOne<T>(
+    body: RequestBody,
+    transfer: Transferable[],
+    signal: AbortSignal | undefined,
+    onStart?: () => void,
+  ): Promise<T> {
+    return this.submit<T>(
+      {
+        desiredWorkers: 1,
+        split: () => [{ body, transfer }],
+        assemble: (results) => results[0],
+        ...(onStart && { onStart }),
+      },
+      signal,
+    );
   }
 
   /** Rejects a queued or running job; running parts' workers are terminated. */

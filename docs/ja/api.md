@@ -70,7 +70,7 @@
 
 ## サブパス
 
-| パス                    | 内容                                                                                                                                                                                           |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合）                                                                                                                                           |
-| `three-auto-lod/webgpu` | `enableWebGPU(cache?)`: `WebGPURenderer` でクロスフェードと HLOD のアトラス版 proxy を有効にする（TSL）。`enableWebGPUFade(cache?)`: クロスフェードだけ。`fadeMaskNode(spec)`（型 `FadeSpec`） |
+| パス                    | 内容                                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `three-auto-lod/worker` | Worker のエントリ（`createWorker` を差し替える場合）                                                                                           |
+| `three-auto-lod/webgpu` | `enableWebGPU(cache?)`: `WebGPURenderer` でクロスフェードと HLOD のアトラス版 proxy を有効にする（TSL）。`fadeMaskNode(spec)`（型 `FadeSpec`） |

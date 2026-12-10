@@ -87,40 +87,6 @@ function fadeReference(): ReturnType<typeof vec2> {
   return node as unknown as ReturnType<typeof vec2>;
 }
 
-/**
- * Makes cross-fades work on `WebGPURenderer`: the dithering clones of materials (used by
- * `AutoLod`, `InstancedLod` and `Hlod` while fading) get their dither as a TSL `maskNode`,
- * which the renderer also applies in the shadow pass. Classic materials (converted by the
- * renderer) and node materials both work; an existing `maskNode` is kept (both must pass).
- *
- * Call it once, before rendering. Without it, use `fadeDuration = 0` on WebGPU (switches
- * then are instant). The WebGL dither of the clones is unaffected, so the same clones work
- * with both renderers.
- *
- * Needs a three.js version whose node materials have `maskNode` (tested with r187).
- */
-export function enableWebGPUFade(cache: FadeMaterialCache = fadeMaterialCache): void {
-  cache.setNodeFade((clone, spec, source) => {
-    // Fade clones of HLOD atlas materials need the atlas shader too (`clone()` drops it).
-    const atlas = atlasEnabled ? atlasInputsOf(source) : undefined;
-    if (atlas) applyAtlasNode(clone, atlas);
-    const material = clone as MaskedMaterial;
-    if (!baseMasks.has(clone)) baseMasks.set(clone, material.maskNode ?? null);
-    const base = baseMasks.get(clone) ?? null;
-    if (spec !== 'instanced') {
-      (material as MaskedMaterial & Record<string, unknown>)[FADE_PROPERTY] = new Vector2(
-        spec.opacity,
-        spec.mode === 'in' ? 1 : 0,
-      );
-    }
-    const mask = fadeMaskNode(spec);
-    material.maskNode = base ? (base as unknown as { and(n: Node): Node }).and(mask) : mask;
-    material.needsUpdate = true;
-  });
-}
-
-let atlasEnabled = false;
-
 type Vec2Node = ReturnType<typeof vec2>;
 type FloatNode = ReturnType<typeof float>;
 
@@ -184,15 +150,37 @@ function applyAtlasNode(material: Material, inputs: AtlasShaderInputs): void {
 }
 
 /**
- * Makes everything that needs shader changes work on `WebGPURenderer`: cross-fades (as
- * {@link enableWebGPUFade}) and the texture atlas of HLOD atlas proxies (`textureAtlas`), which
- * otherwise draw with the textures' average colors only.
+ * Makes everything that needs shader changes work on `WebGPURenderer`:
+ *
+ * - Cross-fades: the dithering clones of materials (used by `AutoLod`, `InstancedLod` and `Hlod`
+ *   while fading) get their dither as a TSL `maskNode`, which the renderer also applies in the
+ *   shadow pass. Classic materials (converted by the renderer) and node materials both work; an
+ *   existing `maskNode` is kept (both must pass). Without it, use `fadeDuration = 0` on WebGPU.
+ * - The texture atlas of HLOD atlas proxies (`textureAtlas`), which otherwise draw with the
+ *   textures' average colors only.
  *
  * Call it once, before building or importing an HLOD and before rendering. The WebGL shaders are
  * unaffected, so the same objects still work with both renderers.
+ *
+ * Needs a three.js version whose node materials have `maskNode` (tested with r187).
  */
 export function enableWebGPU(cache: FadeMaterialCache = fadeMaterialCache): void {
-  atlasEnabled = true;
   setAtlasNodeApplier(applyAtlasNode);
-  enableWebGPUFade(cache);
+  cache.setNodeFade((clone, spec, source) => {
+    // Fade clones of HLOD atlas materials need the atlas shader too (`clone()` drops it).
+    const atlas = atlasInputsOf(source);
+    if (atlas) applyAtlasNode(clone, atlas);
+    const material = clone as MaskedMaterial;
+    if (!baseMasks.has(clone)) baseMasks.set(clone, material.maskNode ?? null);
+    const base = baseMasks.get(clone) ?? null;
+    if (spec !== 'instanced') {
+      (material as MaskedMaterial & Record<string, unknown>)[FADE_PROPERTY] = new Vector2(
+        spec.opacity,
+        spec.mode === 'in' ? 1 : 0,
+      );
+    }
+    const mask = fadeMaskNode(spec);
+    material.maskNode = base ? (base as unknown as { and(n: Node): Node }).and(mask) : mask;
+    material.needsUpdate = true;
+  });
 }

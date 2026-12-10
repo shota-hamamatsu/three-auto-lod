@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `enableWebGPUFade()` was removed from `three-auto-lod/webgpu`: call `enableWebGPU()`, which
+  enables the cross-fades and the HLOD texture atlas.
 - **Breaking:** `HlodNode` holds its proxy variants in one array, `proxies: HlodProxy[]`
   (`{ kind: 'baked' | 'atlas' | 'textured', mesh, error }`, fewest draw calls first; empty for a node without a
   proxy), instead of `proxy` / `bakedProxy` / `atlasProxy`, `bakedError` / `atlasError` and `textureError` /

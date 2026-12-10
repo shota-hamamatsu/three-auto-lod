@@ -75,7 +75,7 @@ const LEVEL_COLORS = ['#3cb44b', '#ffe119', '#f58231', '#e6194b', '#911eb4', '#4
 const hud = document.getElementById('hud') as HTMLDivElement;
 const fileInput = document.getElementById('file') as HTMLInputElement;
 
-// `?renderer=webgpu` renders with WebGPURenderer (cross-fades through `enableWebGPUFade`).
+// `?renderer=webgpu` renders with WebGPURenderer (cross-fades through `enableWebGPU`).
 const useWebGPU = new URLSearchParams(location.search).get('renderer') === 'webgpu';
 const webgpu = useWebGPU ? await import('three/webgpu') : null;
 const renderer: WebGLRenderer | WebGPURenderer = webgpu
@@ -83,8 +83,8 @@ const renderer: WebGLRenderer | WebGPURenderer = webgpu
   : new WebGLRenderer({ antialias: true });
 if (webgpu) {
   await (renderer as WebGPURenderer).init();
-  const { enableWebGPUFade } = await import('../../src/webgpu.js');
-  enableWebGPUFade();
+  const { enableWebGPU } = await import('../../src/webgpu.js');
+  enableWebGPU();
 }
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);

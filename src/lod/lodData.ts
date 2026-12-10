@@ -6,6 +6,7 @@ import {
   type AttributeData,
 } from '../io/attributes.js';
 import { ContainerReader, ContainerWriter, type ArrayRef } from '../io/container.js';
+import { readGroups, writeGroups, type SavedGroups } from '../io/groups.js';
 import { createSlicer } from '../utils/slicer.js';
 import {
   createWeldedSource,
@@ -38,8 +39,7 @@ interface LevelData {
   error: number;
   triangleCount: number;
   index: ArrayRef;
-  /** `[start, count, materialIndex]` per group. */
-  groups: [number, number, number][];
+  groups: SavedGroups;
 }
 
 /** Options of {@link exportLod}. */
@@ -153,11 +153,7 @@ export async function importLod(
     levels.set(
       geometry,
       saved.levels.map((level) => ({
-        geometry: levelGeometry(
-          source,
-          readIndex(reader, level.index),
-          level.groups.map(([start, count, materialIndex]) => ({ start, count, materialIndex })),
-        ),
+        geometry: levelGeometry(source, readIndex(reader, level.index), readGroups(level.groups)),
         error: level.error,
         triangleCount: level.triangleCount,
       })),
@@ -174,6 +170,6 @@ function writeLevel(writer: ContainerWriter, level: SimplifiedLevel): LevelData 
     error: level.error,
     triangleCount: level.triangleCount,
     index: writer.add(index.array, 'index'),
-    groups: level.geometry.groups.map((g) => [g.start, g.count, g.materialIndex ?? 0]),
+    groups: writeGroups(level.geometry),
   };
 }

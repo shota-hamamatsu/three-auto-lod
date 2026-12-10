@@ -2,8 +2,7 @@
 // abort). The parts live in hlodInputs, borderLocks, proxyBake and hlodAssembly.
 import { Box3, BufferAttribute, BufferGeometry, Sphere, Vector3 } from 'three';
 import type { Mesh, Object3D } from 'three';
-import { toBufferAttribute } from '../io/attributes.js';
-import type { SimplifyOptions } from '../simplify/simplifyGeometry.js';
+import { toBufferAttribute, type SimplifyOptions } from '../simplify/simplifyGeometry.js';
 import type { SkipReason } from '../utils/skipReason.js';
 import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { MergedProxy } from '../worker/protocol.js';
@@ -240,6 +239,11 @@ export async function buildHlod(
     bake && bake.textured > 0 && settings.textureAtlas
       ? await buildAtlas(bake, settings.atlasTileSize, slice)
       : null;
+  // Merges also give the atlased materials their tiles.
+  const proxyBake =
+    bake && atlas
+      ? { ...bake, vertexColors: { ...bake.vertexColors, tileOf: atlas.tileOf } }
+      : bake;
   const table = new MaterialTable();
   const pool = options.pool ?? new SimplifyWorkerPool();
   let mergeTimeMs: number;
@@ -253,7 +257,7 @@ export async function buildHlod(
       settings,
       pool,
       table,
-      bake,
+      bake: proxyBake,
       atlas,
       locks,
       signal,
@@ -262,7 +266,7 @@ export async function buildHlod(
   } catch (error) {
     // Free the proxies built so far.
     for (const node of nodes) for (const { mesh } of node.proxies) mesh.geometry.dispose();
-    bake?.bake.material.dispose();
+    bake?.vertexColors.material.dispose();
     atlas?.material.dispose(); // and the atlas texture
     throw error;
   } finally {
@@ -270,34 +274,30 @@ export async function buildHlod(
   }
 
   applyShadowFlags(rootNode);
-  const ownMaterials = table.list.filter((m) => m === bake?.bake.material || m === atlas?.material);
+  const ownMaterials = table.list.filter(
+    (m) => m === bake?.vertexColors.material || m === atlas?.material,
+  );
   // Materials only used by the atlas variants are not in the table if no node needed them.
   if (atlas && !ownMaterials.includes(atlas.material)) atlas.material.dispose();
   const hlod = new Hlod(rootNode, table.list, ownMaterials);
   hlod.name = root.name ? `${root.name} (HLOD)` : 'HLOD';
-  const bakedMaterials = bake?.materials.length ?? 0;
-  const bakedTexturedMaterials = bake?.textured ?? 0;
+  const stats = hlodStats(nodes, {
+    meshes,
+    hlodMeshes: items.length,
+    skipped,
+    originalTriangles,
+    lockedBorderVertices,
+    bake: { materials: bake?.materials.length ?? 0, texturedMaterials: bake?.textured ?? 0 },
+    atlas: { textures: atlas?.atlas.tiles.size ?? 0, tileSize: atlas?.atlas.tileSize ?? 0 },
+    mergeTimeMs,
+    buildTimeMs: performance.now() - startTime,
+  });
   hlodRecords.set(hlod, {
     originalIndices,
     atlas: atlas && ownMaterials.includes(atlas.material) ? atlas.atlas : null,
-    bakedMaterials,
-    bakedTexturedMaterials,
-    lockedBorderVertices,
+    stats,
   });
-  return {
-    hlod,
-    stats: hlodStats(nodes, {
-      meshes,
-      hlodMeshes: items.length,
-      skipped,
-      originalTriangles,
-      lockedBorderVertices,
-      bake: { materials: bakedMaterials, texturedMaterials: bakedTexturedMaterials },
-      atlas: { textures: atlas?.atlas.tiles.size ?? 0, tileSize: atlas?.atlas.tileSize ?? 0 },
-      mergeTimeMs,
-      buildTimeMs: performance.now() - startTime,
-    }),
-  };
+  return { hlod, stats };
 }
 
 /**
@@ -368,7 +368,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
     }
     const tolerance = settings.textureDetailTolerance;
     return {
-      baked: measureTextures ? leafTextureError(node.originals, bake.bake, tolerance) : 0,
+      baked: measureTextures ? leafTextureError(node.originals, bake.vertexColors, tolerance) : 0,
       atlas: measureTextures && atlas ? leafAtlasError(node.originals, atlas, tolerance) : 0,
     };
   };
@@ -398,7 +398,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
       // Per-material groups (textures intact) with baked vertex colors: the same buffers
       // serve the textured proxy and, with other groups, the one-draw-call baked proxy.
       const merge = createMergeJob(mergeInputs(node, table), table, {
-        bake: bake?.bake,
+        bake: bake?.vertexColors,
         atlas: atlas !== null,
       });
       mergeTimeMs += performance.now() - mergeStart;
@@ -435,7 +435,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
           }
           const geometry = createProxyGeometry(result);
           const layouts = bake
-            ? bakeLayouts(geometry, bake.bake, table, atlas?.material ?? null)
+            ? bakeLayouts(geometry, bake.vertexColors, table, atlas?.material ?? null)
             : { textured: geometry.groups, atlas: null, baked: null };
           node.error = childError + result.error;
           node.proxies = createProxies(node, geometry, table.list, layouts, textureError);

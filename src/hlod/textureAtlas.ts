@@ -15,7 +15,7 @@ import { ATLAS_TILE } from '../simplify/mergeCore.js';
 import { linearToSrgbByte, readLinearTexture, resampleLinear } from './bakeMaterial.js';
 
 /** Largest atlas side in texels (supported by every WebGL 2 device). */
-export const MAX_ATLAS_SIZE = 4096;
+const MAX_ATLAS_SIZE = 4096;
 /** Smallest tile side the atlas is shrunk to before giving up on more textures. */
 const MIN_TILE_SIZE = 32;
 

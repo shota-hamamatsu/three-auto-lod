@@ -67,7 +67,7 @@ three.js は組み込みマテリアルの uniform を **マテリアルが切�
 ### WebGPU（TSL）
 
 `WebGPURenderer` は `onBeforeCompile` を使わず、組み込みマテリアルはノードマテリアルに変換します
-（このとき元のマテリアルのプロパティをすべてコピーする）。`enableWebGPUFade()` はクローンの `maskNode` に
+（このとき元のマテリアルのプロパティをすべてコピーする）。`enableWebGPU()` はクローンの `maskNode` に
 同じノイズ（`screenCoordinate` から計算）による条件を付けます。シャドウパスも `maskNode` を使います。
 
 WebGPU は同じキャッシュキーのマテリアルでノードのビルド結果を共有するため、不透明度をクローンごとの定数にすると

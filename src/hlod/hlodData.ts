@@ -4,18 +4,18 @@ import {
   gridStepFor,
   readAttributes,
   readIndex,
-  toBufferAttribute,
   writeAttributes,
   type AttributeData,
   type GridStep,
 } from '../io/attributes.js';
+import { readGroups, writeGroups, type SavedGroups } from '../io/groups.js';
 import { ContainerReader, ContainerWriter, type ArrayRef } from '../io/container.js';
 import type { EncodedArray } from '../io/decodeCore.js';
 import type { TypedArray } from '../simplify/prepareCore.js';
+import { toBufferAttribute } from '../simplify/simplifyGeometry.js';
 import { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import { ATLAS_TILE } from '../simplify/mergeCore.js';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
-import type { Group } from '../utils/shareGeometry.js';
 import { createSlicer, yieldToEventLoop } from '../utils/slicer.js';
 import type { BuildHlodResult } from './buildHlod.js';
 import { applyShadowFlags, createProxies, hlodRecords, hlodStats } from './hlodAssembly.js';
@@ -105,8 +105,6 @@ interface HlodBody {
   lockedBorderVertices: number;
 }
 
-type Groups = [number, number, number][];
-
 interface NodeData {
   depth: number;
   /** min xyz, max xyz */
@@ -120,11 +118,11 @@ interface NodeData {
   proxy: {
     attributes: AttributeData[];
     index: ArrayRef;
-    groups: Groups;
+    groups: SavedGroups;
     /** Groups of the baked variant (same buffers), if any. */
-    bakedGroups: Groups | null;
+    bakedGroups: SavedGroups | null;
     /** Groups of the atlas variant (same buffers), if any. */
-    atlasGroups: Groups | null;
+    atlasGroups: SavedGroups | null;
   } | null;
   /** Error of the atlas variant (`error` when there is none). */
   atlasError: number;
@@ -192,9 +190,9 @@ export async function exportHlod(
       proxyData = {
         attributes: writeAttributes(writer, proxy.geometry, proxyGrid(node.error)),
         index: writer.add(index.array, rotationSafe(proxy.geometry) ? 'triangles' : 'index'),
-        groups: groupsOf(proxy.geometry),
-        bakedGroups: baked ? groupsOf(baked.mesh.geometry) : null,
-        atlasGroups: atlased ? groupsOf(atlased.mesh.geometry) : null,
+        groups: writeGroups(proxy.geometry),
+        bakedGroups: baked ? writeGroups(baked.mesh.geometry) : null,
+        atlasGroups: atlased ? writeGroups(atlased.mesh.geometry) : null,
       };
     }
     nodes.push({
@@ -221,9 +219,9 @@ export async function exportHlod(
       ? { tileSize: atlas.tileSize, tiles: writer.add(atlas.pixels, { vertex: 4 }) }
       : null,
     nodes,
-    bakedMaterials: record.bakedMaterials,
-    bakedTexturedMaterials: record.bakedTexturedMaterials,
-    lockedBorderVertices: record.lockedBorderVertices,
+    bakedMaterials: record.stats.bake.materials,
+    bakedTexturedMaterials: record.stats.bake.texturedMaterials,
+    lockedBorderVertices: record.stats.lockedBorderVertices,
   };
   return writer.finish(KIND, body, slice);
 }
@@ -413,9 +411,9 @@ async function importHlodData(
         geometry,
         materials,
         {
-          textured: toGroups(n.proxy.groups),
-          baked: n.proxy.bakedGroups ? toGroups(n.proxy.bakedGroups) : null,
-          atlas: n.proxy.atlasGroups ? toGroups(n.proxy.atlasGroups) : null,
+          textured: readGroups(n.proxy.groups),
+          baked: n.proxy.bakedGroups ? readGroups(n.proxy.bakedGroups) : null,
+          atlas: n.proxy.atlasGroups ? readGroups(n.proxy.atlasGroups) : null,
         },
         { baked: n.bakedError, atlas: n.atlasError },
       );
@@ -444,13 +442,7 @@ async function importHlodData(
       mergeTimeMs: 0,
       buildTimeMs: performance.now() - startTime,
     });
-    hlodRecords.set(hlod, {
-      originalIndices,
-      atlas: atlas ?? null,
-      bakedMaterials: body.bakedMaterials,
-      bakedTexturedMaterials: body.bakedTexturedMaterials,
-      lockedBorderVertices: stats.lockedBorderVertices,
-    });
+    hlodRecords.set(hlod, { originalIndices, atlas: atlas ?? null, stats });
     return { hlod, stats };
   } catch (error) {
     // Nothing was uploaded yet, but dispose anyway in case a renderer saw the objects.
@@ -647,12 +639,4 @@ function sourceMaterials(meshes: readonly Mesh[]): Material[] {
     }
   }
   return [...seen];
-}
-
-function groupsOf(geometry: BufferGeometry): Groups {
-  return geometry.groups.map((g) => [g.start, g.count, g.materialIndex ?? 0]);
-}
-
-function toGroups(groups: Groups): Group[] {
-  return groups.map(([start, count, materialIndex]) => ({ start, count, materialIndex }));
 }

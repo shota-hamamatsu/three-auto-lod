@@ -26,7 +26,7 @@ scene.add(root);
 updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
 ```
 
-フェード用のクローンは WebGL 用に `onBeforeCompile` でディザを注入しているので、`enableWebGPUFade()` を
+フェード用のクローンは WebGL 用に `onBeforeCompile` でディザを注入しているので、`enableWebGPU()` を
 呼ばずにフェードさせると、WebGPU では新旧のレベルが両方とも全面に描かれます。
 
 ## クロスフェードとアトラス版 proxy を有効にする
@@ -41,7 +41,7 @@ enableWebGPU(); // ビルド（または読み込み）と描画を始める前�
 有効にします。アトラスのマテリアルは WebGL では `onBeforeCompile` でタイルを読みますが、WebGPU では同じ読み方を
 TSL の `colorNode` として付けます（フェード用クローンにも付けます）。呼んだ後に作られるアトラスのマテリアルが対象なので、
 `buildHlod` / `importHlod` より前に呼んでください。呼ばないと、WebGPU のアトラス版 proxy はテクスチャの平均色だけで
-描かれます（焼き込み版と同じ見た目）。`enableWebGPUFade()` はクロスフェードだけを有効にします。
+描かれます（焼き込み版と同じ見た目）。
 
 - フェード用クローンに、WebGL と同じディザ（interleaved gradient noise）を TSL の `maskNode` として付けます。
   WebGPU のシャドウパスも `maskNode` を使うので、影も一緒にフェードします。シャドウパスはレンダラ自身の影用
