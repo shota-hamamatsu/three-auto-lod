@@ -40,3 +40,6 @@ examples では見つからない。公開 API や Worker の読み込み、pack
   （alphaTest あり）を付けたら、`precompileFade` がそのクローンに影の状態を写していない既存の漏れが見つかった（修正済み）。
   確認ページの LoD のメッシュには custom 影マテリアル・InstancedMesh・BatchedMesh を入れておく。
   WebGPU の HLOD はフェード中にパイプラインが増える（r187 で 12 → 16。WebGPU では影を事前コンパイルしない既知の制限）。
+- 0.4（スケール対応の後）: Vite build × r170 / r187 × WebGL / WebGPU と、型（`skipLibCheck: false`）。webpack はやり直していない。
+  確認ページの街の箱は誤差が大きさに比べて小さく、proxy の位置が 16 bit に収まらず 1 件も詰められていなかった
+  （格子を最大 8 倍粗くする対処を追加: 765 件中 756 件）。読み込み前後で画素差 0・行列一致。

@@ -29,7 +29,8 @@ paths:
 - `createSimplifyWorker()` の `new Worker(new URL('./simplify.worker.js', import.meta.url), { type: 'module' })` の形を
   崩さない（Vite / webpack 5 が解釈する）。差し替えは `createWorker`（サブパス `three-auto-lod/worker` がエントリ）。
 - `simplify.worker.ts` は薄いラッパーで、本体は `handleSimplifyRequest.ts`。HLOD 用のリクエスト（`protocol.ts`）は
-  `mergeAndSimplify`（結果は proxy 専用の `MergedProxy`。`quantize` は compact 後、位置・UV は Float32 のまま）、`borders`、`decode`。
+  `mergeAndSimplify`（結果は proxy 専用の `MergedProxy`。`quantize` は compact 後、[-1, 1] の UV は `floatToHalf` で半精度、
+  位置は Float32 のまま。Int16 化はメインで親の後）、`borders`、`decode`。
   `PrepareOptions.lockPositions` は `lockMatchingVertices` で `vertexLock` に足す。
 - `mergeCore` は `prepareCore` の `weld` / `positionRemap` を使う（逆向きは循環するので、共通部分は `prepareCore` に置く）。
 - テストでは `test/helpers/FakeWorker.ts`（`structuredClone` + transfer で buffer を detach する）を `createWorker` に渡す。

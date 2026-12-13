@@ -196,6 +196,31 @@ function normalizationScale(array: TypedArray): number {
   return 0;
 }
 
+const floatBits = new Float32Array(1);
+const floatWords = new Uint32Array(floatBits.buffer);
+
+/** The half float (bits) nearest to `value` (round half to even, like a GPU conversion). */
+export function floatToHalf(value: number): number {
+  floatBits[0] = value;
+  const x = floatWords[0] as number;
+  const sign = (x >>> 16) & 0x8000;
+  const exponent = (x >>> 23) & 0xff;
+  const mantissa = x & 0x7fffff;
+  if (exponent === 0xff) return sign | 0x7c00 | (mantissa ? 0x200 : 0);
+  const e = exponent - 112; // rebias 127 -> 15
+  if (e >= 31) return sign | 0x7c00;
+  // Subnormal halves keep (mantissa with its implicit 1) >> (14 - e); `shift` bits are rounded.
+  const shift = e <= 0 ? 14 - e : 13;
+  if (shift > 24) return sign;
+  const bits = e <= 0 ? mantissa | 0x800000 : mantissa;
+  let h = (e <= 0 ? 0 : e << 10) | (bits >> shift);
+  const rest = bits & ((1 << shift) - 1);
+  const half = 1 << (shift - 1);
+  // A carry into the exponent is the correct rounding.
+  if (rest > half || (rest === half && (h & 1) === 1)) h++;
+  return sign | h;
+}
+
 const halfBuffer = new DataView(new ArrayBuffer(4));
 function halfToFloat(h: number): number {
   const sign = (h & 0x8000) << 16;

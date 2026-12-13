@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `InstancedLod` no longer rewrites every instance while the camera moves: a switching instance moves between the
+  level buffers in place and only the written slots are uploaded, and each frame selects only the instances near a
+  switch (every instance is selected again after the camera has moved some distance). 1,000,000 instances while
+  translating: `update` 35–47 ms → 0.1 ms, frame 129 → 25 ms.
+- HLOD proxies take less memory with `quantizeProxies` (on by default): positions are stored as normalized 16-bit
+  integers on the grid of the saved data (up to 8 times coarser for proxies that are large compared with their error;
+  the proxy meshes get a `matrix` that maps them back), UVs within [-1, 1] as
+  half floats, and UVs are left out where no material reads them. 200x200 city: proxy buffers 2.0 → 1.45 GB, saved
+  data 435 → 401 MB, its JSON header 47 → 24 MB.
 - **Breaking:** `enableWebGPUFade()` was removed from `three-auto-lod/webgpu`: call `enableWebGPU()`, which
   enables the cross-fades and the HLOD texture atlas.
 - **Breaking:** `HlodNode` holds its proxy variants in one array, `proxies: HlodProxy[]`

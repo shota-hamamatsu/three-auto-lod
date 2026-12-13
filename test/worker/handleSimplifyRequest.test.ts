@@ -1,4 +1,13 @@
-import { Color, MeshBasicMaterial, SphereGeometry, TorusKnotGeometry } from 'three';
+import {
+  Color,
+  Float16BufferAttribute,
+  MeshBasicMaterial,
+  SphereGeometry,
+  Texture,
+  TorusKnotGeometry,
+  type BufferGeometry,
+  type Material,
+} from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createMergeJob, MaterialTable } from '../../src/hlod/mergeMeshes.js';
 import type { PreparedLevels, MergedProxy } from '../../src/worker/protocol.js';
@@ -126,14 +135,16 @@ describe('handleSimplifyRequest', () => {
   });
 
   describe('mergeAndSimplify', () => {
-    const material = new MeshBasicMaterial();
-    const request = (quantize: boolean): Parameters<typeof handleSimplifyRequest>[0] => {
+    const plain = new MeshBasicMaterial();
+    const request = (
+      quantize: boolean,
+      material: Material = plain,
+      geometry: BufferGeometry = new SphereGeometry(1, 32, 16),
+    ): Parameters<typeof handleSimplifyRequest>[0] => {
       const bake = { material, colorOf: () => new Color(1, 0.5, 0) };
-      const job = createMergeJob(
-        [{ geometry: new SphereGeometry(1, 32, 16), matrix: null, material }],
-        new MaterialTable(),
-        { bake },
-      );
+      const job = createMergeJob([{ geometry, matrix: null, material }], new MaterialTable(), {
+        bake,
+      });
       return {
         id: 10,
         kind: 'mergeAndSimplify',
@@ -175,6 +186,31 @@ describe('handleSimplifyRequest', () => {
       expect(n[3]).toBe(0);
       expect(Math.hypot(n[0]!, n[1]!, n[2]!) / 127).toBeCloseTo(1, 1);
       expect(result.attributes.position!.array).toBeInstanceOf(Float32Array);
+      // The material reads no UVs.
+      expect(result.attributes.uv).toBeUndefined();
+    });
+
+    it('stores UVs within [-1, 1] as half floats, others as Float32', async () => {
+      const textured = new MeshBasicMaterial({ map: new Texture() });
+      const { result } = await resultOf<MergedProxy>(request(true, textured));
+      const uv = result.attributes.uv!;
+      expect(uv).toMatchObject({ itemSize: 2, float16: true });
+      expect(uv.array).toBeInstanceOf(Uint16Array);
+      const attribute = new Float16BufferAttribute(uv.array as Uint16Array, 2);
+      const position = result.attributes.position!.array;
+      // Sphere UVs: u from the angle around y, v from the height.
+      for (let i = 0; i < 20; i++) {
+        expect(attribute.getY(i)).toBeCloseTo(0.5 + Math.asin(position[i * 3 + 1]!) / Math.PI, 1);
+        expect(attribute.getX(i)).toBeGreaterThanOrEqual(0);
+      }
+
+      const tiled = new SphereGeometry(1, 32, 16);
+      tiled
+        .getAttribute('uv')
+        .array.forEach((_, i, a) => ((a as Float32Array)[i] = (a[i] as number) * 4));
+      const repeat = (await resultOf<MergedProxy>(request(true, textured, tiled))).result;
+      expect(repeat.attributes.uv!.array).toBeInstanceOf(Float32Array);
+      expect(repeat.attributes.uv!.float16).toBe(false);
     });
   });
 });

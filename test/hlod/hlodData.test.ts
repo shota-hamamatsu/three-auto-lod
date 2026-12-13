@@ -130,6 +130,9 @@ describe('exportHlod / importHlod', () => {
         expect(proxy.name).toBe(expected.name);
         expect(proxy.castShadow).toBe(expected.castShadow);
         expect(proxy.geometry.groups).toEqual(expected.geometry.groups);
+        // Positions are packed on the grid of the saved data: the same values and matrix.
+        expect(proxy.geometry.getAttribute('position').array).toBeInstanceOf(Int16Array);
+        expect(proxy.matrix.toArray()).toEqual(expected.matrix.toArray());
         // Same triangles in the same order and winding (the index codec may rotate them).
         expect(triangles(proxy.geometry.getIndex()!.array)).toEqual(
           triangles(expected.geometry.getIndex()!.array),
@@ -161,13 +164,7 @@ describe('exportHlod / importHlod', () => {
           expect(attribute.array.constructor).toBe(reference.array.constructor);
           const values = Array.from(attribute.array);
           const expectedValues = Array.from(reference.array);
-          if (name === 'position') {
-            // Quantized to a grid of at most 1/32 of the node error.
-            const tolerance = node.error / 64 + 1e-4;
-            values.forEach((v, k) => {
-              expect(Math.abs(v - expectedValues[k]!)).toBeLessThanOrEqual(tolerance);
-            });
-          } else if (name === 'uv') {
+          if (name === 'uv') {
             values.forEach((v, k) => {
               expect(Math.abs(v - expectedValues[k]!)).toBeLessThanOrEqual(2 ** -13 + 1e-6);
             });

@@ -41,7 +41,15 @@ export interface GridSpec {
   itemSize: number;
   origin: number[];
   step: number;
+  /**
+   * Return the coordinates as Int16 `q - PACKED_OFFSET` (positions packed around
+   * `origin + PACKED_OFFSET`) when every one fits, instead of their Float32 values.
+   */
+  packed?: boolean;
 }
+
+/** Offset of packed grid coordinates (see {@link GridSpec.packed}). @internal */
+export const PACKED_OFFSET = 32767;
 
 /** Waits until the meshoptimizer decoder can be used. @internal */
 export function decoderReady(): Promise<void> {
@@ -120,6 +128,28 @@ export function fromGrid(q: TypedArray, grid: GridSpec): Float32Array {
   return values;
 }
 
+/**
+ * Grid coordinates as Int16 around `origin + PACKED_OFFSET`, or `null` when some do not fit.
+ * @internal
+ */
+export function packedFromGrid(q: TypedArray): Int16Array | null {
+  if (!(q instanceof Uint32Array)) {
+    throw new Error('Corrupt three-auto-lod data (bad quantized attribute).');
+  }
+  const out = new Int16Array(q.length);
+  for (let i = 0; i < q.length; i++) {
+    const v = q[i] as number;
+    if (v > 2 * PACKED_OFFSET) return null;
+    out[i] = v - PACKED_OFFSET;
+  }
+  return out;
+}
+
+/** Decodes grid coordinates as {@link GridSpec} asks. @internal */
+export function readGrid(q: TypedArray, grid: GridSpec): Float32Array | Int16Array {
+  return (grid.packed === true ? packedFromGrid(q) : null) ?? fromGrid(q, grid);
+}
+
 /** One array of a {@link decodeArrays} batch. @internal */
 export interface EncodedArray {
   /** Reference of the array in its container (for error messages and results). */
@@ -146,6 +176,6 @@ export function decodeArrays(data: ArrayBuffer, arrays: readonly EncodedArray[])
       scratch = new ArrayBuffer(Math.max(byteLength, scratch.byteLength * 2));
     }
     const q = decodeArray(entry, source, ref, entry.codec ? { target: scratch } : {});
-    return fromGrid(q, grid);
+    return readGrid(q, grid);
   });
 }

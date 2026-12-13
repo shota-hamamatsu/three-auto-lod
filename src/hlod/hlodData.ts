@@ -2,6 +2,8 @@ import { Box3, BufferAttribute, BufferGeometry, Sphere } from 'three';
 import type { Material, Object3D, MeshStandardMaterial, Mesh } from 'three';
 import {
   gridStepFor,
+  gridSpecOf,
+  packedGridOf,
   readAttributes,
   readIndex,
   writeAttributes,
@@ -21,6 +23,7 @@ import type { BuildHlodResult } from './buildHlod.js';
 import { applyShadowFlags, createProxies, hlodRecords, hlodStats } from './hlodAssembly.js';
 import { cloneOriginal, collectItems } from './hlodInputs.js';
 import { createBakedMaterial } from './proxyBake.js';
+import { adoptPackedPositions, positionStep, unpackedPositions } from './proxyPositions.js';
 import { Hlod, texturedProxy, type HlodNode } from './Hlod.js';
 import {
   createAtlasMaterial,
@@ -31,11 +34,6 @@ import {
 
 const KIND = 'hlod';
 
-/**
- * Proxy positions are stored on a grid with a step of at most this fraction of the node
- * error (see docs/logic/saved-data.md).
- */
-const POSITION_GRID = 1 / 32;
 /** Grid step of proxy UVs (at most; a fraction of a texture repeat). */
 const UV_GRID = 2 ** -12;
 
@@ -188,7 +186,7 @@ export async function exportHlod(
       const index = proxy.geometry.getIndex();
       if (!index) throw new Error('exportHlod: a proxy has no index.');
       proxyData = {
-        attributes: writeAttributes(writer, proxy.geometry, proxyGrid(node.error)),
+        attributes: writeAttributes(writer, ...savedPositions(proxy.geometry, node.error)),
         index: writer.add(index.array, rotationSafe(proxy.geometry) ? 'triangles' : 'index'),
         groups: writeGroups(proxy.geometry),
         bakedGroups: baked ? writeGroups(baked.mesh.geometry) : null,
@@ -251,10 +249,25 @@ function rotationSafe(geometry: BufferGeometry): boolean {
   return true;
 }
 
+/**
+ * What `writeAttributes` saves of a proxy geometry: packed positions (see `packPositions`) as
+ * the Float32 grid values they came from, on their grid.
+ */
+function savedPositions(geometry: BufferGeometry, error: number): [BufferGeometry, GridStep] {
+  const unpacked = unpackedPositions(geometry);
+  if (!unpacked) return [geometry, proxyGrid(error)];
+  const view = new BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    view.setAttribute(name, attribute);
+  }
+  view.setAttribute('position', new BufferAttribute(unpacked.array, 3));
+  return [view, proxyGrid(error, unpacked.step)];
+}
+
 /** Grid steps of the proxy attributes of a node with the given error. */
-function proxyGrid(error: number): GridStep {
+function proxyGrid(error: number, positionGrid?: number): GridStep {
   return (name, array) => {
-    if (name === 'position') return gridStepFor(error * POSITION_GRID, array);
+    if (name === 'position') return positionGrid ?? positionStep(error, array);
     if (/^uv\d*$/.test(name)) return gridStepFor(UV_GRID, array);
     return null;
   };
@@ -417,6 +430,15 @@ async function importHlodData(
         },
         { baked: n.bakedError, atlas: n.atlasError },
       );
+      // Positions read as 16-bit grid coordinates (see `packPositions`).
+      const packed = attributes.position && packedGridOf(attributes.position.array);
+      if (packed) {
+        adoptPackedPositions(
+          geometry,
+          packed,
+          node.proxies.map((p) => p.mesh),
+        );
+      }
       for (const { mesh } of node.proxies) {
         if (mesh.geometry !== geometry) geometries.push(mesh.geometry);
       }
@@ -474,9 +496,7 @@ function decodePool(
 function proxyArrays(node: NodeData): Omit<EncodedArray, 'entry' | 'byteOffset'>[] {
   if (!node.proxy) return [];
   const arrays: Omit<EncodedArray, 'entry' | 'byteOffset'>[] = node.proxy.attributes.map((a) =>
-    a.grid
-      ? { ref: a.array, grid: { itemSize: a.itemSize, origin: a.grid.origin, step: a.grid.step } }
-      : { ref: a.array },
+    a.grid ? { ref: a.array, grid: gridSpecOf(a) } : { ref: a.array },
   );
   arrays.push({ ref: node.proxy.index });
   return arrays;

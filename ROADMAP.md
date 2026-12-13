@@ -27,13 +27,13 @@ guide) was done in 0.3.0, and both ends of the supported three.js range are test
 
 ### 0.4: Remaining scale problems and feedback
 
-Found while testing a 200x200 city (141,200 meshes) and 1,000,000 instances in 0.3:
+Found while testing a 200x200 city (141,200 meshes) and 1,000,000 instances in 0.3, and done:
 
-- The JSON header of saved data (47 MB for the 200x200 city, Long Tasks of 170–270 ms) needs a
-  format change.
-- Proxy memory (2.0 GB for the 200x200 city).
-- `InstancedLod` selection while the camera moves is proportional to the instance count (35 ms for
-  1,000,000).
+- The JSON header of saved data: 47 → 24 MB for the 200x200 city (the list of arrays is a binary
+  table, and false flags are left out).
+- Proxy memory: 2.0 → 1.45 GB for the 200x200 city (16-bit positions, half-float UVs).
+- `InstancedLod` while the camera moves: 35 ms → 0.1 ms per `update` for 1,000,000 instances
+  (only the instances near a switch are checked, and only their slots are rewritten).
 
 And as before:
 

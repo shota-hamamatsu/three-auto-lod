@@ -2,6 +2,7 @@ import { decodeArrays, decoderReady } from '../io/decodeCore.js';
 import { borderPositions, mergeArrays } from '../simplify/mergeCore.js';
 import {
   compactVertices,
+  floatToHalf,
   prepareArrays,
   type PrepareOptions,
   type RawGeometry,
@@ -144,7 +145,8 @@ function mergeAndSimplify(request: MergeAndSimplifyRequest): Handled {
 
 /**
  * Stores Float32 normals as normalized Int8 and colors as normalized Uint8, with 4
- * components each (4-byte aligned vertex formats; the 4th normal component is 0, alpha 1).
+ * components each (4-byte aligned vertex formats; the 4th normal component is 0, alpha 1),
+ * and UVs within [-1, 1] as half floats (steps of 2^-11 at most, a fraction of a texel).
  */
 function quantizeAttributes(
   attributes: Record<string, WeldedAttribute>,
@@ -175,7 +177,22 @@ function quantizeAttributes(
   const color = pack(attributes.color, Uint8Array, 255, 255);
   if (normal) out.normal = normal;
   if (color) out.color = color;
+  for (const name of ['uv', 'uv1']) {
+    const uv = halfUv(attributes[name]);
+    if (uv) out[name] = uv;
+  }
   return out;
+}
+
+/** `a` as half floats, if it is a Float32 attribute within [-1, 1]. */
+function halfUv(a: WeldedAttribute | undefined): WeldedAttribute | undefined {
+  if (!a || !(a.array instanceof Float32Array) || a.float16) return undefined;
+  const source = a.array;
+  for (let i = 0; i < source.length; i++)
+    if (!(Math.abs(source[i] as number) <= 1)) return undefined;
+  const array = new Uint16Array(source.length);
+  for (let i = 0; i < source.length; i++) array[i] = floatToHalf(source[i] as number);
+  return { array, itemSize: a.itemSize, normalized: false, float16: true };
 }
 
 function levelsResponse(id: number, levels: RawLevel[]): Handled {

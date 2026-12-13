@@ -1,4 +1,5 @@
 import {
+  BoxGeometry,
   Color,
   Group,
   InstancedMesh,
@@ -255,6 +256,93 @@ describe('InstancedLod', () => {
     lod.setMatrixAt(0, new Matrix4().makeScale(20, 20, 20));
     lod.update(camera, 1);
     expect(lod.getLevelAt(0)).toBeLessThan(small);
+  });
+
+  describe('while the camera moves', () => {
+    /** A 30 x 30 grid of boxes, scaled 0.5–1.5, 3 levels at fixed distances. */
+    const grid = (): InstancedLod => {
+      const mesh = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 900);
+      for (let i = 0; i < 900; i++) {
+        const s = 0.5 + ((i * 7) % 11) / 10;
+        mesh.setMatrixAt(
+          i,
+          new Matrix4()
+            .makeTranslation((i % 30) * 3, 0, Math.floor(i / 30) * 3)
+            .scale(new Vector3(s, s, s)),
+        );
+        mesh.setColorAt(i, new Color(i / 900, 0, 0));
+      }
+      const lod = new InstancedLod(mesh, [
+        { geometry: new BoxGeometry(), error: 1 },
+        { geometry: new BoxGeometry(), error: 2 },
+      ]);
+      lod.levels[1]!.distance = 12;
+      lod.levels[2]!.distance = 30;
+      return lod;
+    };
+    /** What each level draws: instance color, opacity and fade mode per slot, sorted. */
+    const drawn = (lod: InstancedLod): string[][] =>
+      lod.levels.map((level) => {
+        const mesh = level.object;
+        const fade = mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE);
+        const rows: string[] = [];
+        for (let j = 0; j < (mesh.visible ? mesh.count : 0); j++) {
+          const m = new Matrix4().fromArray(mesh.instanceMatrix.array, j * 16);
+          const p = new Vector3().setFromMatrixPosition(m);
+          const c = mesh.instanceColor!.array[j * 3]!.toFixed(4);
+          rows.push(`${p.x},${p.z},${c},${fade.getX(j).toFixed(4)},${fade.getY(j)}`);
+        }
+        return rows.sort();
+      });
+    /** Selects every instance again and rewrites every slot on the next update. */
+    const forceAll = (lod: InstancedLod): void => {
+      Object.assign(lod, { reference: null, needsRebuild: true });
+    };
+
+    it.each([
+      ['without fades', 0, false],
+      ['with fades', 0.5, false],
+      ['with frustum culling', 0.5, true],
+    ])('draws the same as selecting every instance each frame (%s)', (_, duration, culling) => {
+      const lod = grid();
+      const reference = grid();
+      for (const l of [lod, reference]) {
+        l.fadeDuration = duration;
+        l.frustumCulling = culling;
+      }
+      const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+      // Back and forth along the grid, turning, at changing speeds (and once still).
+      for (let f = 0; f < 240; f++) {
+        const t = f < 120 ? f : 240 - f;
+        camera.position.set(t * 0.6 * (1 + Math.sin(f / 9) * 0.5), 2, 45 + Math.sin(f / 13) * 20);
+        if (f === 100) camera.position.copy(camera.position);
+        camera.rotation.y = Math.sin(f / 20);
+        camera.updateMatrixWorld();
+        forceAll(reference);
+        lod.update(camera, f / 30);
+        reference.update(camera, f / 30);
+        expect(drawn(lod)).toEqual(drawn(reference));
+        expect(lod.fadingCount).toBe(reference.fadingCount);
+        expect(lod.culledCount).toBe(reference.culledCount);
+      }
+      // Only some of the frames selected every instance.
+      expect((lod as unknown as { nearRange: number }).nearRange).toBeGreaterThan(0);
+    });
+
+    it('checks only the instances near a switch between full selections', () => {
+      const lod = grid();
+      lod.fadeDuration = 0;
+      const camera = createCamera(0);
+      camera.position.set(0, 2, 45);
+      for (let f = 0; f < 10; f++) {
+        camera.position.x = f * 0.2;
+        camera.updateMatrixWorld();
+        lod.update(camera, f);
+      }
+      const near = (lod as unknown as { nearCount: number }).nearCount;
+      expect(near).toBeGreaterThan(0);
+      expect(near).toBeLessThan(900 / 2);
+    });
   });
 
   describe('frustumCulling', () => {

@@ -19,6 +19,7 @@ import {
 } from './screenSpaceError.js';
 import { copyDrawState } from '../utils/drawState.js';
 import { shareGeometry } from '../utils/shareGeometry.js';
+import { FADING_OUT, LevelSlots, SELECTED } from './instancedLevelSlots.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** One level of an {@link InstancedLod}. */
@@ -121,6 +122,20 @@ export class InstancedLod extends Object3D {
   /** What the last selection depended on (see `sameSelection`). */
   private selectionKey: number[] = [];
   private nextSelectionKey: number[] = [];
+  private slots: LevelSlots | null = null;
+  /** Camera position (local) of the last update. */
+  private readonly lastCamera = new Vector3(NaN, NaN, NaN);
+  /** Camera movement per moving frame (local units, smoothed). */
+  private speed = 0;
+  /** Camera position (local) when every instance was last selected. */
+  private reference: Vector3 | null = null;
+  /** How far (local units) the camera may move from `reference` before selecting all again. */
+  private nearRange = 0;
+  /** The instances that may switch before then (the first `nearCount`). */
+  private near = new Int32Array(0);
+  private nearCount = 0;
+  /** Per instance, how far (local units) the camera could move without changing its level. */
+  private slack = new Float32Array(0);
 
   /**
    * @param source The instanced mesh (its geometry is level 0). Not modified, except that it
@@ -264,18 +279,30 @@ export class InstancedLod extends Object3D {
     // Distances in world units (thresholds include the world scale, see updateThresholds).
     const distanceScale = this.matrixWorld.getMaxScaleOnAxis() / (camera.zoom ?? 1);
 
-    let changed = this.updateCulling(camera, cx, cy, cz) || this.needsRebuild;
-    // Nothing that the levels depend on changed and nothing is fading: skip the loop over all
-    // instances (about 10 ms per frame for 1,000,000 instances).
-    const same = this.sameSelection(cx, cy, cz, distanceScale);
-    if (same && !changed && this.fadingInstances === 0) {
+    const rebuildAll = this.updateCulling(camera, cx, cy, cz) || this.needsRebuild;
+    const moved = this.moveCamera(cx, cy, cz);
+    // Instances outside `near` cannot switch until the camera is `nearRange` away from where it
+    // was when they were all selected (see planNear).
+    const all =
+      !this.sameSelection(distanceScale) ||
+      this.needsRebuild ||
+      this.reference === null ||
+      outOfRange(this.reference.distanceTo(_camera), this.nearRange);
+    // Nothing that the levels depend on changed and nothing is fading: skip the selection.
+    if (!all && !moved && !rebuildAll && this.fadingInstances === 0) {
       for (const level of levels) setLevelMaterials(level, this.source, false);
       return;
     }
 
-    const { selected, previous, progress, positions, scales, culled } = this;
+    const { selected, previous, progress, positions, scales, culled, slack } = this;
+    const list = all ? null : this.near;
+    const m = all ? n : this.nearCount;
+    const fadingLevel = levels.map(() => false);
+    // An instance of scale 1 keeps level k while lower[k] <= distance < upper[k].
+    const { lower, upper } = keepRanges(levels);
     let fading = 0;
-    for (let i = 0; i < n; i++) {
+    for (let k = 0; k < m; k++) {
+      const i = list ? (list[k] as number) : k;
       const dx = (positions[i * 3] as number) - cx;
       const dy = (positions[i * 3 + 1] as number) - cy;
       const dz = (positions[i * 3 + 2] as number) - cz;
@@ -295,9 +322,9 @@ export class InstancedLod extends Object3D {
       const next = l - 1;
       // Instances that are not drawn switch without a fade (and need no rebuild).
       const hidden = culled[i] === 1;
+      const wasFading = (previous[i] as number) >= 0;
 
       if (next !== current) {
-        if (!hidden) changed = true;
         selected[i] = next;
         if (step === Infinity || hidden) {
           previous[i] = -1;
@@ -311,8 +338,8 @@ export class InstancedLod extends Object3D {
           progress[i] = 0;
         }
       }
-      if ((previous[i] as number) >= 0) {
-        changed = true;
+      const out = previous[i] as number;
+      if (out >= 0) {
         const p = hidden ? 1 : (progress[i] as number) + step;
         if (p >= 1) {
           progress[i] = 1;
@@ -320,16 +347,27 @@ export class InstancedLod extends Object3D {
         } else {
           progress[i] = p;
           fading++;
+          fadingLevel[next] = true;
+          fadingLevel[out] = true;
         }
       }
+      if (all) {
+        // How far (local units) the camera may move before the selection can change.
+        const room = Math.min(
+          distance - (lower[next] as number) * scale,
+          (upper[next] as number) * scale - distance,
+        );
+        slack[i] = (previous[i] as number) < 0 ? room / distanceScale : 0;
+      }
+      if (!rebuildAll && !hidden && (next !== current || wasFading)) this.showInstance(i);
     }
     this.fadingInstances = fading;
-    if (changed) {
-      this.rebuild();
-    } else {
-      // Settled: keep up with material changes of the levels.
-      for (const level of levels) setLevelMaterials(level, this.source, false);
-    }
+    if (all) this.planNear(n, cx, cy, cz);
+    if (rebuildAll) this.rebuild();
+    this.slots?.flush();
+    levels.forEach((level, l) => {
+      setLevelMaterials(level, this.source, fadingLevel[l] === true);
+    });
   }
 
   /** The objects that may cross-fade (the level meshes), for `precompileFade`. */
@@ -377,13 +415,74 @@ export class InstancedLod extends Object3D {
   }
 
   /**
-   * Whether the level selection would see the same inputs as last time (camera position in
-   * local space, distance scale, instance count, level thresholds); remembers them if not.
+   * Remembers the camera position (local space).
+   * @returns Whether it moved since the last update.
    */
-  private sameSelection(cx: number, cy: number, cz: number, distanceScale: number): boolean {
+  private moveCamera(cx: number, cy: number, cz: number): boolean {
+    const last = this.lastCamera;
+    const step = Math.hypot(cx - last.x, cy - last.y, cz - last.z);
+    last.set(cx, cy, cz);
+    if (!(step > 0)) return Number.isNaN(step);
+    this.speed = this.speed === 0 ? step : this.speed * 0.75 + step * 0.25;
+    return true;
+  }
+
+  /**
+   * After selecting every instance: chooses how far the camera may move before the next full
+   * selection (`nearRange`), and lists the instances that may switch before then (`near`). A
+   * larger range checks more instances per frame, a smaller one selects all of them more often.
+   */
+  private planNear(n: number, cx: number, cy: number, cz: number): void {
+    const { slack, speed } = this;
+    let range = 0;
+    if (speed > 0) {
+      // Instances per bucket b: slack < speed (b = 0) or in [speed * 2^(b-1), speed * 2^b).
+      // From a sample: the range does not need to be exact.
+      const histogram = new Float64Array(32);
+      const stride = Math.max(1, Math.floor(n / 8192));
+      for (let i = 0; i < n; i += stride) {
+        const s = (slack[i] as number) / speed;
+        const b = s < 1 ? 0 : Math.min(31, Math.floor(Math.log2(s)) + 1);
+        histogram[b] = (histogram[b] as number) + stride;
+      }
+      // Cost per frame of range speed * 2^b: the near instances, plus all of them every 2^b frames.
+      let near = 0;
+      let best = Infinity;
+      for (let b = 0; b < 31; b++) {
+        near += histogram[b] as number;
+        const cost = near + n / 2 ** b;
+        if (cost < best) {
+          best = cost;
+          range = speed * 2 ** b;
+        }
+      }
+    }
+    let count = 0;
+    const list = this.near;
+    for (let i = 0; i < n; i++) if ((slack[i] as number) < range) list[count++] = i;
+    this.nearCount = count;
+    this.nearRange = range;
+    (this.reference ??= new Vector3()).set(cx, cy, cz);
+  }
+
+  /** Writes instance `i`'s levels and fade into the level slots. */
+  private showInstance(i: number): void {
+    const slots = this.slots as LevelSlots;
+    const out = this.previous[i] as number;
+    const p = out >= 0 ? (this.progress[i] as number) : 1;
+    slots.set(i, SELECTED, this.selected[i] as number, p);
+    if (out >= 0) slots.set(i, FADING_OUT, out, 1 - p);
+    else slots.remove(i, FADING_OUT);
+  }
+
+  /**
+   * Whether the level selection would see the same inputs as last time apart from the camera
+   * position (distance scale, instance count, level thresholds); remembers them if not.
+   */
+  private sameSelection(distanceScale: number): boolean {
     const key = this.nextSelectionKey;
     key.length = 0;
-    key.push(cx, cy, cz, distanceScale, this.source.count);
+    key.push(distanceScale, this.source.count);
     for (const level of this.levels) key.push(level.distance, level.hysteresis);
     const last = this.selectionKey;
     if (key.length === last.length && key.every((v, i) => v === last[i])) return true;
@@ -472,6 +571,9 @@ export class InstancedLod extends Object3D {
       this.culledInstances = 0;
       this.centers = new Float32Array(capacity * 3);
       this.radii = new Float32Array(capacity);
+      this.slack = new Float32Array(capacity);
+      this.near = new Int32Array(capacity);
+      this.nearCount = 0;
       this.matrixVersion = -1;
     }
     const colorVersion = source.instanceColor?.version ?? -1;
@@ -512,56 +614,41 @@ export class InstancedLod extends Object3D {
     }
   }
 
-  /** Writes each level's instances (matrix, color, fade) and swaps fade materials. */
+  /** Writes every drawn instance into the level slots again. */
   private rebuild(): void {
     this.needsRebuild = false;
     const source = this.source;
-    const levels = this.levels;
-    const counts = new Array<number>(levels.length).fill(0);
-    const fadingLevel = new Array<boolean>(levels.length).fill(false);
-    const srcMatrices = source.instanceMatrix.array;
-    const srcColors = source.instanceColor;
-    const meshes = levels.map((l) => l.object);
-    const fades = meshes.map(
-      (m) => (m.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) as InstancedBufferAttribute).array,
-    );
-
-    const push = (l: number, i: number, opacity: number, mode: number): void => {
-      const mesh = meshes[l] as InstancedMesh;
-      const j = counts[l] as number;
-      counts[l] = j + 1;
-      const dst = mesh.instanceMatrix.array;
-      for (let c = 0; c < 16; c++) dst[j * 16 + c] = srcMatrices[i * 16 + c] as number;
-      if (srcColors && mesh.instanceColor) {
-        const size = srcColors.itemSize;
-        const src = srcColors.array;
-        const out = mesh.instanceColor.array;
-        for (let c = 0; c < size; c++) out[j * size + c] = src[i * size + c] as number;
-      }
-      const fade = fades[l] as Float32Array;
-      fade[j * 2] = opacity;
-      fade[j * 2 + 1] = mode;
-      if (opacity < 1) fadingLevel[l] = true;
-    };
-
-    for (let i = 0; i < source.count; i++) {
-      if (this.culled[i] === 1) continue;
-      const previous = this.previous[i] as number;
-      const p = previous >= 0 ? (this.progress[i] as number) : 1;
-      push(this.selected[i] as number, i, p, 1);
-      if (previous >= 0) push(previous, i, 1 - p, 0);
+    const meshes = this.levels.map((l) => l.object);
+    if (!this.slots?.matches(meshes, source.instanceMatrix.count)) {
+      this.slots = new LevelSlots(source, meshes);
     }
-
-    meshes.forEach((mesh, l) => {
-      const count = counts[l] as number;
-      mesh.count = count;
-      mesh.visible = count > 0;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE).needsUpdate = true;
-      setLevelMaterials(levels[l] as InstancedLodLevel, source, fadingLevel[l] === true);
-    });
+    this.slots.clear();
+    for (let i = 0; i < source.count; i++) {
+      if (this.culled[i] !== 1) this.showInstance(i);
+    }
   }
+}
+
+/**
+ * For each level k: the distances (instance of scale 1) between which an instance that shows k
+ * keeps it, with the selection rule of `update` (the loop stops at the first threshold above).
+ */
+function keepRanges(levels: readonly InstancedLodLevel[]): { lower: number[]; upper: number[] } {
+  const lower: number[] = [];
+  const upper: number[] = [];
+  let below = -Infinity;
+  levels.forEach((level, k) => {
+    // Thresholds of the levels up to k: hysteresis applies to the current level's own.
+    lower.push(k === 0 ? -Infinity : Math.max(below, level.distance * (1 - level.hysteresis)));
+    if (k > 0) below = Math.max(below, level.distance);
+    upper.push(levels[k + 1]?.distance ?? Infinity);
+  });
+  return { lower, upper };
+}
+
+/** Whether the camera moved `distance` from where all instances were selected, as far as `range`. */
+function outOfRange(distance: number, range: number): boolean {
+  return distance > 0 && distance >= range;
 }
 
 /** Whether the sphere of instance `i` (center in `centers`) intersects the frustum `_planes`. */
