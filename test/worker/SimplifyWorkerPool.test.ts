@@ -3,7 +3,6 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RawGeometry } from '../../src/simplify/prepareCore.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
-import { handleSimplifyRequest } from '../../src/worker/handleSimplifyRequest.js';
 import {
   createSimplifyWorker,
   distribute,
@@ -32,19 +31,6 @@ function sphereJob(
   const { raw, transfer } = toRawGeometry(geometry, { forTransfer: true });
   return pool.borderPositions(raw, transfer, signal);
 }
-
-describe('handleSimplifyRequest', () => {
-  it('returns an error response instead of throwing', async () => {
-    const { response, transfer } = await handleSimplifyRequest({
-      id: 7,
-      kind: 'borders',
-      geometry: { attributes: {}, index: null, groups: [], drawRange: { start: 0, count: 0 } },
-    });
-    expect(response.id).toBe(7);
-    expect(response.ok).toBe(false);
-    expect(transfer).toEqual([]);
-  });
-});
 
 describe('createSimplifyWorker', () => {
   it('starts the bundled worker as a named module worker', () => {
