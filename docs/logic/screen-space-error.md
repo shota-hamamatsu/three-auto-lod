@@ -39,6 +39,10 @@ When `fov`, the viewport height, `pixelError` or the object's scale changes, cal
 Until it is first called, the distances assume a 50° `fov`, a 1080 px high viewport, a `pixelError` of 2 and world
 scale 1, so a forgotten call still gives reasonable switch distances on a typical screen.
 
+![Levels 0 to 4 switching with the distance from the camera](/images/lod-distances.en.svg)
+
+_Coarser levels take over farther away. The boundaries d1 to d4 are proportional to the errors of the levels_
+
 ## HLOD
 
 HLOD uses, every frame, the distance d to the **point of the node's bounding sphere closest to the camera**, and

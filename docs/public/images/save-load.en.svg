@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 292" width="760" height="292" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <style>
+      .t { font-size: 13px; fill: #111827; }
+      .s { font-size: 12px; fill: #4b5563; }
+      .h { font-size: 15px; font-weight: 600; fill: #111827; }
+      .m { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+      .arr { stroke: #374151; stroke-width: 1.3; fill: none; marker-end: url(#a); }
+      .dim { stroke: #374151; stroke-width: 1.2; marker-start: url(#a); marker-end: url(#a); }
+    </style>
+  </defs>
+  <rect width="760" height="292" rx="12" fill="#f8fafc"/>
+  <text x="24" y="30" class="h">Save the build result and rebuild without simplifying next time</text>
+  <text x="24" y="92" class="t" font-weight="600">First run</text>
+  <text x="24" y="208" class="t" font-weight="600">Next runs</text>
+  <rect x="110" y="64" width="98" height="46" rx="6" fill="#e5e7eb" stroke="#374151"/>
+  <text x="159" y="92" class="s" text-anchor="middle" fill="#111827">model</text>
+  <rect x="218" y="64" width="98" height="46" rx="6" fill="#fde68a" stroke="#374151"/>
+  <text x="267" y="92" class="s m" text-anchor="middle" fill="#111827">buildLodAsync</text>
+  <rect x="326" y="64" width="98" height="46" rx="6" fill="#bbf7d0" stroke="#374151"/>
+  <text x="375" y="92" class="s" text-anchor="middle" fill="#111827">result</text>
+  <rect x="434" y="64" width="98" height="46" rx="6" fill="#fde68a" stroke="#374151"/>
+  <text x="483" y="92" class="s m" text-anchor="middle" fill="#111827">exportLod</text>
+  <rect x="542" y="64" width="98" height="46" rx="6" fill="#bfdbfe" stroke="#374151"/>
+  <text x="591" y="92" class="s m" text-anchor="middle" fill="#111827">ArrayBuffer</text>
+  <rect x="650" y="64" width="98" height="46" rx="6" fill="#bfdbfe" stroke="#374151"/>
+  <text x="699" y="92" class="s" text-anchor="middle" fill="#111827">IndexedDB, etc.</text>
+  <line x1="208" y1="87" x2="216" y2="87" class="arr"/>
+  <line x1="316" y1="87" x2="324" y2="87" class="arr"/>
+  <line x1="424" y1="87" x2="432" y2="87" class="arr"/>
+  <line x1="532" y1="87" x2="540" y2="87" class="arr"/>
+  <line x1="640" y1="87" x2="648" y2="87" class="arr"/>
+  <text x="267" y="128" class="s" text-anchor="middle">simplified in workers</text>
+  <rect x="110" y="180" width="98" height="46" rx="6" fill="#e5e7eb" stroke="#374151"/>
+  <text x="159" y="208" class="s" text-anchor="middle" fill="#111827">model</text>
+  <rect x="326" y="180" width="98" height="46" rx="6" fill="#fde68a" stroke="#374151"/>
+  <text x="375" y="208" class="s m" text-anchor="middle" fill="#111827">importLod</text>
+  <rect x="434" y="180" width="98" height="46" rx="6" fill="#bbf7d0" stroke="#374151"/>
+  <text x="483" y="208" class="s" text-anchor="middle" fill="#111827">result</text>
+  <line x1="208" y1="203" x2="324" y2="203" class="arr"/>
+  <line x1="424" y1="203" x2="432" y2="203" class="arr"/>
+  <path d="M699,112 L699,146 L375,146 L375,177" class="arr"/>
+  <text x="522" y="140" class="s" text-anchor="middle">saved data</text>
+  <text x="375" y="244" class="s" text-anchor="middle">no simplification</text>
+  <text x="24" y="276" class="s">Saved data holds only what the build generated; load the model as usual (HLOD: buildHlod / exportHlod / importHlod).</text>
+</svg>

@@ -5,6 +5,10 @@
 簡略化や HLOD の構築は、読み込むたびに数百 ms〜数秒かかります。一度ビルドした結果を保存しておけば、
 次からは **簡略化せずに** 作り直せます（Worker での簡略化も meshoptimizer の簡略化器の初期化も不要）。
 
+![初回はビルドして保存し、次からは保存データから作り直す流れ](/images/save-load.svg)
+
+_2 回目からは Worker での簡略化が要らない_
+
 ```ts
 import { buildLodAsync, exportLod, importLod } from 'three-auto-lod';
 

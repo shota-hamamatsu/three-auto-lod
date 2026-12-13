@@ -90,6 +90,10 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // 3 種
 | `InstancedMesh` | `InstancedLod` | レベルごとの `InstancedMesh`（そのレベルを表示中のインスタンスだけを持つ）         | インスタンスごとにディザ |
 | `BatchedMesh`   | `BatchedLod`   | 1 つの新しい `BatchedMesh`。インスタンスのジオメトリ ID をレベルのものに切り替える | なし（即時に切り替え）   |
 
+![InstancedMesh のグリッドを、インスタンスごとのレベルで色分けした画面](/images/instanced-lod.jpg)
+
+_12x12 の `InstancedMesh` のグリッドをレベルで色分け（L0 緑 → L1 黄 → L2 橙 → L3 赤）。同じ `InstancedMesh` のインスタンスが、距離に応じて別々のレベルで描かれる（サンプルは簡略化の誤差がとても小さいので pixelError を 0.01 にしている）_
+
 ### `InstancedLod`
 
 - 元の `InstancedMesh` は `lod.source` に残ります（描画はしない）。インスタンスの行列・色は `source` が持ち、
@@ -166,3 +170,7 @@ const { root } = buildLod(object);
 
 meshoptimizer の誤差は **幾何的な誤差** なので、シェーディングの変化（面の角張り）は過小評価されがちです。
 まずは 1〜2 px から調整してください。仕組みは [画面上の誤差と切り替え距離](/ja/logic/screen-space-error) を参照。
+
+![同じ視点で pixelError を変えた 3 枚の画面](/images/pixel-error.jpg)
+
+_同じ視点で pixelError を変えたもの（左から 0.01 / 0.04 / 0.25、色はレベル: L0 緑 → L4 紫）。小さいほど細かいレベルが遠くまで使われる。このサンプルは簡略化の誤差がとても小さいので、極端に小さな値にしている_

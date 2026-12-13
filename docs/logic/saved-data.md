@@ -13,6 +13,10 @@ rejected with an error that says to build again. Version 3 added the compression
 dropped HLOD node fields kept only for older readers and moved the list of arrays out of the JSON (a third of
 the header, parsed in one task when the data is opened). Data of 0.1.0 – 0.3.x (versions 2 and 3) is not read.
 
+![Byte layout of the saved data](/images/saved-container.en.svg)
+
+_The JSON header refers to arrays by their position in the table, which holds the type, codec and size of each array_
+
 ## Compression
 
 Each array is stored with one of the [meshoptimizer](https://github.com/zeux/meshoptimizer) codecs
@@ -45,6 +49,10 @@ The positions of a proxy are rounded to multiples of a step `s` and stored as Ui
 - The grid does not depend on the proxy (multiples of `s` from 0, not from the proxy's bounds), so a
   position that two proxies with the same step share, such as a [locked border](/logic/hlod), stays
   equal in both. Between proxies with different steps, the gap is below the step of the coarser one.
+
+![Rounding the vertices of two proxies to a grid from 0](/images/quantize-grid.en.svg)
+
+_Two proxies with the same step. The vertex they share rounds to the same grid point in both_
 
 Other options considered:
 
