@@ -45,5 +45,9 @@ paths:
     元のジオメトリを同じ順で先に足して ID を揃え、インスタンスは `_instanceInfo` を辿って addInstance、削除済みは
     追加後に deleteInstance。`_instanceInfo` / `_geometryInfo` は private だが r170 / r187 にある。
   - レベルが変わったものだけ `setGeometryIdAt`。`owners` 表で元の ID で足したインスタンスにも対応。フェードしない。
+  - レイキャストは `mesh.raycast`（own）で各インスタンスを元のジオメトリ ID に一時的に戻して `BatchedMesh.prototype.raycast`
+    を呼び、戻す（AutoLod / InstancedLod と同じく元の形状に当てる）。`copy` で差し替えた `mesh` にも付け直す。
   - `copy` は `super.copy(source, false)` で `mesh` を clone して差し替える（再帰 copy だとコンストラクタの空の
-    `BatchedMesh` と並んで子が 2 つになり、`mesh` が空のほうを指す）。
+    `BatchedMesh` と並んで子が 2 つになり、`mesh` が空のほうを指す）。`mesh` の複製は `BatchedMesh.clone()` を使わず
+    `cloneBatchedMesh`（サイズ付きで構築して `copy`、テクスチャは `Source` ごと複製）。`clone()` はサイズなしで構築し、
+    `copy` は r170 で空き ID・次の空き範囲・色を落とし、r187 でもテクスチャの image を元と共有する（行列・色が連動する）。

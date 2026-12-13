@@ -119,6 +119,8 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // 3 種
 - `lod.getLevelAt(instanceId)`、`lod.geometries[geometryId]`（各レベルのジオメトリ ID と誤差）。
 - 切り替えは即時です（`BatchedMesh` にはインスタンスごとの値を渡す手段がないため、フェードしません）。
 - `lod.clone()` は `BatchedMesh`（インスタンスと現在のレベル）とレベルの情報を複製します。
+- `lod.mesh` のレイキャストは、表示中のレベルにかかわらず各インスタンスの元のジオメトリに対して行い、`batchId` は
+  インスタンスの ID です。
 
 ## 統計（`BuildLodStats`）
 

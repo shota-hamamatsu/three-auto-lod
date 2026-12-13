@@ -11,11 +11,13 @@ import {
   MeshDepthMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
+  Raycaster,
   Quaternion,
   Scene,
   SphereGeometry,
   TorusKnotGeometry,
   Vector3,
+  type Intersection,
   type Object3D,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -208,6 +210,19 @@ describe('BatchedLod', () => {
     expect(copy.mesh).not.toBe(lod.mesh);
     expect(copy.mesh.customDepthMaterial).toBe(lod.mesh.customDepthMaterial);
     expect(copy.mesh.instanceCount).toBe(lod.mesh.instanceCount);
+    const color = new Color();
+    copy.mesh.getColorAt(4, color);
+    expect(color.r).toBeCloseTo(0.8);
+    copy.mesh.setColorAt(4, new Color(0, 0, 1));
+    lod.mesh.getColorAt(4, color);
+    expect(color.r).toBeCloseTo(0.8);
+    copy.mesh.setMatrixAt(4, new Matrix4());
+    const matrix = new Matrix4();
+    lod.mesh.getMatrixAt(4, matrix);
+    expect(matrix.elements[12]).toBe(40);
+    // The deleted instance id is free in the copy too.
+    expect(copy.mesh.addInstance(0)).toBe(2);
+    expect(copy.mesh.instanceCount).toBe(lod.mesh.instanceCount + 1);
     expect(copy.geometries).toEqual(lod.geometries);
     expect(copy.geometries[0]).not.toBe(lod.geometries[0]);
     expect(copy.hysteresis).toBe(0.3);
@@ -217,6 +232,29 @@ describe('BatchedLod', () => {
     copy.update(createCamera(-200));
     expect([0, 1, 3, 4].map((i) => copy.getLevelAt(i))).toEqual([2, 2, 2, 2]);
     expect([0, 1, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([0, 0, 1, 2]);
+  });
+
+  it('raycasts the original geometry of each instance, whatever level it shows', () => {
+    const { lod } = build();
+    lod.update(createCamera(-200));
+    expect(lod.getLevelAt(4)).toBe(2);
+    const ids = [0, 1, 3, 4, 5].map((i) => lod.mesh.getGeometryIdAt(i));
+    // Down the z axis onto the sphere at x = 40 (radius 1, front at z = 1).
+    const raycaster = new Raycaster(new Vector3(40, 0, 5), new Vector3(0, 0, -1));
+    const cast = (object: Object3D): Intersection[] => {
+      object.updateMatrixWorld(true);
+      return raycaster.intersectObject(object, true);
+    };
+
+    for (const object of [lod, lod.mesh, lod.clone()]) {
+      const hits = cast(object);
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits[0]!.distance).toBeCloseTo(4, 2);
+      expect(hits[0]!.batchId).toBe(4);
+      expect(hits.every((h) => h.object.parent === object || h.object === object)).toBe(true);
+    }
+    // The levels shown are restored.
+    expect([0, 1, 3, 4, 5].map((i) => lod.mesh.getGeometryIdAt(i))).toEqual(ids);
   });
 
   it('disposes its batched mesh and fires dispose', () => {

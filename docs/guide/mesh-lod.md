@@ -121,6 +121,8 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // sets 
 - `lod.getLevelAt(instanceId)`, `lod.geometries[geometryId]` (geometry ids and errors of the levels).
 - Switches are instant (a `BatchedMesh` has no way to pass a per-instance fade value).
 - `lod.clone()` copies the batched mesh (instances and their current levels) and the levels.
+- Raycasting `lod.mesh` tests the original geometry of each instance whatever level it shows; `batchId`
+  is the instance id.
 
 ## Statistics (`BuildLodStats`)
 

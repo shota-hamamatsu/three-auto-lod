@@ -5,6 +5,7 @@ import {
   MeshBasicMaterial,
   MeshDepthMaterial,
   MeshStandardMaterial,
+  OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
   SphereGeometry,
@@ -339,6 +340,27 @@ describe('Hlod.update', () => {
     expect(hlod.selection.culledNodes).toBe(0);
     expect(hlod.selection.depths[0]?.proxies).toBe(1);
     expect(proxyOf(hlod.root)!.visible).toBe(true);
+  });
+
+  it('divides the camera distance by camera.zoom (orthographic cameras)', async () => {
+    const { hlod } = await build();
+    hlod.frustumCulling = false;
+    const ortho = new OrthographicCamera(-100, 100, 100, -100, 0.1, 1e5);
+    ortho.position.set(135, 5000, 35);
+    ortho.lookAt(135, 0, 35);
+    ortho.updateMatrixWorld();
+    const selectAt = (zoom: number): { root: number; originals: number } => {
+      ortho.zoom = zoom;
+      ortho.updateProjectionMatrix();
+      hlod.update(ortho, 800, 0);
+      return {
+        root: hlod.selection.depths[0]?.proxies ?? 0,
+        originals: hlod.selection.originals,
+      };
+    };
+    expect(selectAt(1)).toEqual({ root: 1, originals: 0 });
+    expect(selectAt(1e4)).toEqual({ root: 0, originals: 64 });
+    expect(selectAt(1)).toEqual({ root: 1, originals: 0 });
   });
 
   it('shows all originals when disabled', async () => {

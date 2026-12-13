@@ -134,8 +134,12 @@ describe('Hlod cross-fade', () => {
     ).toBe(true);
     camera.fov = 50;
     camera.updateProjectionMatrix();
-    // Another viewport height, or another camera with the same matrices.
     hlod.update(camera, 800, 0);
+    // The zoom, even before updateProjectionMatrix().
+    expect(reselects(() => (camera.zoom = 2))).toBe(true);
+    camera.zoom = 1;
+    hlod.update(camera, 800, 0);
+    // Another viewport height, or another camera with the same matrices.
     hlod.selection.originals = -1;
     hlod.update(camera, 600, 0);
     expect(hlod.selection.originals).not.toBe(-1);

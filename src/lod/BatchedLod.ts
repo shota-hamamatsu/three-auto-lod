@@ -5,9 +5,10 @@ import {
   Color,
   Matrix4,
   Object3D,
+  Source,
   Vector3,
 } from 'three';
-import type { Camera } from 'three';
+import type { Camera, DataTexture, Intersection, Raycaster } from 'three';
 import {
   DEFAULT_HYSTERESIS,
   defaultDistance,
@@ -25,7 +26,16 @@ interface BatchedInternals {
   _instanceInfo: { active: boolean; visible: boolean; geometryIndex: number }[];
   _geometryInfo: { active?: boolean }[];
   _geometryCount: number;
-  _colorsTexture: unknown;
+  _matricesTexture: DataTexture | null;
+  _indirectTexture: DataTexture | null;
+  _colorsTexture: DataTexture | null;
+  _availableInstanceIds: number[];
+  _availableGeometryIds: number[];
+  _nextIndexStart: number;
+  _nextVertexStart: number;
+  _maxInstanceCount: number;
+  _maxVertexCount: number;
+  _maxIndexCount: number;
 }
 
 function internals(mesh: BatchedMesh): BatchedInternals {
@@ -56,7 +66,8 @@ const _color = new Color();
  * Instance ids, matrices, colors and visibility are those of the original; use `mesh` like
  * the original `BatchedMesh` (instances may be added, moved and removed; an instance's
  * geometry can be set with either the original geometry id or a level's id).
- * Level switches are instant (no cross-fade).
+ * Level switches are instant (no cross-fade). Raycasting `mesh` tests the original geometry of
+ * every instance (`batchId` is the instance id), whatever level it shows.
  *
  * Like `THREE.LOD`, renderers call {@link update} while rendering (`autoUpdate`).
  */
@@ -96,6 +107,7 @@ export class BatchedLod extends Object3D {
     this.hysteresis = hysteresis;
     this.name = mesh.name;
     this.indexOwners();
+    this.raycastOriginals(mesh);
     this.add(mesh);
   }
 
@@ -106,11 +118,12 @@ export class BatchedLod extends Object3D {
   override copy(source: this, recursive = true): this {
     // Not recursive: `Object3D.copy` would add a plain clone of `source.mesh` next to `this.mesh`.
     super.copy(source, false);
-    const mesh = source.mesh.clone();
+    const mesh = cloneBatchedMesh(source.mesh);
     copyShadowMaterials(source.mesh, mesh);
     this.remove(this.mesh);
     this.mesh.dispose();
     (this as { mesh: BatchedMesh }).mesh = mesh;
+    this.raycastOriginals(mesh);
     this.add(mesh);
     this.geometries.length = 0;
     for (const g of source.geometries) {
@@ -174,6 +187,31 @@ export class BatchedLod extends Object3D {
     }
   }
 
+  /**
+   * Makes `mesh` raycast the original geometry of every instance (like `AutoLod` and
+   * `InstancedLod`), whatever level it shows: the levels are switched back for the raycast.
+   */
+  private raycastOriginals(mesh: BatchedMesh): void {
+    mesh.raycast = (raycaster: Raycaster, intersects: Intersection[]): void => {
+      const info = internals(mesh)._instanceInfo;
+      const shown: [number, number][] = [];
+      for (let id = 0; id < info.length; id++) {
+        const instance = info[id];
+        const owner = instance && this.owners[instance.geometryIndex];
+        if (!instance || !owner || owner.level === 0) continue;
+        shown.push([id, instance.geometryIndex]);
+        instance.geometryIndex = (this.geometries[owner.base] as BatchedLodGeometry).ids[0] ?? 0;
+      }
+      try {
+        BatchedMesh.prototype.raycast.call(mesh, raycaster, intersects);
+      } finally {
+        for (const [id, geometryIndex] of shown) {
+          (info[id] as { geometryIndex: number }).geometryIndex = geometryIndex;
+        }
+      }
+    };
+  }
+
   private indexOwners(): void {
     this.owners.length = 0;
     this.geometries.forEach((g, base) => {
@@ -186,6 +224,45 @@ export class BatchedLod extends Object3D {
     this.mesh.dispose();
     this.dispatchEvent({ type: 'dispose' } as never);
   }
+}
+
+/**
+ * A copy of `source` with its own buffers. Not `source.clone()`: it constructs the mesh without
+ * its sizes, three r170's `BatchedMesh.copy` leaves out the free ids, the next free ranges and
+ * the instance colors, and its texture copies share their image (`Source`) with the original
+ * (r170 – r187), so changing the matrices or colors of one would change the other.
+ */
+function cloneBatchedMesh(source: BatchedMesh): BatchedMesh {
+  const from = internals(source);
+  const mesh = new BatchedMesh(
+    from._maxInstanceCount,
+    from._maxVertexCount,
+    from._maxIndexCount,
+    source.material,
+  ).copy(source);
+  const to = internals(mesh);
+  to._availableInstanceIds = [...from._availableInstanceIds];
+  to._availableGeometryIds = [...from._availableGeometryIds];
+  to._nextIndexStart = from._nextIndexStart;
+  to._nextVertexStart = from._nextVertexStart;
+  to._matricesTexture = copyDataTexture(from._matricesTexture);
+  to._indirectTexture = copyDataTexture(from._indirectTexture);
+  to._colorsTexture = copyDataTexture(from._colorsTexture);
+  return mesh;
+}
+
+/** A copy of `texture` with its own image data. */
+function copyDataTexture(texture: DataTexture | null): DataTexture | null {
+  if (!texture) return null;
+  const image = texture.image as {
+    data: Float32Array | Uint32Array;
+    width: number;
+    height: number;
+  };
+  const copy = texture.clone();
+  copy.source = new Source({ ...image, data: image.data.slice() });
+  copy.needsUpdate = true;
+  return copy;
 }
 
 /** Type guard for {@link BatchedLod}. */
