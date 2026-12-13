@@ -83,4 +83,26 @@ describe('container', () => {
     const reader = await ContainerReader.open<{ ref: number }>(corrupt, 'a');
     expect(() => reader.get(reader.body.ref)).toThrow('cannot be decoded');
   });
+
+  it('rejects data that is too short or cut off', async () => {
+    const writer = new ContainerWriter();
+    const ref = writer.add(new Float32Array(400).fill(1.5));
+    const data = await writer.finish('a', { ref });
+    await expect(ContainerReader.open(new ArrayBuffer(8), 'a')).rejects.toThrow('too short');
+    // Cut in the JSON header (16-byte prefix, one 12-byte table row, then JSON).
+    await expect(ContainerReader.open(data.slice(0, 32), 'a')).rejects.toThrow('truncated');
+    // Cut in the arrays.
+    await expect(ContainerReader.open(data.slice(0, data.byteLength - 8), 'a')).rejects.toThrow(
+      'truncated',
+    );
+  });
+
+  it('refuses to write array types it cannot read back', async () => {
+    const write = async (): Promise<void> => {
+      const writer = new ContainerWriter();
+      writer.add(new BigInt64Array(4) as unknown as Float32Array);
+      await writer.finish('a', {});
+    };
+    await expect(write()).rejects.toThrow('Cannot export BigInt64Array');
+  });
 });

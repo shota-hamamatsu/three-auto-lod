@@ -103,6 +103,42 @@ describe('prepareArrays', () => {
       Array.from(geometry.getAttribute('position').array),
     );
   });
+
+  it('adds normals and colors to the error metric with their weights, unless 0', () => {
+    const geometry = new BoxGeometry(1, 1, 1, 2, 2, 2);
+    const vertexCount = geometry.getAttribute('position').count;
+    geometry.setAttribute(
+      'color',
+      new BufferAttribute(
+        Float32Array.from({ length: vertexCount * 3 }, (_, i) => i / 100),
+        3,
+      ),
+    );
+    const { raw: rawGeometry } = toRawGeometry(geometry);
+
+    const both = prepareArrays(rawGeometry, { normalWeight: 2, colorWeight: 3 });
+    expect(both.attributeStride).toBe(6);
+    expect(both.attributeWeights).toEqual([2, 2, 2, 3, 3, 3]);
+    const normals = geometry.getAttribute('normal').array;
+    const colors = geometry.getAttribute('color').array;
+    for (const v of [0, 7, vertexCount - 1]) {
+      const at = both.attributes.subarray(v * 6, v * 6 + 6);
+      expect(Array.from(at)).toEqual([
+        ...Array.from(normals.subarray(v * 3, v * 3 + 3)),
+        ...Array.from(Float32Array.from(colors.subarray(v * 3, v * 3 + 3))),
+      ]);
+    }
+
+    const defaults = prepareArrays(rawGeometry);
+    expect(defaults.attributeWeights).toEqual([0.5, 0.5, 0.5, 1, 1, 1]);
+    const colorOnly = prepareArrays(rawGeometry, { normalWeight: 0 });
+    expect(colorOnly.attributeStride).toBe(3);
+    expect(colorOnly.attributes).toEqual(Float32Array.from(colors));
+    const none = prepareArrays(rawGeometry, { normalWeight: 0, colorWeight: 0 });
+    expect(none.attributeStride).toBe(0);
+    expect(none.attributes).toHaveLength(0);
+    expect(none.attributeWeights).toEqual([]);
+  });
 });
 
 describe('toRawGeometry', () => {
