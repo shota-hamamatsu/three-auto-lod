@@ -175,8 +175,8 @@ export class Hlod extends Object3D {
   /** Every mesh managed by this HLOD (originals and proxy variants). */
   private readonly meshes: Mesh[] = [];
   private readonly fader = new FadeController();
-  /** View of the last update (see `sameView`); NaN never compares equal. */
-  private readonly lastView = new Float64Array(52).fill(NaN);
+  /** View of the last update (see `sameView`: 3 matrices and 5 values); NaN never compares equal. */
+  private readonly lastView = new Float64Array(3 * 16 + 5).fill(NaN);
   private lastCamera: Camera | null = null;
 
   /**
@@ -220,7 +220,7 @@ export class Hlod extends Object3D {
    *   `fadeClock.now()` (`performance.now() / 1000`). The first call switches instantly.
    */
   update(
-    camera: Camera & { fov?: number },
+    camera: Camera & { fov?: number; zoom?: number },
     viewportHeight: number,
     time: number = fadeClock.now(),
   ): void {
@@ -267,7 +267,7 @@ export class Hlod extends Object3D {
    * Whether the view (camera, viewport, HLOD transform and settings) equals the one of the
    * previous call; remembers the current one.
    */
-  private sameView(camera: Camera, viewportHeight: number): boolean {
+  private sameView(camera: Camera & { zoom?: number }, viewportHeight: number): boolean {
     this.updateWorldMatrix(true, false);
     camera.updateWorldMatrix(true, false);
     const view = this.lastView;
@@ -284,6 +284,8 @@ export class Hlod extends Object3D {
       for (const e of m.elements) check(e);
     }
     check(viewportHeight);
+    // The projection matrix follows the zoom only after `updateProjectionMatrix()`.
+    check(camera.zoom ?? 1);
     check(this.pixelError);
     check(this.enabled ? 1 : 0);
     check(this.frustumCulling ? 1 : 0);
@@ -292,7 +294,7 @@ export class Hlod extends Object3D {
   }
 
   private select(
-    camera: Camera & { fov?: number },
+    camera: Camera & { fov?: number; zoom?: number },
     viewportHeight: number,
     selected: Set<Mesh>,
   ): void {
@@ -310,6 +312,7 @@ export class Hlod extends Object3D {
       pixelError: this.pixelError,
     });
     const worldScale = this.matrixWorld.getMaxScaleOnAxis();
+    const zoom = camera.zoom ?? 1;
 
     const visit = (node: HlodNode): void => {
       _sphere.copy(node.sphere).applyMatrix4(this.matrixWorld);
@@ -317,7 +320,8 @@ export class Hlod extends Object3D {
         selection.culledNodes++;
         return;
       }
-      const distance = Math.max(_sphere.distanceToPoint(_cameraPosition), 0);
+      // Divided by the zoom like THREE.LOD (orthographic cameras zoom instead of moving).
+      const distance = Math.max(_sphere.distanceToPoint(_cameraPosition), 0) / zoom;
       // Prefer the variants with fewer draw calls; they may need more distance (lost
       // texture detail).
       const proxy = node.proxies.find((p) => p.error * worldScale * k <= distance);

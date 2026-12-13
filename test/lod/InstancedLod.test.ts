@@ -100,6 +100,15 @@ describe('InstancedLod', () => {
     expect(levelCounts(lod).reduce((a, b) => a + b, 0)).toBe(5);
   });
 
+  it('divides the camera distance by camera.zoom', () => {
+    const { lod } = build();
+    const camera = createCamera(0);
+    // Distances 5, 11, 21, 30, 40 become 10, 22, 42, 60, 80.
+    camera.zoom = 0.5;
+    lod.update(camera, 0);
+    expect([0, 1, 2, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([0, 1, 2, 2, 2]);
+  });
+
   it('ignores updates from the shadow pass of WebGPURenderer', () => {
     const { root, lod } = build();
     const scene = new Scene().add(root);

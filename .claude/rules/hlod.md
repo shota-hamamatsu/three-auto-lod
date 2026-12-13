@@ -64,7 +64,9 @@ paths:
 
 - 選択を省いたフレームも `fader.idle(time)` で時計だけ進める（`FadeController`）。
 - proxy（3 種）の `raycast` は no-op。元メッシュだけ当てる（非表示でも Raycaster は当てる）。
-- 選択の省略（`sameView`）: 選択に効く状態を足したら比較にも足す。
+- 距離は `camera.zoom` で割る（`THREE.LOD` と同じ）。
+- 選択の省略（`sameView`）: 選択に効く状態を足したら比較にも足す（`lastView` の長さも）。zoom は
+  `updateProjectionMatrix()` 前でも効くので値そのものを比べる。
 - `originalsGroup` / `proxiesGroup` は `StaticGroup`: 自分のワールド行列が前回と同じで子の追加もなければ子を更新しない
   （`force` も無視）。元メッシュ・proxy は `matrixAutoUpdate` off なので、動かすには `updateMatrix()` が要る。
   旧挙動の計測は子ごとに `updateMatrixWorld(true)` を呼んで再現する。

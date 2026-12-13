@@ -118,6 +118,9 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // 3 種
 - レベルのジオメトリは使う頂点だけに詰めて追加するので、`BatchedMesh` の頂点バッファはレベルの分だけ大きくなります。
 - `lod.getLevelAt(instanceId)`、`lod.geometries[geometryId]`（各レベルのジオメトリ ID と誤差）。
 - 切り替えは即時です（`BatchedMesh` にはインスタンスごとの値を渡す手段がないため、フェードしません）。
+- `lod.clone()` は `BatchedMesh`（インスタンスと現在のレベル）とレベルの情報を複製します。
+- `lod.mesh` のレイキャストは、表示中のレベルにかかわらず各インスタンスの元のジオメトリに対して行い、`batchId` は
+  インスタンスの ID です。
 
 ## 統計（`BuildLodStats`）
 
@@ -143,6 +146,10 @@ const own = new AutoLod().addErrorLevel(mesh, 0).addErrorLevel(coarseMesh, 0.05)
 `updateThresholds` / `updateLodThresholds` を呼ぶまでは、fov 50°・ビューポートの高さ 1080 px・誤差 2 px・
 ワールドスケール 1 を仮定した切り替え距離になります。`InstancedLod` と `BatchedLod` も同じで、コンストラクタの
 ヒステリシスの既定値も `buildLod` と同じ 0.1 です。
+
+`THREE.LOD` の `addLevel(object, distance)` / `removeLevel(distance)` も使えます。距離で足したレベルには、上の仮定で
+切り替え距離が `distance` になる誤差が入るので、`updateThresholds` で他のレベルと同じように伸縮します。`removeLevel` は
+その誤差も取り除きます。
 
 ## 同期版（Node・テスト用）
 

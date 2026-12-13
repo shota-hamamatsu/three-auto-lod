@@ -120,6 +120,9 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // sets 
 - Levels are compacted to the vertices they use, so the batch's vertex buffer grows by the levels.
 - `lod.getLevelAt(instanceId)`, `lod.geometries[geometryId]` (geometry ids and errors of the levels).
 - Switches are instant (a `BatchedMesh` has no way to pass a per-instance fade value).
+- `lod.clone()` copies the batched mesh (instances and their current levels) and the levels.
+- Raycasting `lod.mesh` tests the original geometry of each instance whatever level it shows; `batchId`
+  is the instance id.
 
 ## Statistics (`BuildLodStats`)
 
@@ -145,6 +148,10 @@ const own = new AutoLod().addErrorLevel(mesh, 0).addErrorLevel(coarseMesh, 0.05)
 Until `updateThresholds` / `updateLodThresholds` is called, switch distances assume a 50° fov, a 1080 px high
 viewport, a 2 px error and world scale 1. The same holds for `InstancedLod` and `BatchedLod`, whose constructors
 also default the hysteresis to 0.1 like `buildLod`.
+
+`addLevel(object, distance)` / `removeLevel(distance)` of `THREE.LOD` also work. A level added by distance gets
+the error whose switch distance is `distance` under those defaults, so `updateThresholds` scales it like the
+others; `removeLevel` also removes its error.
 
 ## Synchronous version (Node, tests)
 

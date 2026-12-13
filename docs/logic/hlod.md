@@ -133,7 +133,7 @@ The texture detail lost in the baked version is treated as error (`textureDetail
 _Distant nodes stop at a parent's proxy; only near ones go down to leaves and originals_
 
 "Within tolerance" means `error × world scale × k ≤ d` for the distance d to the point of the node's bounding sphere
-closest to the camera ([Screen-space error](./screen-space-error)).
+closest to the camera, divided by the camera's `zoom` as in `THREE.LOD` ([Screen-space error](./screen-space-error)).
 Far away is 1 draw call, middle distances are proxies that keep the atlas or the textures, and up close are the originals.
 
 Selection walks the tree, so it is proportional to the node count, but it is not redone when the camera (matrix and

@@ -8,11 +8,16 @@ import {
   InterleavedBuffer,
   InterleavedBufferAttribute,
   Matrix4,
+  MeshDepthMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
+  Raycaster,
+  Quaternion,
   Scene,
   SphereGeometry,
   TorusKnotGeometry,
+  Vector3,
+  type Intersection,
   type Object3D,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -164,6 +169,115 @@ describe('BatchedLod', () => {
     expect(lod.mesh.getGeometryIdAt(4)).toBe(lod.geometries[0]!.ids[2]);
     lod.update(createCamera(-200));
     expect([0, 1, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([2, 2, 2, 2]);
+  });
+
+  it('takes the instance scale into account', () => {
+    const { lod } = build();
+    const id = lod.mesh.addInstance(0);
+    lod.mesh.setMatrixAt(
+      id,
+      new Matrix4().compose(new Vector3(40, 0, 0), new Quaternion(), new Vector3(2, 2, 2)),
+    );
+    lod.update(createCamera(0));
+    // Same distance as instance 4, but the doubled switch distances are 30 and 70.
+    expect(lod.getLevelAt(4)).toBe(2);
+    expect(lod.getLevelAt(id)).toBe(1);
+  });
+
+  it('applies hysteresis to the level being shown, like THREE.LOD', () => {
+    const { lod } = build();
+    // Instance 0 at the given distance from the camera (switch distance 15, -10 % at level 1).
+    const levelAt = (distance: number): number => {
+      lod.update(createCamera(Math.sqrt(distance ** 2 - 25)));
+      return lod.getLevelAt(0);
+    };
+    expect(levelAt(14.5)).toBe(0);
+    expect(levelAt(16)).toBe(1);
+    expect(levelAt(14.5)).toBe(1);
+    expect(levelAt(13)).toBe(0);
+  });
+
+  it('clones its batched mesh and levels into an independent LoD', () => {
+    const { lod } = build();
+    lod.update(createCamera(0));
+    lod.mesh.customDepthMaterial = new MeshDepthMaterial();
+    lod.add(new Group());
+    lod.hysteresis = 0.3;
+    const copy = lod.clone();
+
+    expect(copy.children).toHaveLength(2);
+    expect(copy.children[0]).toBe(copy.mesh);
+    expect(copy.mesh).not.toBe(lod.mesh);
+    expect(copy.mesh.customDepthMaterial).toBe(lod.mesh.customDepthMaterial);
+    expect(copy.mesh.instanceCount).toBe(lod.mesh.instanceCount);
+    const color = new Color();
+    copy.mesh.getColorAt(4, color);
+    expect(color.r).toBeCloseTo(0.8);
+    copy.mesh.setColorAt(4, new Color(0, 0, 1));
+    lod.mesh.getColorAt(4, color);
+    expect(color.r).toBeCloseTo(0.8);
+    copy.mesh.setMatrixAt(4, new Matrix4());
+    const matrix = new Matrix4();
+    lod.mesh.getMatrixAt(4, matrix);
+    expect(matrix.elements[12]).toBe(40);
+    // The deleted instance id is free in the copy too.
+    expect(copy.mesh.addInstance(0)).toBe(2);
+    expect(copy.mesh.instanceCount).toBe(lod.mesh.instanceCount + 1);
+    expect(copy.geometries).toEqual(lod.geometries);
+    expect(copy.geometries[0]).not.toBe(lod.geometries[0]);
+    expect(copy.hysteresis).toBe(0.3);
+    expect([0, 1, 3, 4].map((i) => copy.getLevelAt(i))).toEqual([0, 0, 1, 2]);
+
+    // Switching the copy leaves the original alone.
+    copy.update(createCamera(-200));
+    expect([0, 1, 3, 4].map((i) => copy.getLevelAt(i))).toEqual([2, 2, 2, 2]);
+    expect([0, 1, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([0, 0, 1, 2]);
+  });
+
+  it('raycasts the original geometry of each instance, whatever level it shows', () => {
+    const { lod } = build();
+    lod.update(createCamera(-200));
+    expect(lod.getLevelAt(4)).toBe(2);
+    const ids = [0, 1, 3, 4, 5].map((i) => lod.mesh.getGeometryIdAt(i));
+    // Down the z axis onto the sphere at x = 40 (radius 1, front at z = 1).
+    const raycaster = new Raycaster(new Vector3(40, 0, 5), new Vector3(0, 0, -1));
+    const cast = (object: Object3D): Intersection[] => {
+      object.updateMatrixWorld(true);
+      return raycaster.intersectObject(object, true);
+    };
+
+    for (const object of [lod, lod.mesh, lod.clone()]) {
+      const hits = cast(object);
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits[0]!.distance).toBeCloseTo(4, 2);
+      expect(hits[0]!.batchId).toBe(4);
+      expect(hits.every((h) => h.object.parent === object || h.object === object)).toBe(true);
+    }
+    // The levels shown are restored.
+    expect([0, 1, 3, 4, 5].map((i) => lod.mesh.getGeometryIdAt(i))).toEqual(ids);
+  });
+
+  it('disposes its batched mesh and fires dispose', () => {
+    const { lod } = build();
+    let meshDisposed = 0;
+    let disposed = 0;
+    const dispose = lod.mesh.dispose.bind(lod.mesh);
+    lod.mesh.dispose = () => {
+      meshDisposed++;
+      return dispose();
+    };
+    lod.addEventListener('dispose' as never, () => disposed++);
+    lod.dispose();
+    expect([meshDisposed, disposed]).toEqual([1, 1]);
+  });
+
+  it('divides the camera distance by camera.zoom', () => {
+    const { lod } = build();
+    const camera = createCamera(0);
+    // Distances 5, 11, 30, 40 become 10, 22, 60, 80.
+    camera.zoom = 0.5;
+    lod.update(camera);
+    expect([0, 1, 3, 4].map((i) => lod.getLevelAt(i))).toEqual([0, 1, 2, 2]);
   });
 
   it('ignores updates from the shadow pass of WebGPURenderer', () => {
