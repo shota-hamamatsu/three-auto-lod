@@ -6,6 +6,10 @@ Simplifying and building an HLOD take hundreds of milliseconds to seconds on eve
 result of a build once, and rebuild from it next time **without simplifying** (no simplification in workers, no
 meshoptimizer simplifier initialization).
 
+![Build and save on the first run, and rebuild from the saved data next time](/images/save-load.en.svg)
+
+_From the second run on, no simplification in workers is needed_
+
 ```ts
 import { buildLodAsync, exportLod, importLod } from 'three-auto-lod';
 

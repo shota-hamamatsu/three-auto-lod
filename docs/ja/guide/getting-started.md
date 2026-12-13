@@ -29,6 +29,10 @@ npm install three-auto-lod three
 メッシュ LoD は三角形数を減らしますが draw call は減りません。HLOD は遠くの領域をまとめて 1 つの
 メッシュにするので、draw call も減ります。
 
+![メッシュ LoD はメッシュごとに粗くし、HLOD は遠くの領域をまとめる](/images/lod-vs-hlod.svg)
+
+_HLOD は遠くの多数のメッシュを 1 つの proxy にまとめる_
+
 ## 最小の例
 
 ```ts

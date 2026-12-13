@@ -5,6 +5,10 @@
 Builds a binary tree by **median splits along the longest axis** of the bounding box of the mesh centers. A leaf
 holds at most `maxMeshesPerLeaf` (default 16) meshes.
 
+![Regions split at the median of the longest axis of mesh centers, and the binary tree](/images/hlod-split.en.svg)
+
+_Each split halves the number of meshes, so the tree is nearly balanced_
+
 The originals are clones (sharing geometries and materials) placed with matrices relative to the HLOD root, so the input is not modified.
 
 ## Building proxies
@@ -69,6 +73,10 @@ lets the border vertices move in different directions and leaves gaps. `lockNode
 Nodes that contain all of those leaves (the root, for example) do not lock them, so coarse distant proxies are not
 tied to the borders. Positions must match exactly, so the borders of independent objects that are apart are not locked.
 
+![A gap at the border without locking, and none with locking](/images/hlod-borders.en.svg)
+
+_The locked vertex stays at the same position in both proxies, so no gap opens_
+
 ## Baking into vertex colors
 
 If a proxy still has a group (draw call) per material, draw calls do not go down. So simple materials (opaque,
@@ -103,6 +111,10 @@ They are `HlodNode.proxies` (`{ kind, mesh, error }`), in this order (fewest dra
 Groups are ordered by kind of material (bakeable untextured → textures in the atlas → other textures →
 unbakeable), so the same buffer can be drawn with any of the three group layouts. Nodes with no textured bakeable
 material have no `baked` proxy, and nodes with no texture in the atlas have no `atlas` proxy.
+
+![The same nodes drawn with the originals and the three kinds of proxies](/images/proxy-kinds.jpg)
+
+_Nodes at depth 4 of the generated city (top left: originals, top right: `baked`, bottom left: `atlas`, bottom right: `textured`). Windows become the average color in `baked` and stay in `atlas` and `textured`_
 
 ### Texture atlas
 
@@ -144,6 +156,10 @@ The texture detail lost in the baked version is treated as error (`textureDetail
 ![Walking the HLOD tree from the root and stopping at the coarsest representation that is good enough](/images/hlod-selection.en.svg)
 
 _Distant nodes stop at a parent's proxy; only near ones go down to leaves and originals_
+
+![The HLOD viewer merging into proxies of shallower nodes as the camera moves away](/images/hlod-zoom.gif)
+
+_Colored by the depth of the selected nodes (originals in white). As the camera moves away, shallower (larger) nodes' proxies take over_
 
 "Within tolerance" means `error × world scale × k ≤ d` for the distance d to the point of the node's bounding sphere
 closest to the camera, divided by the camera's `zoom` as in `THREE.LOD` ([Screen-space error](./screen-space-error)).

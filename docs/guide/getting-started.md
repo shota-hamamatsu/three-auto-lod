@@ -29,6 +29,10 @@ npm install three-auto-lod three
 Mesh LoD reduces triangles but not draw calls. HLOD merges distant regions into single meshes, so it
 reduces draw calls too.
 
+![Mesh LoD coarsens each mesh; HLOD merges distant regions](/images/lod-vs-hlod.en.svg)
+
+_HLOD merges many distant meshes into one proxy_
+
 ## Minimal example
 
 ```ts

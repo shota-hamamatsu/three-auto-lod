@@ -5,3 +5,4 @@ package-lock.json
 dist-examples/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+.claude/worktrees/

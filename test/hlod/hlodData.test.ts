@@ -273,6 +273,15 @@ describe('exportHlod / importHlod', () => {
     const changed = createCity();
     (changed.children[3] as Mesh).geometry = new SphereGeometry(1, 23, 12);
     await expect(importHlod(changed, data)).rejects.toThrow('mesh #3');
+    // Same meshes and triangles, but one material where the data refers to several.
+    const oneMaterial = createCity();
+    const material = new MeshBasicMaterial();
+    oneMaterial.traverse((object) => {
+      if (object instanceof Mesh) object.material = material;
+    });
+    await expect(importHlod(oneMaterial, data)).rejects.toThrow(
+      'does not match the materials of this model',
+    );
   });
 
   it('exports only an Hlod made by buildHlod or importHlod, with its original meshes', async () => {

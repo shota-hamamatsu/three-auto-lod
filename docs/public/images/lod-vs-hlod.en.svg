@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 290" width="760" height="290" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <style>
+      .t { font-size: 13px; fill: #111827; }
+      .s { font-size: 12px; fill: #4b5563; }
+      .h { font-size: 15px; font-weight: 600; fill: #111827; }
+      .m { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+      .arr { stroke: #374151; stroke-width: 1.3; fill: none; marker-end: url(#a); }
+      .dim { stroke: #374151; stroke-width: 1.2; marker-start: url(#a); marker-end: url(#a); }
+    </style>
+  </defs>
+  <rect width="760" height="290" rx="12" fill="#f8fafc"/>
+  <text x="24" y="30" class="h">Mesh LoD and HLOD</text>
+  <rect x="24" y="48" width="350" height="226" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="40" y="72" class="t" font-weight="600">Mesh LoD (buildLodAsync)</text>
+  <path d="M58,150 L42,139 L42,161 z" fill="#374151"/>
+  <polygon points="110,116 117.6,116.9 124.8,119.4 131.2,123.4 136.6,128.8 140.6,135.2 143.1,142.4 144,150 143.1,157.6 140.6,164.8 136.6,171.2 131.2,176.6 124.8,180.6 117.6,183.1 110,184 102.4,183.1 95.2,180.6 88.8,176.6 83.4,171.2 79.4,164.8 76.9,157.6 76,150 76.9,142.4 79.4,135.2 83.4,128.8 88.8,123.4 95.2,119.4 102.4,116.9" fill="#3cb44b" stroke="#374151"/>
+  <text x="110" y="204" class="s" text-anchor="middle">L0</text>
+  <polygon points="210,124 223,127.5 232.5,137 236,150 232.5,163 223,172.5 210,176 197,172.5 187.5,163 184,150 187.5,137 197,127.5" fill="#ffe119" stroke="#374151"/>
+  <text x="210" y="204" class="s" text-anchor="middle">L1</text>
+  <polygon points="300,130 317.3,140 317.3,160 300,170 282.7,160 282.7,140" fill="#f58231" stroke="#374151"/>
+  <text x="300" y="204" class="s" text-anchor="middle">L2</text>
+  <line x1="70" y1="218" x2="350" y2="218" class="arr"/>
+  <text x="350" y="234" class="s" text-anchor="end">far</text>
+  <text x="40" y="256" class="s">Each mesh gets coarser. Draw calls stay the same.</text>
+  <rect x="386" y="48" width="350" height="226" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="402" y="72" class="t" font-weight="600">HLOD (buildHlod)</text>
+  <path d="M420,150 L404,139 L404,161 z" fill="#374151"/>
+  <rect x="450" y="128" width="18" height="10" fill="#3cb44b" stroke="#374151"/>
+  <rect x="450" y="144" width="18" height="20" fill="#3cb44b" stroke="#374151"/>
+  <rect x="450" y="175" width="18" height="15" fill="#3cb44b" stroke="#374151"/>
+  <rect x="476" y="123" width="18" height="15" fill="#3cb44b" stroke="#374151"/>
+  <rect x="476" y="154" width="18" height="10" fill="#3cb44b" stroke="#374151"/>
+  <rect x="476" y="170" width="18" height="20" fill="#3cb44b" stroke="#374151"/>
+  <rect x="502" y="118" width="18" height="20" fill="#3cb44b" stroke="#374151"/>
+  <rect x="502" y="149" width="18" height="15" fill="#3cb44b" stroke="#374151"/>
+  <rect x="502" y="180" width="18" height="10" fill="#3cb44b" stroke="#374151"/>
+  <text x="484" y="204" class="s" text-anchor="middle">near: 9 original meshes</text>
+  <path d="M600,190 L600,150 L612,150 L612,128 L628,128 L628,142 L644,142 L644,120 L660,120 L660,150 L676,150 L676,190 z" fill="#e6194b" stroke="#374151"/>
+  <rect x="606" y="158" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="606" y="168" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="606" y="178" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="630" y="158" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="630" y="168" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="630" y="178" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="654" y="158" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="654" y="168" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="654" y="178" width="14" height="4" fill="#ffffff" fill-opacity="0.35"/>
+  <text x="638" y="204" class="s" text-anchor="middle">far: 1 proxy</text>
+  <line x1="432" y1="218" x2="712" y2="218" class="arr"/>
+  <text x="712" y="234" class="s" text-anchor="end">far</text>
+  <text x="402" y="256" class="s">Far regions merge into one mesh. Fewer draw calls.</text>
+</svg>

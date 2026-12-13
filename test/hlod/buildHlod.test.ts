@@ -537,3 +537,85 @@ describe('buildHlod borders and proxy storage', () => {
     return ((proxyOf(node) as Mesh).geometry.getIndex()?.count ?? 0) / 3;
   }
 });
+
+describe('buildHlod progress, abort and options', () => {
+  it('reports progress per node, from (0, n) to (n, n)', async () => {
+    const progress: [number, number][] = [];
+    const { stats } = await build(createCity(), {
+      onProgress: (done, total) => progress.push([done, total]),
+    });
+    expect(progress[0]).toEqual([0, stats.nodes]);
+    expect(progress.at(-1)).toEqual([stats.nodes, stats.nodes]);
+    expect(progress).toHaveLength(stats.nodes + 1);
+    expect(progress.map(([done]) => done)).toEqual([...progress.keys()]);
+  });
+
+  it('rejects with the abort reason and leaves the input untouched', async () => {
+    const root = createCity();
+    const children = [...root.children];
+    const controller = new AbortController();
+    const reason = new Error('stop');
+    const promise = build(root, {
+      signal: controller.signal,
+      onProgress: (done) => {
+        if (done === 3) controller.abort(reason);
+      },
+    });
+    await expect(promise).rejects.toBe(reason);
+    expect(root.children).toEqual(children);
+    expect(children.every((c) => c.parent === root)).toBe(true);
+
+    await expect(build(createCity(), { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+  });
+
+  it('passes normalWeight, colorWeight and prune to the worker', async () => {
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
+    const seen: object[] = [];
+    const mergeAndSimplify = pool.mergeAndSimplify.bind(pool);
+    pool.mergeAndSimplify = (job, ratio, options = {}, signal) => {
+      seen.push(options);
+      return mergeAndSimplify(job, ratio, options, signal);
+    };
+    try {
+      await buildHlod(createCity(), {
+        pool,
+        maxMeshesPerLeaf: 16,
+        normalWeight: 0,
+        colorWeight: 2,
+        prune: false,
+      });
+    } finally {
+      pool.dispose();
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    for (const options of seen) {
+      expect(options).toMatchObject({ normalWeight: 0, colorWeight: 2, prune: false });
+    }
+  });
+
+  it('lets proxies cast / receive shadows when any original below them does', async () => {
+    const root = createCity();
+    (root.getObjectByName('s0-0') as Mesh).castShadow = true;
+    (root.getObjectByName('s7-7') as Mesh).receiveShadow = true;
+    const { hlod, stats } = await build(root);
+    const below = (node: HlodNode): Mesh[] => [...node.originals, ...node.children.flatMap(below)];
+    let cast = 0;
+    let receive = 0;
+    for (const node of hlod.nodes) {
+      const originals = below(node);
+      const flags = {
+        cast: originals.some((m) => m.name === 's0-0'),
+        receive: originals.some((m) => m.name === 's7-7'),
+      };
+      expect(node.proxies.length).toBeGreaterThan(0);
+      for (const { mesh } of node.proxies) {
+        expect({ cast: mesh.castShadow, receive: mesh.receiveShadow }).toEqual(flags);
+      }
+      if (flags.cast) cast++;
+      if (flags.receive) receive++;
+    }
+    // One leaf and its ancestors up to the root (a balanced tree).
+    expect(cast).toBe(stats.depth + 1);
+    expect(receive).toBe(stats.depth + 1);
+  });
+});

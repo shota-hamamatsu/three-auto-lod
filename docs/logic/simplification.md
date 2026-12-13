@@ -16,6 +16,10 @@ Simplification uses `simplifyWithAttributes` from [meshoptimizer](https://github
 A simplified geometry **shares the original vertex attributes and only has a new index**. The extra memory is
 just the index. If there are 65535 vertices or fewer, the worker converts the index to 16 bits before returning it.
 
+![Geometries that share the original vertex attributes and only own an index per level](/images/index-share.en.svg)
+
+_Adding a level only adds an index_
+
 ## Preparing (`prepareCore`)
 
 three.js attributes cannot be passed to meshoptimizer as they are, so the worker does the following.
