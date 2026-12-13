@@ -91,6 +91,10 @@ updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2); // sets 
 | `InstancedMesh` | `InstancedLod` | One `InstancedMesh` per level, holding the instances that currently show that level | Dithered per instance |
 | `BatchedMesh`   | `BatchedLod`   | One new `BatchedMesh`; each instance's geometry id is switched to the level's       | None (instant)        |
 
+![An InstancedMesh grid colored by the level of each instance](/images/instanced-lod.jpg)
+
+_A 12x12 grid of `InstancedMesh` colored by level (L0 green → L1 yellow → L2 orange → L3 red). Instances of the same `InstancedMesh` are drawn at different levels by distance (the sample has very small simplification errors, so pixelError is 0.01)_
+
 ### `InstancedLod`
 
 - The original `InstancedMesh` is kept as `lod.source` (not drawn). It holds the instance matrices
@@ -168,3 +172,7 @@ The synchronous and worker versions share the same planning and applying code, s
 
 meshoptimizer's error is a **geometric error**, so shading changes (faceted surfaces) tend to be underestimated.
 Start tuning at 1–2 px. See [Screen-space error](/logic/screen-space-error) for how it works.
+
+![Three views from the same camera with different pixelError](/images/pixel-error.jpg)
+
+_The same view with different pixelError (0.01 / 0.04 / 0.25 from the left, colored by level: L0 green to L4 purple). The smaller it is, the farther finer levels are used. The sample has very small simplification errors, so the values are extremely small_

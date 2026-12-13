@@ -16,6 +16,10 @@
 簡略化後のジオメトリは **元の頂点属性を共有し、index だけを新しく** 持ちます。追加のメモリは index 分だけです。
 頂点数が 65535 以下なら index は Worker 側で 16bit に変換して返します。
 
+![元の頂点属性を共有し、レベルごとに index だけを持つジオメトリ](/images/index-share.svg)
+
+_レベルを増やしても、増えるのは index だけ_
+
 ## 準備（`prepareCore`）
 
 three.js の属性をそのまま meshoptimizer に渡せないため、Worker 内で次を行います。

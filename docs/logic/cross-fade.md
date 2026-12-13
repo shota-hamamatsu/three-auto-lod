@@ -8,6 +8,10 @@ Blending with alpha means drawing translucently, which brings depth-write and so
 **screen-door (dither) transparency**. It only compares a noise value determined by screen coordinates with a
 threshold and `discard`s the fragment, so materials stay opaque with depth writes.
 
+![Old and new representations of an HLOD swapping pixel by pixel](/images/cross-fade.gif)
+
+_Changing pixelError 2 → 16 → 2 in the HLOD viewer (colored by depth, magnified 1.5x, a 1 s fade at half speed). Nothing is translucent: each pixel draws either the old or the new one_
+
 ## Complementary dither
 
 The noise is interleaved gradient noise.
