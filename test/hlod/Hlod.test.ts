@@ -110,6 +110,40 @@ describe('Hlod cross-fade', () => {
     expect(hlod.selection.fading).toBe(5);
   });
 
+  it('selects again when anything the selection depends on changes', async () => {
+    const hlod = await buildScene();
+    look(100000);
+    hlod.update(camera, 800, 0);
+    const reselects = (change: () => void): boolean => {
+      hlod.selection.originals = -1; // only a new selection resets it
+      change();
+      hlod.update(camera, 800, 0);
+      return hlod.selection.originals !== -1;
+    };
+    expect(reselects(() => {})).toBe(false);
+    expect(reselects(() => (hlod.enabled = false))).toBe(true);
+    expect(reselects(() => (hlod.enabled = true))).toBe(true);
+    expect(reselects(() => (hlod.frustumCulling = false))).toBe(true);
+    expect(reselects(() => hlod.position.set(1, 0, 0))).toBe(true);
+    expect(reselects(() => camera.updateProjectionMatrix())).toBe(false);
+    expect(
+      reselects(() => {
+        camera.fov = 30;
+        camera.updateProjectionMatrix();
+      }),
+    ).toBe(true);
+    camera.fov = 50;
+    camera.updateProjectionMatrix();
+    // Another viewport height, or another camera with the same matrices.
+    hlod.update(camera, 800, 0);
+    hlod.selection.originals = -1;
+    hlod.update(camera, 600, 0);
+    expect(hlod.selection.originals).not.toBe(-1);
+    hlod.selection.originals = -1;
+    hlod.update(camera.clone(), 600, 0);
+    expect(hlod.selection.originals).not.toBe(-1);
+  });
+
   it('reverses a fade from its current opacity', async () => {
     const hlod = await buildScene();
     hlod.fadeDuration = 1;

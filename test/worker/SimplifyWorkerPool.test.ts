@@ -1,10 +1,14 @@
 import { SphereGeometry, TorusKnotGeometry, type BufferGeometry } from 'three';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RawGeometry } from '../../src/simplify/prepareCore.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { handleSimplifyRequest } from '../../src/worker/handleSimplifyRequest.js';
-import { distribute, SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
+import {
+  createSimplifyWorker,
+  distribute,
+  SimplifyWorkerPool,
+} from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
 
 beforeAll(async () => {
@@ -39,6 +43,26 @@ describe('handleSimplifyRequest', () => {
     expect(response.id).toBe(7);
     expect(response.ok).toBe(false);
     expect(transfer).toEqual([]);
+  });
+});
+
+describe('createSimplifyWorker', () => {
+  it('starts the bundled worker as a named module worker', () => {
+    const created: [URL, WorkerOptions][] = [];
+    class StubWorker {
+      constructor(url: URL, options: WorkerOptions) {
+        created.push([url, options]);
+      }
+    }
+    vi.stubGlobal('Worker', StubWorker);
+    try {
+      expect(createSimplifyWorker()).toBeInstanceOf(StubWorker);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const [url, options] = created[0]!;
+    expect(url.pathname).toMatch(/\/worker\/simplify\.worker\.js$/);
+    expect(options).toEqual({ type: 'module', name: 'three-auto-lod-simplify' });
   });
 });
 

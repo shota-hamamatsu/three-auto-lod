@@ -15,6 +15,7 @@ import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
+import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
 
 beforeAll(async () => {
   await initSimplifier();
@@ -98,6 +99,32 @@ describe('buildLod', () => {
     expect(lods).toHaveLength(0);
     expect(instancedLods).toHaveLength(0);
     expect(stats.skipped).toMatchObject({ small: 1, instanced: 1, morph: 1 });
+  });
+
+  it('converts meshes with at least minTriangles triangles', () => {
+    const geometry = new SphereGeometry(1, 32, 16);
+    const triangles = countGeometryTriangles(geometry);
+    const build = (minTriangles: number): ReturnType<typeof buildLod> =>
+      buildLod(new Group().add(new Mesh(geometry)), { minTriangles, ratios: [0.5] });
+
+    expect(build(triangles).lods).toHaveLength(1);
+    const above = build(triangles + 1);
+    expect(above.lods).toHaveLength(0);
+    expect(above.stats.skipped.small).toBe(1);
+  });
+
+  it('drops levels that reduce less than minReduction, and skips meshes left without levels', () => {
+    const root = (): Group => new Group().add(new Mesh(new TorusKnotGeometry(1, 0.3, 256, 32)));
+    // 0.45 is 90 % of 0.5: kept only when minReduction allows it.
+    const levelsOf = (minReduction: number): number[] =>
+      buildLod(root(), { ratios: [0.5, 0.45], minReduction }).lods.map((l) => l.levels.length);
+    expect(levelsOf(0.95)).toEqual([3]);
+    expect(levelsOf(0.8)).toEqual([2]);
+
+    // No level reaches 10 % of the original.
+    const { lods, stats } = buildLod(root(), { ratios: [0.5, 0.25], minReduction: 0.1 });
+    expect(lods).toHaveLength(0);
+    expect(stats.skipped.noReduction).toBe(1);
   });
 
   it('simplifies shared geometry once', () => {

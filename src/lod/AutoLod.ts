@@ -100,11 +100,16 @@ export class AutoLod extends LOD {
   }
 
   /**
-   * Adds a level like `THREE.LOD.addLevel`. The level object is no longer raycast on its own
-   * (see {@link raycast}); its `raycast` is restored by {@link removeLevel}.
+   * Adds a level like `THREE.LOD.addLevel`. Its error in {@link levelErrors} is the one whose
+   * default switch distance is `distance`, so {@link updateThresholds} scales it like the other
+   * levels. The level object is no longer raycast on its own (see {@link raycast}); its
+   * `raycast` is restored by {@link removeLevel}.
    */
   override addLevel(object: Object3D, distance = 0, hysteresis = 0): this {
     super.addLevel(object, distance, hysteresis);
+    // `THREE.LOD.addLevel` inserts by distance; keep the errors at the same positions.
+    const index = this.levels.findIndex((l) => l.object === object);
+    this.levelErrors.splice(index, 0, distance / defaultDistance(1));
     if (!levelRaycasts.has(object)) {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- called with `call(object)`
       levelRaycasts.set(object, object.raycast);
@@ -113,10 +118,13 @@ export class AutoLod extends LOD {
     return this;
   }
 
+  /** Removes a level like `THREE.LOD.removeLevel`, with its entry in {@link levelErrors}. */
   override removeLevel(distance: number): boolean {
-    const level = this.levels.find((l) => l.distance === distance);
+    const index = this.levels.findIndex((l) => l.distance === distance);
+    const level = this.levels[index];
     const removed = super.removeLevel(distance);
     if (removed && level) {
+      this.levelErrors.splice(index, 1);
       const raycast = levelRaycasts.get(level.object);
       levelRaycasts.delete(level.object);
       if (level.object.raycast === noRaycast) {
@@ -147,9 +155,8 @@ export class AutoLod extends LOD {
    */
   addErrorLevel(object: Object3D, error: number, hysteresis = DEFAULT_HYSTERESIS): this {
     this.addLevel(object, defaultDistance(error), hysteresis);
-    // `addLevel` keeps the levels sorted by distance, which grows with the error.
-    const index = this.levels.findIndex((l) => l.object === object);
-    this.levelErrors.splice(index, 0, error);
+    // The exact error, not the one `addLevel` derived from the distance.
+    this.levelErrors[this.levels.findIndex((l) => l.object === object)] = error;
     return this;
   }
 

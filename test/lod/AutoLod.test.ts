@@ -3,6 +3,7 @@ import {
   type Intersection,
   Mesh,
   MeshStandardMaterial,
+  OrthographicCamera,
   PerspectiveCamera,
   Raycaster,
   Scene,
@@ -60,6 +61,44 @@ describe('AutoLod', () => {
     expect(a.levels.map((l) => l.distance)).toEqual(b.levels.map((l) => l.distance));
   });
 
+  it('keeps addLevel like THREE.LOD: by distance, hysteresis 0, selected by distance', () => {
+    const [near, far, middle] = [new Mesh(), new Mesh(), new Mesh()];
+    const lod = new AutoLod().addLevel(near, 0).addLevel(far, 100).addLevel(middle, 10, 0.2);
+    expect(lod.levels.map((l) => l.object)).toEqual([near, middle, far]);
+    expect(lod.levels.map((l) => l.hysteresis)).toEqual([0, 0.2, 0]);
+
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 0, 50);
+    camera.updateMatrixWorld();
+    lod.update(camera, 0);
+    expect(lod.getCurrentLevel()).toBe(1);
+    // Added levels are not raycast on their own (AutoLod.raycast tests level 0).
+    expect(Object.prototype.hasOwnProperty.call(middle, 'raycast')).toBe(true);
+  });
+
+  it('keeps level errors in step with levels added by distance or removed', () => {
+    const params = { fov: 60, viewportHeight: 1000, pixelError: 1 };
+    const k = distanceFactor(params);
+    const unit = distanceFactor({ fov: 50, viewportHeight: 1080, pixelError: 2 });
+
+    // A level added by distance gets the error of that default distance.
+    const added = createLod().addLevel(new Mesh(), 0.05 * unit);
+    expect(added.levelErrors).toHaveLength(4);
+    expect(added.levelErrors[2]).toBeCloseTo(0.05);
+    added.updateThresholds(params);
+    const distances = added.levels.map((l) => l.distance);
+    expect(distances).toEqual([...distances].sort((a, b) => a - b));
+    expect(distances[2]).toBeCloseTo(0.05 * k);
+
+    const removed = createLod();
+    expect(removed.removeLevel(removed.levels[1]!.distance)).toBe(true);
+    expect(removed.levelErrors).toEqual([0, 0.1]);
+    removed.updateThresholds(params);
+    expect(removed.levels[1]!.distance).toBeCloseTo(0.1 * k);
+    expect(removed.removeLevel(12345)).toBe(false);
+    expect(removed.levelErrors).toEqual([0, 0.1]);
+  });
+
   it('derives distances from errors and world scale', () => {
     const lod = createLod();
     lod.scale.setScalar(2);
@@ -102,6 +141,23 @@ describe('AutoLod', () => {
     expect(levelAt(d1! * 0.5)).toBe(0);
     expect(levelAt((d1! + d2!) / 2)).toBe(1);
     expect(levelAt(d2! * 2)).toBe(2);
+  });
+
+  it('divides the camera distance by camera.zoom (orthographic cameras)', () => {
+    const lod = createLod();
+    const camera = new OrthographicCamera();
+    updateLodThresholds(lod, camera, 800, 1);
+    const [, d1, d2] = lod.levels.map((l) => l.distance);
+    camera.position.set(0, 0, (d1! + d2!) / 2);
+    camera.updateMatrixWorld();
+    const levelAt = (zoom: number): number => {
+      camera.zoom = zoom;
+      lod.update(camera);
+      return lod.getCurrentLevel();
+    };
+    expect(levelAt(1)).toBe(1);
+    expect(levelAt(d2! / d1!)).toBe(0);
+    expect(levelAt(d1! / d2!)).toBe(2);
   });
 });
 

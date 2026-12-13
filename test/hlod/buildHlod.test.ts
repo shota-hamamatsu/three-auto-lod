@@ -11,9 +11,13 @@ import {
   Vector3,
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildHlod, type BuildHlodResult } from '../../src/hlod/buildHlod.js';
+import {
+  buildHlod,
+  type BuildHlodOptions,
+  type BuildHlodResult,
+} from '../../src/hlod/buildHlod.js';
 import { cloneOriginal, collectItems } from '../../src/hlod/hlodInputs.js';
-import type { HlodNode } from '../../src/hlod/Hlod.js';
+import { isHlod, type HlodNode } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
@@ -40,10 +44,13 @@ function createCity(): Group {
   return root;
 }
 
-async function build(root = createCity()): Promise<BuildHlodResult> {
+async function build(
+  root = createCity(),
+  options: BuildHlodOptions = {},
+): Promise<BuildHlodResult> {
   const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
   try {
-    return await buildHlod(root, { pool, maxMeshesPerLeaf: 4 });
+    return await buildHlod(root, { pool, maxMeshesPerLeaf: 4, ...options });
   } finally {
     pool.dispose();
   }
@@ -56,6 +63,8 @@ beforeAll(async () => {
 describe('buildHlod', () => {
   it('builds a binary hierarchy with a proxy per node', async () => {
     const { hlod, stats } = await build();
+    expect(isHlod(hlod)).toBe(true);
+    expect(isHlod(new Group())).toBe(false);
     expect(stats.meshes).toBe(64);
     expect(stats.leaves).toBe(16);
     expect(stats.nodes).toBe(31);
@@ -72,6 +81,28 @@ describe('buildHlod', () => {
     expect(stats.depths[stats.depth]!.triangles).toBeLessThan(stats.originalTriangles);
     // Two materials: at most two draw calls per proxy.
     expect(stats.depths[0]!.drawCalls.baked).toBeLessThanOrEqual(2);
+  });
+
+  it('simplifies proxies no further than minProxyTriangles and minProxyRatio', async () => {
+    // A large error budget: only the floor stops the simplification (without one, proxies are
+    // pruned away).
+    const depthTriangles = async (options: BuildHlodOptions): Promise<number[]> => {
+      const { stats } = await build(createCity(), { proxyErrorRatio: 1, ...options });
+      return stats.depths.map((d) => d.triangles);
+    };
+    expect((await depthTriangles({ minProxyTriangles: 1 }))[0]).toBe(0);
+    // Every node keeps about 2000 triangles (leaves have 4 x 528 as input).
+    const floored = await depthTriangles({ minProxyTriangles: 2000 });
+    floored.forEach((triangles, depth) => {
+      expect(triangles).toBeGreaterThan(1900 * 2 ** depth);
+    });
+
+    // The ratio applies to the merged input (the proxies of the children): about half per depth.
+    const halved = await depthTriangles({ minProxyTriangles: 1, minProxyRatio: 0.5 });
+    expect(halved.at(-1)).toBeGreaterThan(64 * 528 * 0.48);
+    for (let d = 0; d < halved.length - 1; d++) {
+      expect(halved[d]).toBeGreaterThan(halved[d + 1]! * 0.48);
+    }
   });
 
   it('accumulates errors so that a parent never has a smaller error than its children', async () => {
@@ -300,6 +331,16 @@ describe('Hlod.update', () => {
     expect(hlod.proxiesGroup.children.some((p) => p.visible)).toBe(false);
   });
 
+  it('selects nodes outside the frustum when frustumCulling is off', async () => {
+    const { hlod } = await build();
+    hlod.frustumCulling = false;
+    look([35, 5000, 35], [35, 10000, 35]); // looking away
+    hlod.update(camera, 800);
+    expect(hlod.selection.culledNodes).toBe(0);
+    expect(hlod.selection.depths[0]?.proxies).toBe(1);
+    expect(proxyOf(hlod.root)!.visible).toBe(true);
+  });
+
   it('shows all originals when disabled', async () => {
     const { hlod } = await build();
     hlod.enabled = false;
@@ -344,7 +385,10 @@ describe('buildHlod borders and proxy storage', () => {
     return root;
   }
 
-  async function buildTerrain(lockNodeBorders: boolean): Promise<BuildHlodResult> {
+  async function buildTerrain(
+    lockNodeBorders: boolean,
+    options: BuildHlodOptions = {},
+  ): Promise<BuildHlodResult> {
     const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
     try {
       return await buildHlod(createTerrain(), {
@@ -352,6 +396,7 @@ describe('buildHlod borders and proxy storage', () => {
         maxMeshesPerLeaf: 1,
         proxyErrorRatio: 0.05,
         lockNodeBorders,
+        ...options,
       });
     } finally {
       pool.dispose();
@@ -422,6 +467,14 @@ describe('buildHlod borders and proxy storage', () => {
     expect(color.array).toBeInstanceOf(Uint8Array);
     expect(geometry.getAttribute('position').array).toBeInstanceOf(Float32Array);
     expect(Math.hypot(normal.getX(0), normal.getY(0), normal.getZ(0))).toBeCloseTo(1, 1);
+  });
+
+  it('keeps float normals and colors with quantizeProxies: false', async () => {
+    const { hlod } = await buildTerrain(true, { quantizeProxies: false });
+    const geometry = (proxyOf(hlod.root) as Mesh).geometry;
+    expect(geometry.getAttribute('normal').array).toBeInstanceOf(Float32Array);
+    expect(geometry.getAttribute('normal').normalized).toBe(false);
+    expect(geometry.getAttribute('color').array).toBeInstanceOf(Float32Array);
   });
 
   function countTriangles(node: HlodNode): number {

@@ -16,7 +16,7 @@ import {
 } from './screenSpaceError.js';
 import { compactVertices } from '../simplify/prepareCore.js';
 import { toBufferAttribute, toRawGeometry } from '../simplify/simplifyGeometry.js';
-import { copyDrawState } from '../utils/drawState.js';
+import { copyDrawState, copyShadowMaterials } from '../utils/drawState.js';
 import { indexArray } from '../utils/indexArray.js';
 import { inShadowPass } from './shadowPass.js';
 
@@ -95,10 +95,34 @@ export class BatchedLod extends Object3D {
     this.geometries = geometries;
     this.hysteresis = hysteresis;
     this.name = mesh.name;
-    geometries.forEach((g, base) => {
-      g.ids.forEach((id, level) => (this.owners[id] = { base, level }));
-    });
+    this.indexOwners();
     this.add(mesh);
+  }
+
+  /**
+   * Copies `source` with a clone of its batched mesh (instances, matrices, colors and current
+   * levels) and of its levels, so that `clone()` gives an independent LoD.
+   */
+  override copy(source: this, recursive = true): this {
+    // Not recursive: `Object3D.copy` would add a plain clone of `source.mesh` next to `this.mesh`.
+    super.copy(source, false);
+    const mesh = source.mesh.clone();
+    copyShadowMaterials(source.mesh, mesh);
+    this.remove(this.mesh);
+    this.mesh.dispose();
+    (this as { mesh: BatchedMesh }).mesh = mesh;
+    this.add(mesh);
+    this.geometries.length = 0;
+    for (const g of source.geometries) {
+      this.geometries.push({ ids: [...g.ids], errors: [...g.errors], distances: [...g.distances] });
+    }
+    this.indexOwners();
+    this.hysteresis = source.hysteresis;
+    this.autoUpdate = source.autoUpdate;
+    if (recursive) {
+      for (const child of source.children) if (child !== source.mesh) this.add(child.clone());
+    }
+    return this;
   }
 
   /** The level shown by instance `instanceId`. */
@@ -148,6 +172,13 @@ export class BatchedLod extends Object3D {
       const next = l - 1;
       if (next !== owner.level) mesh.setGeometryIdAt(id, g.ids[next] as number);
     }
+  }
+
+  private indexOwners(): void {
+    this.owners.length = 0;
+    this.geometries.forEach((g, base) => {
+      g.ids.forEach((id, level) => (this.owners[id] = { base, level }));
+    });
   }
 
   /** Disposes the batched mesh (its buffers belong to this LoD). */

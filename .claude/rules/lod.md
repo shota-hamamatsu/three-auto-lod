@@ -16,8 +16,9 @@ paths:
 
 - `AutoLod`:
   - `addErrorLevel` の仮の距離は `defaultDistance(error)`（`DEFAULT_SCREEN_SPACE_ERROR`）。`addLevel` は距離順に挿入する
-    ので `levelErrors` も同じ位置に splice。`InstancedLod` / `BatchedLod` も同じ既定距離。ヒステリシスの既定は
-    `DEFAULT_HYSTERESIS`（`AutoLod.addLevel` は `THREE.LOD` の API なので 0 のまま）。
+    ので `levelErrors` も同じ位置に splice（誤差は `distance / defaultDistance(1)`。`addErrorLevel` が正確な値で上書き）。
+    `removeLevel` も同じ位置を splice（ずれると `updateThresholds` の距離が別レベルの誤差になる）。
+    `InstancedLod` / `BatchedLod` も同じ既定距離。ヒステリシスの既定は `DEFAULT_HYSTERESIS`（`AutoLod.addLevel` は `THREE.LOD` の API なので 0 のまま）。
   - `THREE.LOD.copy` はレベル以外の子を落とすので `copy` を上書きしている。
   - `update(camera, time?)` の選択は `THREE.LOD` と同じ。時刻は `fadeClock.now()`（テストで差し替える）。
     WebGPU のシャドウパスからの呼び出しは `inShadowPass` で無視する（Instanced / Batched も同じ）。
@@ -44,3 +45,5 @@ paths:
     元のジオメトリを同じ順で先に足して ID を揃え、インスタンスは `_instanceInfo` を辿って addInstance、削除済みは
     追加後に deleteInstance。`_instanceInfo` / `_geometryInfo` は private だが r170 / r187 にある。
   - レベルが変わったものだけ `setGeometryIdAt`。`owners` 表で元の ID で足したインスタンスにも対応。フェードしない。
+  - `copy` は `super.copy(source, false)` で `mesh` を clone して差し替える（再帰 copy だとコンストラクタの空の
+    `BatchedMesh` と並んで子が 2 つになり、`mesh` が空のほうを指す）。
