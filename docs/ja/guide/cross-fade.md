@@ -79,6 +79,10 @@ const result = await precompileFade(renderer, scene, camera);
 | `PCFShadowMap` 等 | 同上（フィルタでぼける分だけ境界がなじむ）       |
 | `VSMShadowMap`    | ぼかしで平均されるため、影の濃さが連続的に変わる |
 
+![フェード前・途中・後の影。途中では新旧の影の輪郭がディザで混ざる](/images/shadow-fade.png)
+
+_メッシュ LoD の切り替えで、影だけを上から写したもの（左: レベル 0、中: フェードの途中、右: 簡略化したレベル）。途中では新旧の影の違う部分が画素単位で混ざる（`BasicShadowMap`。メッシュは画面から隠し、違いが分かるよう簡略化を強くしている）_
+
 `renderer.shadowMap.enabled` で影を落とすライトがあれば、`precompileFade` は影用のマテリアルもコンパイルします。
 フェードしていない影を three.js が描くときのマテリアルも含みます（`baseShadowMaterials`）。
 

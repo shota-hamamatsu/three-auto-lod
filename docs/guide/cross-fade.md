@@ -80,6 +80,10 @@ Shadows (shadow maps) fade together with the meshes. A fading mesh gets dithered
 | `PCFShadowMap` etc. | Same (the filter blurs the boundary a little)                      |
 | `VSMShadowMap`      | Averaged by the blur, so the shadow intensity changes continuously |
 
+![Shadows before, during and after a fade. Mid-fade, the outlines of the old and new shadows mix through the dither](/images/shadow-fade.png)
+
+_Only the shadows of a mesh LoD switch, seen from above (left: level 0, middle: mid-fade, right: the simplified level). Mid-fade, where the old and new shadows differ, they mix pixel by pixel (`BasicShadowMap`; the meshes are hidden from the camera and simplified strongly to make the difference visible)_
+
 If `renderer.shadowMap.enabled` and a light casts shadows, `precompileFade` also compiles the shadow materials,
 including the plain ones three.js draws non-fading shadows with (`baseShadowMaterials`).
 

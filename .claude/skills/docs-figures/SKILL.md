@@ -26,6 +26,10 @@ description: ドキュメントサイト（docs/）の図（手書き SVG）・�
   何を並べたかはキャプションに書く（画像に文字を入れない）。
 - proxy の種類ごとの絵は `hlod.update` を空の関数に差し替え、ある深さのノードの `node.proxies` の `mesh.visible` を
   手で切り替えて撮る（skill `/measure` の「画質」）。
+- 影のフェード（`shadow-fade.png`）: HLOD の街は建物が箱で proxy でも影の形が変わらないので、glTF ビューアを
+  `ratios` 0.004・grid 1 でビルドし、メッシュを layer 1 に移してカメラから隠す（`sun.shadow.camera.layers.enableAll()`、
+  地形は非表示、`ShadowMaterial` の地面と明るい背景）。カメラに写らない LOD はレンダラが `update` しないので、
+  各 `AutoLod` の `update(camera)` を描く前に呼ぶ。`BasicShadowMap` でブロブの影の真上から撮る。
 - 撮影中に `src/` が変わると Vite がページを再読み込みし、コンソールで作った関数が消える。設定から撮影まで 1 回の実行で行う。
 
 ## HLOD・クロスフェードの GIF（`hlod-zoom.gif`・`cross-fade.gif`）
