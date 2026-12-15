@@ -4,6 +4,7 @@ import type { Object3D, Box3 } from 'three';
 import { countGeometryTriangles } from '../utils/countTriangles.js';
 import { copyShadowMaterials } from '../utils/drawState.js';
 import { emptySkipCounts, meshSkipReason, type SkipReason } from '../utils/skipReason.js';
+import { cloneSharingUncopyableUserData } from '../utils/userData.js';
 
 /** A mesh of the input with its bounds, all relative to the HLOD root. */
 export interface Item {
@@ -54,16 +55,30 @@ export async function collectItems(
   return { items, meshes: meshes.length, skipped, originalTriangles };
 }
 
+/** The input mesh each original mesh of an HLOD (a clone) was made from. */
+const sourceMeshes = new WeakMap<Mesh, Mesh>();
+
+/** The input mesh `original` (an original mesh of an HLOD) was cloned from, or null. */
+export function sourceMeshOf(original: Mesh): Mesh | null {
+  return sourceMeshes.get(original) ?? null;
+}
+
 /** A clone of an original mesh with its transform relative to the HLOD root. */
 export function cloneOriginal(item: Item): Mesh {
   const source = item.mesh;
   // `clone()` runs `new Mesh()`, whose default arguments create a geometry and a material that
   // `copy` then replaces: constructing with the source's own is the same mesh in 60% of the time
   // (35,299 meshes: 180 -> 115 ms). Subclasses keep `clone()` (their constructors may differ).
-  const clone =
-    source.constructor === Mesh
-      ? new Mesh(source.geometry, source.material).copy(source, false)
-      : source.clone(false);
+  const { result: clone, shared } = cloneSharingUncopyableUserData(
+    () => [source],
+    () =>
+      source.constructor === Mesh
+        ? new Mesh(source.geometry, source.material).copy(source, false)
+        : source.clone(false),
+  );
+  const userData = shared.get(source);
+  if (userData) clone.userData = userData;
+  sourceMeshes.set(clone, source);
   copyShadowMaterials(source, clone);
   clone.matrixAutoUpdate = false;
   clone.matrix.copy(item.matrix);

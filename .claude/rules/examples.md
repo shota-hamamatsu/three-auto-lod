@@ -16,7 +16,8 @@ examples は Vite の root で、ライブラリは `../../src/index.js` から�
 - ビルド結果は IndexedDB（`examples/shared/dataCache.ts`）に保存し、同じモデル・設定なら `importLod` / `importHlod` で読む
   （キーはファイル名 + バイト数 + ビルドオプション）。読めない保存データ（古い形式など）は警告を出してビルドし直す。
 - 新しいビルドを始めると前のビルドを `AbortController` で中断する。
-- マテリアルを変える操作（色分け・ワイヤーフレーム等）の後は `fadeMaterialCache.dispose()` と事前コンパイルをやり直す。
+- マテリアルを差し替える操作（色分け等）の後は `fadeMaterialCache.dispose()`（古いマテリアルのクローンを解放）と事前コンパイルをやり直す。
+  元マテリアルのプロパティを変えるだけならクローンに反映されるので不要。
 - `?renderer=webgpu` では three/webgpu の PMREMGenerator を使い、`enableWebGPU()` を呼ぶ。
 
 ## glTF ビューア（examples/gltf）

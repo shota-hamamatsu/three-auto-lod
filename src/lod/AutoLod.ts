@@ -2,8 +2,10 @@ import { LOD, Vector3 } from 'three';
 import type { Camera, Intersection, Object3D, Raycaster } from 'three';
 import { FadeController, fadeClock } from '../render/FadeController.js';
 import {
+  DEFAULT_FOV,
   DEFAULT_HYSTERESIS,
   defaultDistance,
+  orthographicDistance,
   updateLevelDistances,
   type ScreenSpaceErrorParams,
 } from './screenSpaceError.js';
@@ -24,8 +26,9 @@ const noRaycast = (): void => undefined;
  * pixel error or the object's world scale changes.
  *
  * Level switches are cross-faded over {@link fadeDuration} seconds with a screen-space
- * dither (see `FadeController`); the level is chosen exactly like `THREE.LOD` (distance /
- * zoom, per-level hysteresis). `update()` is called by the renderer as usual
+ * dither (see `FadeController`); the level is chosen like `THREE.LOD` (distance / zoom,
+ * per-level hysteresis), except that with an orthographic camera it depends on the zoom and the
+ * height of the view, not on the distance (see `updateLodThresholds`). `update()` is called by the renderer as usual
  * (`autoUpdate`) and uses `fadeClock.now()` as time.
  */
 export class AutoLod extends LOD {
@@ -34,6 +37,14 @@ export class AutoLod extends LOD {
   levelErrors: number[] = [];
   private readonly fader = new FadeController();
   private selectedLevel = 0;
+  /**
+   * The level the fader settled on (shown alone, nothing fading), or -1 when the next
+   * {@link update} must run in full; with the level count it was settled with.
+   */
+  private settledLevel = -1;
+  private settledCount = 0;
+  /** The fov the thresholds were made for (see `orthographicDistance`). */
+  private thresholdFov = DEFAULT_FOV;
 
   /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
   get fadeDuration(): number {
@@ -58,16 +69,17 @@ export class AutoLod extends LOD {
    * @param time Current time in seconds; defaults to `fadeClock.now()`.
    */
   override update(camera: Camera & { zoom?: number }, time: number = fadeClock.now()): void {
-    // WebGPURenderer calls this again with the shadow camera; keep the selection for the view.
-    if (inShadowPass(this)) return;
     const levels = this.levels;
     if (levels.length <= 1) {
-      super.update(camera);
+      if (!inShadowPass(this)) super.update(camera);
       return;
     }
-    _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
-    _objectPosition.setFromMatrixPosition(this.matrixWorld);
-    const distance = _cameraPosition.distanceTo(_objectPosition) / (camera.zoom ?? 1);
+    let distance = orthographicDistance(camera, this.thresholdFov);
+    if (distance === null) {
+      _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
+      _objectPosition.setFromMatrixPosition(this.matrixWorld);
+      distance = _cameraPosition.distanceTo(_objectPosition) / (camera.zoom ?? 1);
+    }
 
     let i = 1;
     for (; i < levels.length; i++) {
@@ -77,14 +89,31 @@ export class AutoLod extends LOD {
       if (i === this.selectedLevel) levelDistance -= levelDistance * level.hysteresis;
       if (distance < levelDistance) break;
     }
-    this.selectedLevel = i - 1;
+    const selectedLevel = i - 1;
 
-    const selected = (levels[this.selectedLevel] as (typeof levels)[number]).object;
+    // The common case: the same level, shown alone. Nothing to change, so this costs no
+    // traversal or allocation (and needs no shadow-pass check: it changes nothing either).
+    if (
+      selectedLevel === this.settledLevel &&
+      levels.length === this.settledCount &&
+      this.fader.fading === 0
+    ) {
+      this.fader.idle(time);
+      return;
+    }
+    // WebGPURenderer calls this again with the shadow camera; keep the selection for the view.
+    if (inShadowPass(this)) return;
+    this.selectedLevel = selectedLevel;
+
+    const selected = (levels[selectedLevel] as (typeof levels)[number]).object;
     this.fader.update(
       new Set([selected]),
       time,
       levels.map((l) => l.object),
     );
+    // Once nothing fades, every other level is hidden and `selected` is shown alone.
+    this.settledLevel = this.fader.fading === 0 ? selectedLevel : -1;
+    this.settledCount = levels.length;
   }
 
   /** The objects that may cross-fade (the levels), for `precompileFade`. */
@@ -95,6 +124,7 @@ export class AutoLod extends LOD {
   /** Restores the materials of fading levels and fires `dispose`. */
   override dispose(): void {
     this.fader.dispose();
+    this.settledLevel = -1;
     // Not `super.dispose()`: `Object3D.dispose` does not exist in three r170.
     this.dispatchEvent({ type: 'dispose' } as never);
   }
@@ -107,6 +137,7 @@ export class AutoLod extends LOD {
    */
   override addLevel(object: Object3D, distance = 0, hysteresis = 0): this {
     super.addLevel(object, distance, hysteresis);
+    this.settledLevel = -1;
     // `THREE.LOD.addLevel` inserts by distance; keep the errors at the same positions.
     const index = this.levels.findIndex((l) => l.object === object);
     this.levelErrors.splice(index, 0, distance / defaultDistance(1));
@@ -124,6 +155,7 @@ export class AutoLod extends LOD {
     const level = this.levels[index];
     const removed = super.removeLevel(distance);
     if (removed && level) {
+      this.settledLevel = -1;
       this.levelErrors.splice(index, 1);
       const raycast = levelRaycasts.get(level.object);
       levelRaycasts.delete(level.object);
@@ -167,6 +199,7 @@ export class AutoLod extends LOD {
   override copy(source: this, recursive = true): this {
     super.copy(source, recursive);
     this.levelErrors = [...source.levelErrors];
+    this.thresholdFov = source.thresholdFov;
     this.fadeDuration = source.fadeDuration;
     if (recursive) {
       const levelObjects = new Set(source.levels.map((l) => l.object));
@@ -180,6 +213,7 @@ export class AutoLod extends LOD {
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
     updateLevelDistances(this, params);
+    this.thresholdFov = params.fov;
   }
 }
 

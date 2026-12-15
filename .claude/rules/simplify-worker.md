@@ -38,4 +38,8 @@ paths:
 ## 中断（AbortSignal）
 
 - 待ち行列のジョブは除いて reject、実行中は `failJob`（その Worker を terminate。次の dispatch で作り直す）。
-- 投入済みジョブの Promise には `catch` を付けておく（unhandled にしない）。
+- 投入済みジョブの Promise には `catch` を付けておく（unhandled にしない）。ビルダーは `failFast`（`src/utils/failFast.ts`）の
+  `fail` を付け、1 つの失敗で同じビルドの他のジョブを取り消す。
+- 失敗（エラー応答・クラッシュ）の後の dispatch は `dispatchLater`（1 タスク後。同期だとビルダーの取り消しより先に次の
+  ジョブを Worker に渡してしまう）。`messageerror` は Worker 側が `UNREADABLE_REQUEST_ID` で返し、メイン側は
+  `onmessageerror` でそのジョブを失敗させる。`split` の例外もジョブの reject にする。

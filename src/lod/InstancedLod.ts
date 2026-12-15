@@ -12,8 +12,10 @@ import type { Camera, Intersection, Material, Raycaster } from 'three';
 import { fadeClonesOf, INSTANCED_FADE_ATTRIBUTE, setMaterials } from '../render/crossFade.js';
 import { fadeClock } from '../render/FadeController.js';
 import {
+  DEFAULT_FOV,
   DEFAULT_HYSTERESIS,
   defaultDistance,
+  orthographicDistance,
   updateLevelDistances,
   type ScreenSpaceErrorParams,
 } from './screenSpaceError.js';
@@ -121,6 +123,8 @@ export class InstancedLod extends Object3D {
   private readonly cullingView = new Matrix4();
   /** What the last selection depended on (see `sameSelection`). */
   private selectionKey: number[] = [];
+  /** The fov the thresholds were made for (see `orthographicDistance`). */
+  private thresholdFov = DEFAULT_FOV;
   private nextSelectionKey: number[] = [];
   private slots: LevelSlots | null = null;
   /** Camera position (local) of the last update. */
@@ -253,6 +257,7 @@ export class InstancedLod extends Object3D {
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
     updateLevelDistances(this, params);
+    this.thresholdFov = params.fov;
   }
 
   /**
@@ -278,13 +283,15 @@ export class InstancedLod extends Object3D {
     const cz = _camera.z;
     // Distances in world units (thresholds include the world scale, see updateThresholds).
     const distanceScale = this.matrixWorld.getMaxScaleOnAxis() / (camera.zoom ?? 1);
+    // Orthographic: the same distance for every instance, whatever the camera position.
+    const ortho = orthographicDistance(camera, this.thresholdFov);
 
     const rebuildAll = this.updateCulling(camera, cx, cy, cz) || this.needsRebuild;
     const moved = this.moveCamera(cx, cy, cz);
     // Instances outside `near` cannot switch until the camera is `nearRange` away from where it
     // was when they were all selected (see planNear).
     const all =
-      !this.sameSelection(distanceScale) ||
+      !this.sameSelection(distanceScale, ortho ?? -1) ||
       this.needsRebuild ||
       this.reference === null ||
       outOfRange(this.reference.distanceTo(_camera), this.nearRange);
@@ -306,7 +313,7 @@ export class InstancedLod extends Object3D {
       const dx = (positions[i * 3] as number) - cx;
       const dy = (positions[i * 3 + 1] as number) - cy;
       const dz = (positions[i * 3 + 2] as number) - cz;
-      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz) * distanceScale;
+      const distance = ortho ?? Math.sqrt(dx * dx + dy * dy + dz * dz) * distanceScale;
       const scale = scales[i] as number;
       const current = selected[i] as number;
 
@@ -357,7 +364,9 @@ export class InstancedLod extends Object3D {
           distance - (lower[next] as number) * scale,
           (upper[next] as number) * scale - distance,
         );
-        slack[i] = (previous[i] as number) < 0 ? room / distanceScale : 0;
+        // An orthographic camera can move anywhere without changing the selection.
+        slack[i] =
+          (previous[i] as number) >= 0 ? 0 : ortho === null ? room / distanceScale : Infinity;
       }
       if (!rebuildAll && !hidden && (next !== current || wasFading)) this.showInstance(i);
     }
@@ -399,6 +408,7 @@ export class InstancedLod extends Object3D {
     this.autoUpdate = source.autoUpdate;
     this.frustumCulling = source.frustumCulling;
     this.cullingMargin = source.cullingMargin;
+    this.thresholdFov = source.thresholdFov;
     for (const [i, level] of source.levels.entries()) {
       const geometry = i === 0 ? this.source.geometry : level.object.geometry;
       this.addInstancedLevel(geometry, source.levelErrors[i] ?? 0, level.hysteresis);
@@ -479,10 +489,10 @@ export class InstancedLod extends Object3D {
    * Whether the level selection would see the same inputs as last time apart from the camera
    * position (distance scale, instance count, level thresholds); remembers them if not.
    */
-  private sameSelection(distanceScale: number): boolean {
+  private sameSelection(distanceScale: number, orthographic: number): boolean {
     const key = this.nextSelectionKey;
     key.length = 0;
-    key.push(distanceScale, this.source.count);
+    key.push(distanceScale, orthographic, this.source.count);
     for (const level of this.levels) key.push(level.distance, level.hysteresis);
     const last = this.selectionKey;
     if (key.length === last.length && key.every((v, i) => v === last[i])) return true;

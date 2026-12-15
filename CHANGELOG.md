@@ -42,6 +42,25 @@ See [Migrating to 0.4](docs/guide/migration.md#from-0-3-to-0-4) for the breaking
 - Fix: `precompileFade` compiled the dithered clones of a mesh's own `customDepthMaterial` /
   `customDistanceMaterial` without the side and alpha test that three.js copies into them from the mesh's
   material, so the first fade of such a mesh still compiled a shadow program.
+- **Breaking:** `Hlod.frustumCulling` is off by default (like `InstancedLod`): with it on, nodes outside the view show
+  nothing and so cast no shadows into it. Set it to `true` for the previous behavior. Nodes entering or leaving the
+  view now switch at once instead of fading in at the edge of the screen.
+- Fade clones read every property from their original material, so changing a material later (a highlight color,
+  `wireframe`, a map, a new `clippingPlanes` array) also shows while fading; `fadeMaterialCache.dispose()` is no
+  longer needed after such changes.
+- With an orthographic camera, `AutoLod`, `InstancedLod`, `BatchedLod` and `Hlod` select by the on-screen error,
+  which depends on the zoom and the height of the view, not on the camera's distance (it was the distance divided
+  by the zoom, like `THREE.LOD`).
+- `Hlod.sourceOf(original)` gives the input mesh an original mesh (e.g. a raycast hit) was cloned from.
+- `buildLod` (unless `inPlace`), `buildHlod` and `importHlod` no longer throw on `userData` that JSON cannot copy
+  (circular references): the clone shares it.
+- `fadeMaterialCache` holds the original materials weakly: materials dropped without `dispose()` no longer stay in
+  memory with their clones.
+- When one job of `buildLodAsync` / `buildHlod` fails, the other jobs of the build are cancelled. A worker request
+  or response that cannot be deserialized (`messageerror`) now fails its job instead of leaving it pending, and so
+  does a job that cannot be split over workers. `WorkerLike` has an optional `onmessageerror`.
+- `AutoLod.update` does nothing while the shown level stays the same and nothing fades: it no longer visits the hidden
+  levels (and their meshes) or allocates in every frame.
 
 ## 0.3.0
 

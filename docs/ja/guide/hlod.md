@@ -63,7 +63,7 @@ hlod.dispose();
 ```ts
 hlod.pixelError = 2; // 許容する画面上の誤差（px）
 hlod.fadeDuration = 0.25; // クロスフェード時間（秒）
-hlod.frustumCulling = true; // 視錐台外のノードをまるごと飛ばす
+hlod.frustumCulling = false; // true で視錐台外のノードをまるごと飛ばす（その影は落ちなくなる）
 hlod.enabled = false; // false で常に元メッシュを表示（比較用）
 
 hlod.selection; // 直近の選択の結果
@@ -72,6 +72,8 @@ hlod.nodes; // 全ノード（HlodNode）
 ```
 
 `Hlod` のレイキャストは、表示中のものにかかわらず元メッシュに対して行い、ヒットは 1 回だけ、`object` は元メッシュ（入力メッシュの clone。ジオメトリとマテリアルは共有）になります。proxy にはヒットしません。
+`hlod.sourceOf(hit.object)` で clone 元の入力メッシュが得られます（proxy なら `null`）。clone は入力の `userData` を
+コピーします（three.js と同じ）。JSON でコピーできない `userData`（循環参照など）はコピーせずに共有します。
 
 ## 統計（`BuildHlodStats`）
 

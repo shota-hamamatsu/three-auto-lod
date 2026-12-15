@@ -3,13 +3,15 @@ import {
   DoubleSide,
   FrontSide,
   BasicDepthPacking,
+  Material,
+  MathUtils,
   MeshDepthMaterial,
   MeshDistanceMaterial,
   REVISION,
   RGBADepthPacking,
   Vector2,
 } from 'three';
-import type { Material, Mesh, Side, WebGLRenderer } from 'three';
+import type { Mesh, Side, WebGLRenderer } from 'three';
 
 /** Direction of a dithered fade. */
 export type FadeMode = 'in' | 'out';
@@ -113,15 +115,30 @@ export function fadeLevel(opacity: number, mode: FadeMode): number {
  * shader program per source material (their fade value is a uniform), and since three.js sets
  * up each material once, sharing them keeps fading cheap for meshes that fade for the first
  * time. Clones of a material are disposed when it is disposed (its `dispose` event).
+ *
+ * The clones read every property from their source material (see {@link createLiveClone}), so
+ * changes to it (a color, a map, clipping planes, `needsUpdate`) also show while fading.
+ *
+ * Source materials are held weakly: a material dropped without `dispose()` (e.g. a reloaded model)
+ * is garbage collected with its clones.
  */
 export class FadeMaterialCache {
-  private readonly clones = new Map<Material, Material[]>();
-  private readonly instancedClones = new Map<Material, Material[]>();
+  private readonly clones = new WeakMap<Material, Material[]>();
+  private readonly instancedClones = new WeakMap<Material, Material[]>();
+  /** The materials with clones (weakly), for {@link dispose} and {@link setNodeFade}. */
+  private readonly tracked = new Set<WeakRef<Material>>();
+  private readonly refs = new WeakMap<Material, WeakRef<Material>>();
+  private readonly finalizer = new FinalizationRegistry<WeakRef<Material>>((ref) => {
+    this.tracked.delete(ref);
+  });
   private readonly sources = new WeakMap<Material, Material>();
   private readonly specs = new WeakMap<Material, FadeSpec>();
   private nodeFade: NodeFadeApplier | null = null;
-  /** Dithering shadow materials per kind, keyed by the material they are specific to (or null). */
-  private readonly shadowClones = new Map<ShadowSetKey, Map<Material | null, Material[]>>();
+  /** Dithering shadow materials per kind: the shared set, and the sets specific to a material. */
+  private readonly shadowClones = new Map<
+    ShadowSetKey,
+    { shared: Material[] | null; variants: WeakMap<Material, Material[]> }
+  >();
   private readonly shadowSet = new WeakSet<Material>();
 
   /**
@@ -156,7 +173,7 @@ export class FadeMaterialCache {
       : createFadeClones(material, (m, spec) => this.createClone(m, spec));
     for (const clone of clones) this.sources.set(clone, material);
     map.set(material, clones);
-    this.onDispose(material);
+    this.track(material);
     return clones;
   }
 
@@ -168,14 +185,14 @@ export class FadeMaterialCache {
   allShadow(kind: ShadowKind, variant: Material | null, instanced = false): Material[] {
     const key: ShadowSetKey = instanced ? `${kind}-instanced` : kind;
     let perKind = this.shadowClones.get(key);
-    if (!perKind) this.shadowClones.set(key, (perKind = new Map<Material | null, Material[]>()));
-    const existing = perKind.get(variant);
+    if (!perKind) this.shadowClones.set(key, (perKind = { shared: null, variants: new WeakMap() }));
+    const existing = variant ? perKind.variants.get(variant) : perKind.shared;
     if (existing) return existing;
     const base = createShadowMaterial(kind);
     base.name = `${kind}${variant ? ` ${variant.name || variant.uuid}` : ''}`;
     const clones = instanced
-      ? [createFadeClone(base, 'instanced')]
-      : createFadeClones(base, (m, spec) => createFadeClone(m, spec));
+      ? [createFadeClone(base.clone(), base, 'instanced')]
+      : createFadeClones(base, (m, spec) => createFadeClone(m.clone(), m, spec));
     base.dispose();
     for (const clone of clones) {
       this.shadowSet.add(clone);
@@ -184,8 +201,12 @@ export class FadeMaterialCache {
       // set) the maps have no effect, so they are kept null for one deterministic program.
       if (!variant) for (const key of ['map', 'alphaMap']) pinNull(clone, key);
     }
-    perKind.set(variant, clones);
-    if (variant) this.onDispose(variant);
+    if (variant) {
+      perKind.variants.set(variant, clones);
+      this.track(variant);
+    } else {
+      perKind.shared = clones;
+    }
     return clones;
   }
 
@@ -201,11 +222,12 @@ export class FadeMaterialCache {
   setNodeFade(applier: NodeFadeApplier | null): void {
     this.nodeFade = applier;
     if (!applier) return;
-    for (const [source, clones] of this.clones) {
-      for (const clone of clones) applier(clone, this.specs.get(clone) as FadeSpec, source);
-    }
-    for (const [source, clones] of this.instancedClones) {
-      for (const clone of clones) applier(clone, 'instanced', source);
+    for (const source of this.trackedMaterials()) {
+      for (const clone of this.clones.get(source) ?? []) {
+        applier(clone, this.specs.get(clone) as FadeSpec, source);
+      }
+      for (const clone of this.instancedClones.get(source) ?? [])
+        applier(clone, 'instanced', source);
     }
   }
 
@@ -216,40 +238,62 @@ export class FadeMaterialCache {
 
   /** Disposes all clones (meshes still showing them must be restored first). */
   dispose(): void {
-    const sources = new Set([...this.clones.keys(), ...this.instancedClones.keys()]);
-    for (const material of sources) this.release(material);
+    for (const material of this.trackedMaterials()) this.release(material);
     for (const perKind of this.shadowClones.values()) {
-      for (const clones of perKind.values()) for (const clone of clones) clone.dispose();
+      for (const clone of perKind.shared ?? []) clone.dispose();
     }
     this.shadowClones.clear();
   }
 
   private createClone(material: Material, spec: FadeSpec): Material {
-    const clone = createFadeClone(material, spec);
+    const clone = createFadeClone(createLiveClone(material), material, spec);
     this.specs.set(clone, spec);
     this.nodeFade?.(clone, spec, material);
     return clone;
   }
 
-  /** Releases the clones made for `material` when it is disposed (once per material). */
-  private onDispose(material: Material): void {
-    if (material.hasEventListener('dispose', this.handleDispose)) return;
+  /**
+   * Remembers (weakly) that `material` has clones, and releases them when it is disposed (its
+   * `dispose` event).
+   */
+  private track(material: Material): void {
+    if (this.refs.has(material)) return;
+    const ref = new WeakRef(material);
+    this.refs.set(material, ref);
+    this.tracked.add(ref);
+    this.finalizer.register(material, ref, ref);
     material.addEventListener('dispose', this.handleDispose);
   }
 
+  /** The tracked materials that are still alive. */
+  private trackedMaterials(): Material[] {
+    const materials: Material[] = [];
+    for (const ref of this.tracked) {
+      const material = ref.deref();
+      if (material) materials.push(material);
+    }
+    return materials;
+  }
+
   private readonly handleDispose = (event: { target: Material }): void => {
-    event.target.removeEventListener('dispose', this.handleDispose);
     this.release(event.target);
   };
 
   private release(material: Material): void {
+    material.removeEventListener('dispose', this.handleDispose);
+    const ref = this.refs.get(material);
+    if (ref) {
+      this.tracked.delete(ref);
+      this.finalizer.unregister(ref);
+      this.refs.delete(material);
+    }
     for (const clone of this.clones.get(material) ?? []) clone.dispose();
     this.clones.delete(material);
     for (const clone of this.instancedClones.get(material) ?? []) clone.dispose();
     this.instancedClones.delete(material);
     for (const perKind of this.shadowClones.values()) {
-      for (const clone of perKind.get(material) ?? []) clone.dispose();
-      perKind.delete(material);
+      for (const clone of perKind.variants.get(material) ?? []) clone.dispose();
+      perKind.variants.delete(material);
     }
   }
 }
@@ -432,11 +476,44 @@ export function fadeClonesOf(
   };
 }
 
-function createFadeClone(material: Material, spec: FadeSpec): Material {
-  const clone = material.clone();
+/**
+ * A material that reads every property from `source` (its prototype) and has its own identity:
+ * `id` (from three's counter, which the renderers compare to switch materials), `uuid`, event
+ * listeners, and a `version` that follows the source's (so `source.needsUpdate = true` also
+ * rebuilds the clone's program). What is assigned to the clone itself (the fade, three's
+ * per-draw state of shadow materials) stays its own. A `ShaderMaterial` gets its own `uniforms`
+ * object holding the source's uniforms, so the fade uniform is not added to the source.
+ */
+export function createLiveClone(source: Material): Material {
+  const clone = Object.create(source) as Material & Record<string, unknown>;
+  Object.defineProperty(clone, 'id', { value: new Material().id });
+  Object.defineProperty(clone, 'uuid', {
+    value: MathUtils.generateUUID(),
+    writable: true,
+    enumerable: true,
+  });
+  clone._listeners = undefined;
+  let own = 0;
+  Object.defineProperty(clone, 'version', {
+    get: () => source.version + own,
+    set: (value: number) => {
+      own = value - source.version;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  const uniforms = (source as Partial<Record<'uniforms', Record<string, unknown>>>).uniforms;
+  if (uniforms) clone.uniforms = { ...uniforms };
+  return clone;
+}
+
+/**
+ * Makes `clone` (a copy of `material`, or one reading from it) draw the dither of `spec`.
+ */
+function createFadeClone(clone: Material, material: Material, spec: FadeSpec): Material {
   // `Material.copy` clones each plane, which would freeze moving clipping planes (e.g. a
   // section view) in the cached clones. Share the array so the planes stay live.
-  clone.clippingPlanes = material.clippingPlanes;
+  if (Object.hasOwn(clone, 'clippingPlanes')) clone.clippingPlanes = material.clippingPlanes;
   const baseCompile = material.onBeforeCompile.bind(material);
   const baseKey = material.customProgramCacheKey.bind(material);
   if (spec === 'instanced') {

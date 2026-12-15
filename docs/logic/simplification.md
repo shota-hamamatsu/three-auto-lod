@@ -55,6 +55,9 @@ The main thread only runs `toRawGeometry` (turning attributes into plain arrays)
      (helpers wait for input on their port, so waiting for each other could deadlock).
   3. If the preparer fails it sends an error to the helpers, and if a worker crashes the other workers of the
      same job are terminated before the job rejects.
+- **Failures**: a request or response that cannot be deserialized (`messageerror`) fails its job instead of leaving it
+  waiting, and when one job of `buildLodAsync` / `buildHlod` fails, the build cancels its other jobs (queued ones are
+  removed, running ones are terminated) instead of letting the pool finish them for nothing.
 
 ![The preparer sends prepared arrays to helpers through a MessageChannel and the levels are split between them](/images/worker-levels.en.svg)
 

@@ -1,7 +1,8 @@
 import { Frustum, Group, Matrix4, Object3D, Sphere, Vector3 } from 'three';
 import type { Box3, Camera, Material, Mesh } from 'three';
-import { distanceFactor } from '../lod/screenSpaceError.js';
+import { DEFAULT_FOV, distanceFactor, orthographicDistance } from '../lod/screenSpaceError.js';
 import { FadeController, fadeClock } from '../render/FadeController.js';
+import { sourceMeshOf } from './hlodInputs.js';
 
 /** Which variant of a node's proxy an {@link HlodProxy} is (they share their buffers). */
 export type HlodProxyKind = 'baked' | 'atlas' | 'textured';
@@ -140,6 +141,7 @@ class StaticGroup extends Group {
  *
  * Raycasting tests the original meshes (clones of the input meshes) whatever is shown, so each
  * hit is reported once with `object` set to an original mesh. Proxies are never hit.
+ * {@link sourceOf} gives the input mesh of an original mesh.
  */
 export class Hlod extends Object3D {
   readonly isHlod = true;
@@ -158,8 +160,13 @@ export class Hlod extends Object3D {
 
   /** Maximum allowed on-screen error of a proxy, in pixels. */
   pixelError = 2;
-  /** Skip nodes outside the camera frustum. */
-  frustumCulling = true;
+  /**
+   * Skip nodes outside the frustum of the camera passed to {@link update}: they show nothing,
+   * so the selection is cheaper and fewer meshes are drawn. Off by default: shadow passes draw
+   * what the view selected, so with it on, objects outside the view stop casting shadows into
+   * it. A node entering or leaving the view switches at once (no cross-fade).
+   */
+  frustumCulling = false;
   /** When `false`, {@link update} shows all original meshes (for comparison). */
   enabled = true;
   /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
@@ -179,6 +186,12 @@ export class Hlod extends Object3D {
   /** Every mesh managed by this HLOD (originals and proxy variants). */
   private readonly meshes: Mesh[] = [];
   private readonly fader = new FadeController();
+  /** The node each managed mesh belongs to, and the parent of each node (for culling). */
+  private readonly ownerOf = new Map<Mesh, HlodNode>();
+  private readonly parentOf = new Map<HlodNode, HlodNode>();
+  /** Nodes culled by the last selection and by the one before it. */
+  private culled = new Set<HlodNode>();
+  private previouslyCulled = new Set<HlodNode>();
   /** View of the last update (see `sameView`: 3 matrices and 5 values); NaN never compares equal. */
   private readonly lastView = new Float64Array(3 * 16 + 5).fill(NaN);
   private lastCamera: Camera | null = null;
@@ -200,11 +213,14 @@ export class Hlod extends Object3D {
         mesh.raycast = noRaycast;
         this.proxiesGroup.add(mesh);
         this.meshes.push(mesh);
+        this.ownerOf.set(mesh, node);
       }
       for (const mesh of node.originals) {
         this.originalsGroup.add(mesh);
         this.meshes.push(mesh);
+        this.ownerOf.set(mesh, node);
       }
+      for (const child of node.children) this.parentOf.set(child, node);
       node.children.forEach(visit);
     };
     visit(root);
@@ -238,6 +254,8 @@ export class Hlod extends Object3D {
     selection.depths = [];
     selection.originals = 0;
     selection.culledNodes = 0;
+    [this.previouslyCulled, this.culled] = [this.culled, this.previouslyCulled];
+    this.culled.clear();
     if (this.enabled) {
       this.select(camera, viewportHeight, selected);
     } else {
@@ -245,8 +263,17 @@ export class Hlod extends Object3D {
       selection.originals = selected.size;
     }
 
-    this.fader.update(selected, time);
+    const culling = this.culled.size > 0 || this.previouslyCulled.size > 0;
+    this.fader.update(selected, time, [], culling ? this.outsideView : undefined);
     selection.fading = this.fader.fading;
+  }
+
+  /**
+   * The input mesh that `original` (one of the original meshes, e.g. the `object` of a raycast
+   * hit) was cloned from by `buildHlod` / `importHlod`, or null for any other mesh (a proxy).
+   */
+  sourceOf(original: Mesh): Mesh | null {
+    return sourceMeshOf(original);
   }
 
   /** The meshes that may cross-fade (proxies and originals), for `precompileFade`. */
@@ -254,10 +281,23 @@ export class Hlod extends Object3D {
     return this.meshes;
   }
 
+  /**
+   * Whether a mesh's node (or an ancestor) is outside the view now or was in the previous
+   * selection: then it is not on screen while it is shown or hidden, so it switches at once.
+   */
+  private readonly outsideView = (object: Object3D): boolean => {
+    for (let node = this.ownerOf.get(object as Mesh); node; node = this.parentOf.get(node)) {
+      if (this.culled.has(node) || this.previouslyCulled.has(node)) return true;
+    }
+    return false;
+  };
+
   /** Restores all materials, disposes proxy geometries, then fires `dispose`. */
   override dispose(): void {
     this.fader.dispose();
     this.lastView.fill(NaN);
+    this.culled.clear();
+    this.previouslyCulled.clear();
     // The variants share attributes with the textured proxy; each geometry is disposed.
     for (const node of this.nodes) for (const { mesh } of node.proxies) mesh.geometry.dispose();
     // Materials made for this HLOD (the baked and atlas materials, and the atlas texture);
@@ -310,22 +350,26 @@ export class Hlod extends Object3D {
     _frustum.setFromProjectionMatrix(_projScreen);
     _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
     // Distance at which an error of 1 world unit projects to `pixelError` pixels.
+    const fov = camera.fov ?? DEFAULT_FOV;
     const k = distanceFactor({
-      fov: camera.fov ?? 50,
+      fov,
       viewportHeight,
       pixelError: this.pixelError,
     });
     const worldScale = this.matrixWorld.getMaxScaleOnAxis();
     const zoom = camera.zoom ?? 1;
+    // Orthographic: the same for every node (the size on screen does not depend on the distance).
+    const ortho = orthographicDistance(camera, fov);
 
     const visit = (node: HlodNode): void => {
       _sphere.copy(node.sphere).applyMatrix4(this.matrixWorld);
       if (this.frustumCulling && !_frustum.intersectsSphere(_sphere)) {
         selection.culledNodes++;
+        this.culled.add(node);
         return;
       }
-      // Divided by the zoom like THREE.LOD (orthographic cameras zoom instead of moving).
-      const distance = Math.max(_sphere.distanceToPoint(_cameraPosition), 0) / zoom;
+      // Divided by the zoom like THREE.LOD.
+      const distance = ortho ?? Math.max(_sphere.distanceToPoint(_cameraPosition), 0) / zoom;
       // Prefer the variants with fewer draw calls; they may need more distance (lost
       // texture detail).
       const proxy = node.proxies.find((p) => p.error * worldScale * k <= distance);

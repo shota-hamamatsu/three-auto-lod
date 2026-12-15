@@ -13,6 +13,7 @@ import type {
   SimplifyFromPortRequest,
   SimplifyResponse,
 } from './protocol.js';
+import { UNREADABLE_REQUEST_ID } from './protocol.js';
 
 type RequestBody =
   | Omit<PrepareAndSimplifyRequest, 'id'>
@@ -25,6 +26,8 @@ type RequestBody =
 export interface WorkerLike {
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
+  /** Set when present: a response that cannot be deserialized fails its job. */
+  onmessageerror?: ((event: MessageEvent) => void) | null;
   postMessage(message: unknown, transfer: Transferable[]): void;
   terminate(): void;
 }
@@ -350,7 +353,15 @@ export class SimplifyWorkerPool {
         this.slots.filter((s) => s.part === null).length + (this.size - this.slots.length);
       if (available === 0) return;
       const job = this.queue.shift() as Job;
-      const specs = job.split(Math.max(1, Math.min(job.desiredWorkers, available)));
+      let specs: PartSpec[];
+      try {
+        specs = job.split(Math.max(1, Math.min(job.desiredWorkers, available)));
+      } catch (error) {
+        // E.g. no `MessageChannel`: the job fails instead of staying unsettled.
+        job.settled = true;
+        job.reject(error instanceof Error ? error : new Error(String(error)));
+        continue;
+      }
       job.remaining = specs.length;
       for (const spec of specs) {
         const slot = this.idleSlot() as Slot;
@@ -374,18 +385,28 @@ export class SimplifyWorkerPool {
     slot.worker.onerror = (event: ErrorEvent) => {
       this.onWorkerError(slot, event);
     };
+    slot.worker.onmessageerror = () => {
+      this.onResponse(slot, {
+        id: slot.part?.id ?? -1,
+        ok: false,
+        error: 'Could not read a simplify worker response.',
+      });
+    };
     this.slots.push(slot);
     return slot;
   }
 
   private onResponse(slot: Slot, response: SimplifyResponse): void {
     const part = slot.part;
-    if (!part || part.id !== response.id) return;
+    if (!part) return;
+    if (response.id !== part.id && !(response.id === UNREADABLE_REQUEST_ID && !response.ok)) return;
     slot.part = null;
     part.slot = null;
     const job = part.job;
     if (!response.ok) {
       this.failJob(job, new Error(response.error));
+      this.dispatchLater();
+      return;
     } else if (!job.settled) {
       part.result = response.result;
       if (--job.remaining === 0) {
@@ -412,7 +433,15 @@ export class SimplifyWorkerPool {
         new Error(`Simplify worker failed: ${event.message || 'unknown error'}`),
       );
     }
-    this.dispatch();
+    this.dispatchLater();
+  }
+
+  /**
+   * Dispatches after the current task: after a failure, so that the builder can cancel the
+   * other jobs of the failed build (from its rejection handlers) before they are started.
+   */
+  private dispatchLater(): void {
+    setTimeout(() => this.dispatch(), 0);
   }
 
   /**

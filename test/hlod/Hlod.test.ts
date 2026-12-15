@@ -9,6 +9,7 @@ import {
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildHlod } from '../../src/hlod/buildHlod.js';
+import { exportHlod, importHlod } from '../../src/hlod/hlodData.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
@@ -123,7 +124,7 @@ describe('Hlod cross-fade', () => {
     expect(reselects(() => {})).toBe(false);
     expect(reselects(() => (hlod.enabled = false))).toBe(true);
     expect(reselects(() => (hlod.enabled = true))).toBe(true);
-    expect(reselects(() => (hlod.frustumCulling = false))).toBe(true);
+    expect(reselects(() => (hlod.frustumCulling = true))).toBe(true);
     expect(reselects(() => hlod.position.set(1, 0, 0))).toBe(true);
     expect(reselects(() => camera.updateProjectionMatrix())).toBe(false);
     expect(
@@ -146,6 +147,35 @@ describe('Hlod cross-fade', () => {
     hlod.selection.originals = -1;
     hlod.update(camera.clone(), 600, 0);
     expect(hlod.selection.originals).not.toBe(-1);
+  });
+
+  it('shows and hides nodes entering or leaving the view at once (frustumCulling)', async () => {
+    const hlod = await buildScene();
+    hlod.fadeDuration = 1;
+    hlod.frustumCulling = true;
+    const proxy = proxyOf(hlod.root)!;
+    const away = (): void => {
+      camera.position.set(6, 0, 100000);
+      camera.lookAt(6, 0, 200000);
+      camera.updateMatrixWorld();
+    };
+
+    look(100000);
+    hlod.update(camera, 800, 0);
+    expect(proxy.visible).toBe(true);
+    away();
+    hlod.update(camera, 800, 0.1);
+    expect(hlod.selection.culledNodes).toBe(1);
+    expect(proxy.visible).toBe(false);
+    expect(hlod.selection.fading).toBe(0);
+    look(100000);
+    hlod.update(camera, 800, 0.2);
+    expect(proxy.visible).toBe(true);
+    expect(isFaded(proxy)).toBe(false);
+    // A switch inside the view still fades.
+    look(3);
+    hlod.update(camera, 800, 0.3);
+    expect(hlod.selection.fading).toBe(5);
   });
 
   it('reverses a fade from its current opacity', async () => {
@@ -218,6 +248,37 @@ describe('Hlod raycast', () => {
       expect(hits).toHaveLength(1);
       expect(hits[0]!.object.name).toBe('m5');
     }
+  });
+
+  it('maps a hit original mesh back to the input mesh (built or imported)', async () => {
+    const root = new Group();
+    const material = new MeshStandardMaterial();
+    const inputs: Mesh[] = [];
+    for (let i = 0; i < 8; i++) {
+      const mesh = new Mesh(new SphereGeometry(1, 16, 8), material);
+      mesh.position.set(i * 3, 0, 0);
+      // userData that JSON cannot copy (circular) is shared instead of throwing.
+      mesh.userData = { id: i };
+      mesh.userData.self = mesh.userData;
+      root.add(mesh);
+      inputs.push(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
+    const built = (await buildHlod(root, { pool, maxMeshesPerLeaf: 2 })).hlod;
+    const imported = (await importHlod(root, await exportHlod(built), { pool })).hlod;
+    pool.dispose();
+    for (const hlod of [built, imported]) {
+      hlod.updateMatrixWorld(true);
+      const hit = new Raycaster(new Vector3(6, 0.1, 100), new Vector3(0, 0, -1)).intersectObject(
+        hlod,
+        true,
+      )[0]!;
+      const source = hlod.sourceOf(hit.object as Mesh);
+      expect(source).toBe(inputs[2]);
+      expect(hit.object.userData).toBe(inputs[2]!.userData);
+      expect(hlod.sourceOf(proxyOf(hlod.root)!)).toBeNull();
+    }
+    expect(inputs[2]!.userData.id).toBe(2); // the input is given back its userData
   });
 });
 

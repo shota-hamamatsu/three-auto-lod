@@ -20,6 +20,8 @@ import { createBatchedLod, extractBatchedGeometries } from './BatchedLod.js';
 import { InstancedLod } from './InstancedLod.js';
 import { emptySkipCounts, meshSkipReason, type SkipReason } from '../utils/skipReason.js';
 import { yieldToEventLoop } from '../utils/slicer.js';
+import { cloneSharingUncopyableUserData } from '../utils/userData.js';
+import { failFast } from '../utils/failFast.js';
 
 /** Options of {@link buildLod} and {@link buildLodAsync}. */
 export interface BuildLodOptions extends Omit<SimplifyOptions, 'lockPositions'> {
@@ -188,48 +190,57 @@ export async function buildLodAsync(
   const total = plan.geometries.size;
   let done = 0;
   options.onProgress?.(0, total);
+  // A failed geometry cancels the others.
+  const jobs = failFast(signal);
 
   try {
-    const jobs: Promise<[BufferGeometry, SimplifiedLevel[]]>[] = [];
+    const results: Promise<[BufferGeometry, SimplifiedLevel[]]>[] = [];
     // Largest first: they take longest and benefit most from level parallelism.
     const ordered = [...plan.geometries].sort((a, b) => b[1] - a[1]);
     for (const [geometry, triangles] of ordered) {
       // Posting copies the attribute arrays; yield between geometries to keep frames flowing.
       await yieldToEventLoop();
-      signal?.throwIfAborted();
+      jobs.signal.throwIfAborted();
       const { raw, transfer } = toRawGeometry(geometry, { forTransfer: true });
       const job = pool
-        .prepareAndSimplify(raw, plan.ratios, options, transfer, signal)
+        .prepareAndSimplify(raw, plan.ratios, options, transfer, jobs.signal)
         .then((result): [BufferGeometry, SimplifiedLevel[]] => {
           const kept = selectLevels(result.levels, triangles, plan.minReduction);
           options.onProgress?.(++done, total);
           return [geometry, createLevels(geometry, result, kept)];
         });
-      // Jobs started before an abort reject too; keep them from being reported as unhandled.
-      job.catch(() => undefined);
-      jobs.push(job);
+      // Also keeps jobs that reject after an abort from being reported as unhandled.
+      job.catch(jobs.fail);
+      results.push(job);
     }
-    const levels = new Map(await Promise.all(jobs));
+    const levels = new Map(await Promise.all(results));
     signal?.throwIfAborted();
     return applyPlan(plan, levels);
   } finally {
+    jobs.done();
     if (!options.pool) pool.dispose();
   }
 }
 
 /**
- * Clones `root` (with skeletons). `Object3D.copy` drops the custom shadow materials, and
+ * Clones `root` (with skeletons). `userData` that JSON cannot copy (circular) is shared with the
+ * clone instead of throwing. `Object3D.copy` drops the custom shadow materials, and
  * `BatchedMesh.copy` of three r170 the instance colors (it checks the target's color texture
  * instead of the source's), so they are copied here.
  */
 function cloneRoot(root: Object3D): Object3D {
-  const clone = cloneHierarchy(root);
   const sources: Object3D[] = [];
   root.traverse((object) => sources.push(object));
+  const { result: clone, shared } = cloneSharingUncopyableUserData(
+    () => sources,
+    () => cloneHierarchy(root),
+  );
   let i = 0;
   clone.traverse((object) => {
     const source = sources[i++];
     if (!source) return;
+    const userData = shared.get(source);
+    if (userData) object.userData = userData;
     copyShadowMaterials(source, object);
     if (!isBatchedMesh(object) || !isBatchedMesh(source)) return;
     const colors = (mesh: BatchedMesh): { image: { data: Float32Array } } | null =>

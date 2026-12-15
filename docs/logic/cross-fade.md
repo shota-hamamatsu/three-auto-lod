@@ -56,6 +56,14 @@ So each opacity gets its own clone.
 - Fading out is quantized from the complement side, so something entering at p and something leaving at 1 - p stay
   complementary after quantization.
 - Your materials are not modified. When the fade ends, the original material is restored.
+- A clone is not a copy: its prototype is the original material (`Object.create`), so it reads every property
+  (color, maps, clipping planes) from it and later changes show while fading. It has its own `id` (from three.js's
+  counter, which the renderer compares to switch materials), `uuid`, event listeners and a `version` that follows the
+  original's, so `needsUpdate` on the original rebuilds the clone's program too. A `ShaderMaterial` clone gets its own
+  `uniforms` object holding the original's uniforms, so the fade uniform is not added to the original. The shadow
+  materials below are made by the library and are plain copies.
+- The cache holds the original materials weakly (`WeakMap`, `WeakRef`): a material dropped without `dispose()`, such
+  as one of a reloaded model, is garbage collected with its clones.
 
 At first, clones were made per (mesh, material). But three.js performs first-time setup per material (computing
 parameters, cloning uniforms and so on), so frames where many meshes started fading at once were heavy.

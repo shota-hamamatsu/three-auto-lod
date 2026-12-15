@@ -147,7 +147,8 @@ The texture detail lost in the baked version is treated as error (`textureDetail
 
 `hlod.update` walks from the root and, at each node, picks in this order:
 
-1. Outside the frustum → skip the whole node
+1. Outside the frustum (only with `frustumCulling`, off by default) → skip the whole node; its meshes are shown or
+   hidden at once rather than faded, since they are off screen
 2. The error of the `baked` proxy within tolerance → the baked proxy (1 draw call)
 3. The error of the `atlas` proxy within tolerance → the atlas proxy (one more draw call per texture outside the atlas or unbakeable material)
 4. `error` within tolerance → the `textured` proxy

@@ -10,9 +10,11 @@ import {
 } from 'three';
 import type { Camera, DataTexture, Intersection, Raycaster } from 'three';
 import {
+  DEFAULT_FOV,
   DEFAULT_HYSTERESIS,
   defaultDistance,
   errorToDistance,
+  orthographicDistance,
   type ScreenSpaceErrorParams,
 } from './screenSpaceError.js';
 import { compactVertices } from '../simplify/prepareCore.js';
@@ -89,6 +91,8 @@ export class BatchedLod extends Object3D {
   readonly geometries: BatchedLodGeometry[];
   /** Original geometry id and level of each geometry id of {@link mesh}. */
   private readonly owners: { base: number; level: number }[] = [];
+  /** The fov the thresholds were made for (see `orthographicDistance`). */
+  private thresholdFov = DEFAULT_FOV;
 
   /**
    * Usually created by `buildLod` / `buildLodAsync`.
@@ -131,6 +135,7 @@ export class BatchedLod extends Object3D {
     }
     this.indexOwners();
     this.hysteresis = source.hysteresis;
+    this.thresholdFov = source.thresholdFov;
     this.autoUpdate = source.autoUpdate;
     if (recursive) {
       for (const child of source.children) if (child !== source.mesh) this.add(child.clone());
@@ -147,6 +152,7 @@ export class BatchedLod extends Object3D {
   updateThresholds(params: ScreenSpaceErrorParams): void {
     const k = errorToDistance(this, params);
     for (const g of this.geometries) g.distances = g.errors.map((e) => e * k);
+    this.thresholdFov = params.fov;
   }
 
   /** Selects the level of every instance for `camera`. */
@@ -158,6 +164,7 @@ export class BatchedLod extends Object3D {
     _inverse.copy(mesh.matrixWorld).invert();
     _camera.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(_inverse);
     const distanceScale = mesh.matrixWorld.getMaxScaleOnAxis() / (camera.zoom ?? 1);
+    const ortho = orthographicDistance(camera, this.thresholdFov);
     const info = internals(mesh)._instanceInfo;
     for (let id = 0; id < info.length; id++) {
       const instance = info[id];
@@ -171,7 +178,7 @@ export class BatchedLod extends Object3D {
       const dx = e[12] - _camera.x;
       const dy = e[13] - _camera.y;
       const dz = e[14] - _camera.z;
-      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz) * distanceScale;
+      const distance = ortho ?? Math.sqrt(dx * dx + dy * dy + dz * dz) * distanceScale;
       _scale.setFromMatrixScale(_matrix);
       const scale = Math.max(_scale.x, _scale.y, _scale.z);
 

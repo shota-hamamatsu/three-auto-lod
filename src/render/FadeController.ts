@@ -33,11 +33,14 @@ export class FadeController {
    * @param selected The objects that should be (fully) visible.
    * @param all Optional: every object that may be shown. Those that are neither selected
    *   nor fading are hidden (useful when objects start out visible, like `THREE.LOD` levels).
+   * @param instant Optional: objects for which it returns true are shown or hidden at once
+   *   instead of fading (e.g. ones outside the view, where a fade would only be seen late).
    */
   update(
     selected: ReadonlySet<Object3D>,
     time: number = fadeClock.now(),
     all: Iterable<Object3D> = [],
+    instant?: (object: Object3D) => boolean,
   ): void {
     const dt = this.lastTime === null ? Infinity : Math.max(0, time - this.lastTime);
     this.lastTime = time;
@@ -50,7 +53,10 @@ export class FadeController {
       const current = this.opacity.get(object) ?? 0;
       const isSelected = selected.has(object);
       // Selected objects move towards 1, others towards 0 (an object at its target stays).
-      const next = isSelected ? Math.min(1, current + step) : Math.max(0, current - step);
+      const objectStep = instant?.(object) ? Infinity : step;
+      const next = isSelected
+        ? Math.min(1, current + objectStep)
+        : Math.max(0, current - objectStep);
 
       if (next <= 0) {
         this.opacity.delete(object);

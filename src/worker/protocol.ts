@@ -115,6 +115,12 @@ export interface MergedProxy {
 }
 
 /** Message sent back from a simplification worker. */
+/**
+ * Response id of a request the worker could not read (its `messageerror`): it fails the request the
+ * worker is running (a worker runs one at a time).
+ */
+export const UNREADABLE_REQUEST_ID = 0;
+
 export type SimplifyResponse =
   | {
       id: number;

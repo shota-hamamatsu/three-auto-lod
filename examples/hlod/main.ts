@@ -303,7 +303,7 @@ async function precompileFadeShaders(): Promise<void> {
   const generation = ++fadeCompileGeneration;
   fadeCompile.pending = true;
   const start = performance.now();
-  // Materials may have changed (debug colors, wireframe): drop clones made from old state.
+  // Materials may have been replaced (debug colors): release the clones of the old ones.
   lib.fadeMaterialCache.dispose();
   const { variants, materials, shadowMaterials } = await precompileFade(
     renderer as FadeShaderCompiler,

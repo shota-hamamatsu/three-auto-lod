@@ -6,6 +6,7 @@ import {
   MeshDistanceMaterial,
   MeshStandardMaterial,
   Plane,
+  ShaderMaterial,
   SphereGeometry,
   Texture,
   Vector3,
@@ -114,6 +115,54 @@ describe('FadeMaterialCache', () => {
     expect(
       cache.clone(new MeshStandardMaterial(), { opacity: 0.5, mode: 'in' }).clippingPlanes,
     ).toBeNull();
+  });
+
+  it('follows later changes of the source material', () => {
+    const cache = new FadeMaterialCache();
+    const material = new MeshStandardMaterial({ color: 0xff0000 });
+    const clone = cache.clone(material, { opacity: 0.5, mode: 'in' }) as MeshStandardMaterial;
+    material.color.set(0x00ff00); // e.g. a hover highlight
+    material.map = new Texture();
+    const planes = [new Plane()];
+    material.clippingPlanes = planes; // a new array, not only moved planes
+    expect(clone.color.getHex()).toBe(0x00ff00);
+    expect(clone.map).toBe(material.map);
+    expect(clone.clippingPlanes).toBe(planes);
+    // A program change of the source (needsUpdate) rebuilds the clone too, not the other way.
+    const version = clone.version;
+    material.needsUpdate = true;
+    expect(clone.version).toBe(version + 1);
+    const sourceVersion = material.version;
+    clone.needsUpdate = true;
+    expect(clone.version).toBe(version + 2);
+    expect(material.version).toBe(sourceVersion);
+  });
+
+  it('gives each clone its own identity and events', () => {
+    const cache = new FadeMaterialCache();
+    const material = new MeshStandardMaterial();
+    const clones = cache.all(material);
+    const ids = new Set([material.id, ...clones.map((c) => c.id)]);
+    expect(ids.size).toBe(clones.length + 1);
+    expect(new Set([material.uuid, ...clones.map((c) => c.uuid)]).size).toBe(clones.length + 1);
+    let cloneDisposed = 0;
+    clones[0]!.addEventListener('dispose', () => cloneDisposed++);
+    expect(material.hasEventListener('dispose', () => undefined)).toBe(false);
+    clones[1]!.dispose(); // fires on the clone only
+    expect(cloneDisposed).toBe(0);
+    material.dispose(); // releases (disposes) every clone
+    expect(cloneDisposed).toBe(1);
+  });
+
+  it('keeps the fade uniform of a ShaderMaterial clone out of the source', () => {
+    const cache = new FadeMaterialCache();
+    const material = new ShaderMaterial({ uniforms: { tint: { value: 1 } } });
+    const clone = cache.clone(material, { opacity: 0.5, mode: 'in' }) as ShaderMaterial;
+    const shader = { uniforms: clone.uniforms, vertexShader: '', fragmentShader: 'void main() {}' };
+    clone.onBeforeCompile(shader as never, null as never);
+    expect(FADE_UNIFORM in clone.uniforms).toBe(true);
+    expect(FADE_UNIFORM in material.uniforms).toBe(false);
+    expect(clone.uniforms.tint).toBe(material.uniforms.tint); // the same values
   });
 });
 

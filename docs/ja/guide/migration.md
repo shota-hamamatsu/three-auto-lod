@@ -15,6 +15,7 @@
 3. proxy のジオメトリを読むコードでは、位置に proxy のメッシュの `matrix` を掛ける（[proxy のジオメトリ](#proxy-geometry-0-4)）。
 4. 0.3 で保存したデータをビルドし直して保存し直す（[保存データ](#saved-data-0-4)）。
 5. `SimplifyWorkerPool.simplify` や `fadeMaterialCache` を直接使っていたら [低水準の API](#lower-level-apis-0-4) を見る。
+6. `Hlod.frustumCulling` と正投影カメラの [変わった挙動](#behavior-0-4) を確かめる。
 
 ### WebGPU {#webgpu-0-4}
 
@@ -75,6 +76,13 @@ Float32 の位置とすべての UV を残すには `quantizeProxies: false` を
 形式のバージョンが 5 になりました。`importLod` / `importHlod` は 0.3 以前に保存したデータを reject します。
 ビルドし直して `exportLod` / `exportHlod` で保存し直してください。保存データをキャッシュしている（IndexedDB など）なら、
 キャッシュのキーにライブラリのバージョンを入れるか、読み込みが reject したらキャッシュを消してください。
+
+### 変わった挙動 {#behavior-0-4}
+
+- `Hlod.frustumCulling` は既定で off になりました（視野外のノードも影を落とすように）。0.3 の挙動にするには `true` に
+  します（選択は軽くなりますが、視野外の物体の影が消えます）。
+- 正投影カメラでは、`AutoLod`・`InstancedLod`・`BatchedLod`・`Hlod` がカメラの距離 / zoom ではなく、ズームと表示範囲の
+  高さでレベルを選びます。正投影の表示に合わせて `pixelError` を調整していたら確かめてください。
 
 ### 低水準の API {#lower-level-apis-0-4}
 

@@ -11,6 +11,7 @@ import { nodeBorderLocks } from './borderLocks.js';
 import { Hlod, texturedProxy, type HlodNode } from './Hlod.js';
 import { applyShadowFlags, createProxies, hlodRecords, hlodStats } from './hlodAssembly.js';
 import { cloneOriginal, collectItems, type Item } from './hlodInputs.js';
+import { failFast, type FailFast } from '../utils/failFast.js';
 import { createMergeJob, MaterialTable, type MergeItem } from './mergeMeshes.js';
 import { MAX_COARSENING, packPositions, positionStep } from './proxyPositions.js';
 import {
@@ -251,9 +252,11 @@ export async function buildHlod(
   const pool = options.pool ?? new SimplifyWorkerPool();
   let mergeTimeMs: number;
   let lockedBorderVertices = 0;
+  // A failed job cancels the others.
+  const jobs = failFast(signal);
   try {
     const locks = settings.lockNodeBorders
-      ? await nodeBorderLocks(rootNode, nodeItems, pool, signal, slice)
+      ? await nodeBorderLocks(rootNode, nodeItems, pool, jobs, slice)
       : new Map<HlodNode, Float32Array>();
     for (const positions of locks.values()) lockedBorderVertices += positions.length / 3;
     mergeTimeMs = await buildProxies(nodes, {
@@ -264,6 +267,7 @@ export async function buildHlod(
       atlas,
       locks,
       signal,
+      jobs,
       onProgress: options.onProgress,
     });
   } catch (error) {
@@ -273,6 +277,7 @@ export async function buildHlod(
     atlas?.material.dispose(); // and the atlas texture
     throw error;
   } finally {
+    jobs.done();
     if (!options.pool) pool.dispose();
   }
 
@@ -344,6 +349,8 @@ interface ProxyContext {
   /** Positions each node's proxy must keep (see `nodeBorderLocks`). */
   locks: ReadonlyMap<HlodNode, Float32Array>;
   signal: AbortSignal | undefined;
+  /** The signal of the pool jobs (also aborted when one fails). */
+  jobs: FailFast;
   onProgress: BuildHlodOptions['onProgress'];
 }
 
@@ -353,7 +360,7 @@ interface ProxyContext {
  * simplified in a worker. Returns the main-thread time spent collecting, in milliseconds.
  */
 async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Promise<number> {
-  const { settings, table, bake, atlas, signal } = ctx;
+  const { settings, table, bake, atlas, signal, jobs: jobAbort } = ctx;
   const slice = createSlicer(signal);
   const measureTextures =
     bake !== undefined && bake.textured > 0 && Number.isFinite(settings.textureDetailTolerance);
@@ -386,7 +393,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
     for (const node of nodes.filter((n) => n.depth === d)) {
       // Posting copies the merge inputs; yield between nodes to keep frames flowing.
       await yieldToEventLoop();
-      signal?.throwIfAborted();
+      jobAbort.signal.throwIfAborted();
       const childError = childMax(node, (c) => c.error);
       const markLost = (): void => {
         lost.add(node);
@@ -427,7 +434,7 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
             lockPositions: ctx.locks.get(node) ?? null,
             atlas: atlas !== null,
           },
-          signal,
+          jobAbort.signal,
         )
         .then((result) => {
           if (inputTriangles > 0 && result.indices.length === 0) {
@@ -445,8 +452,8 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
           node.proxies = createProxies(node, geometry, table.list, layouts, textureError);
           ctx.onProgress?.(++done, nodes.length);
         });
-      // Jobs started before an abort reject too; keep them from being reported as unhandled.
-      job.catch(() => undefined);
+      // Also keeps jobs that reject after an abort from being reported as unhandled.
+      job.catch(jobAbort.fail);
       jobs.push(job);
     }
     await Promise.all(jobs);

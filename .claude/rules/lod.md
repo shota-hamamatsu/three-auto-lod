@@ -20,7 +20,13 @@ paths:
     `removeLevel` も同じ位置を splice（ずれると `updateThresholds` の距離が別レベルの誤差になる）。
     `InstancedLod` / `BatchedLod` も同じ既定距離。ヒステリシスの既定は `DEFAULT_HYSTERESIS`（`AutoLod.addLevel` は `THREE.LOD` の API なので 0 のまま）。
   - `THREE.LOD.copy` はレベル以外の子を落とすので `copy` を上書きしている。
-  - `update(camera, time?)` の選択は `THREE.LOD` と同じ。時刻は `fadeClock.now()`（テストで差し替える）。
+  - `update(camera, time?)`: 選んだレベルが落ち着いたもの（`settledLevel`、フェードなし）と同じなら `fader.idle` だけで返す
+    （毎フレーム全レベルを辿らない）。レベルを足す・消す・dispose したら `settledLevel = -1`。
+    シャドウパスの判定（`inShadowPass`）は選択が変わるときだけ。
+  - 正投影カメラは `orthographicDistance(camera, thresholdFov)`（ズームと表示範囲の高さから、しきい値の fov の透視カメラで
+    同じ大きさに見える距離。位置によらない）。`thresholdFov` は `updateThresholds` で覚え、copy でも写す
+    （Instanced / Batched / Hlod も同じ。InstancedLod は正投影なら slack を Infinity に）。
+  - 選択は `THREE.LOD` と同じ。時刻は `fadeClock.now()`（テストで差し替える）。
     WebGPU のシャドウパスからの呼び出しは `inShadowPass` で無視する（Instanced / Batched も同じ）。
   - フェード中は複数レベルが見えるので、選択中レベルを自前で持つ（`getCurrentLevel()` も上書き）。
   - レイキャスト: `addLevel` でレベルの `raycast` を no-op（元の関数は WeakMap、`removeLevel` で戻す）にし、

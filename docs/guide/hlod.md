@@ -65,7 +65,7 @@ borders are locked where nodes meet (`lockNodeBorders`).
 ```ts
 hlod.pixelError = 2; // allowed screen-space error (px)
 hlod.fadeDuration = 0.25; // cross-fade duration (seconds)
-hlod.frustumCulling = true; // skip whole nodes outside the frustum
+hlod.frustumCulling = false; // true skips whole nodes outside the frustum (they cast no shadows then)
 hlod.enabled = false; // false always shows the original meshes (for comparison)
 
 hlod.selection; // result of the last selection
@@ -74,6 +74,8 @@ hlod.nodes; // all nodes (HlodNode)
 ```
 
 Raycasting an `Hlod` tests the original meshes whatever is shown, and reports each hit once with `object` set to an original mesh (a clone of the input mesh, sharing its geometry and material). Proxies are never hit.
+`hlod.sourceOf(hit.object)` gives the input mesh it was cloned from (`null` for a proxy). The clone copies the input's
+`userData` (as three.js does); `userData` that JSON cannot copy (circular references) is shared instead.
 
 ## Statistics (`BuildHlodStats`)
 

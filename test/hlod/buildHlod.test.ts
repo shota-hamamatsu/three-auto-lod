@@ -324,17 +324,18 @@ describe('Hlod.update', () => {
     expectExclusive(hlod.root);
   });
 
-  it('culls nodes outside the frustum', async () => {
+  it('culls nodes outside the frustum with frustumCulling', async () => {
     const { hlod } = await build();
+    hlod.frustumCulling = true;
     look([35, 5000, 35], [35, 10000, 35]); // looking away
     hlod.update(camera, 800);
     expect(hlod.selection.culledNodes).toBe(1);
     expect(hlod.proxiesGroup.children.some((p) => p.visible)).toBe(false);
   });
 
-  it('selects nodes outside the frustum when frustumCulling is off', async () => {
+  it('selects nodes outside the frustum by default (frustumCulling off)', async () => {
     const { hlod } = await build();
-    hlod.frustumCulling = false;
+    expect(hlod.frustumCulling).toBe(false);
     look([35, 5000, 35], [35, 10000, 35]); // looking away
     hlod.update(camera, 800);
     expect(hlod.selection.culledNodes).toBe(0);
@@ -342,14 +343,15 @@ describe('Hlod.update', () => {
     expect(proxyOf(hlod.root)!.visible).toBe(true);
   });
 
-  it('divides the camera distance by camera.zoom (orthographic cameras)', async () => {
+  it('selects by the zoom of an orthographic camera, not its distance', async () => {
     const { hlod } = await build();
-    hlod.frustumCulling = false;
+    // A view 200 units high on 800 px: an error e shows as e * 4 * zoom px (pixelError 2).
     const ortho = new OrthographicCamera(-100, 100, 100, -100, 0.1, 1e5);
-    ortho.position.set(135, 5000, 35);
-    ortho.lookAt(135, 0, 35);
-    ortho.updateMatrixWorld();
-    const selectAt = (zoom: number): { root: number; originals: number } => {
+    const rootZoom = 2 / (4 * hlod.root.proxies[0]!.error); // the root proxy just fits
+    const selectAt = (zoom: number, height: number): { root: number; originals: number } => {
+      ortho.position.set(135, height, 35);
+      ortho.lookAt(135, 0, 35);
+      ortho.updateMatrixWorld();
       ortho.zoom = zoom;
       ortho.updateProjectionMatrix();
       hlod.update(ortho, 800, 0);
@@ -358,9 +360,11 @@ describe('Hlod.update', () => {
         originals: hlod.selection.originals,
       };
     };
-    expect(selectAt(1)).toEqual({ root: 1, originals: 0 });
-    expect(selectAt(1e4)).toEqual({ root: 0, originals: 64 });
-    expect(selectAt(1)).toEqual({ root: 1, originals: 0 });
+    expect(selectAt(rootZoom * 0.9, 5000)).toEqual({ root: 1, originals: 0 });
+    expect(selectAt(1e4, 5000)).toEqual({ root: 0, originals: 64 });
+    // Moving an orthographic camera closer does not refine; zooming in does.
+    expect(selectAt(rootZoom * 0.9, 20)).toEqual({ root: 1, originals: 0 });
+    expect(selectAt(rootZoom * 1.1, 5000).root).toBe(0);
   });
 
   it('shows all originals when disabled', async () => {

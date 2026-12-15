@@ -17,10 +17,13 @@ paths:
 - 状態が変わりうるものだけを辿る（不透明度 1 で落ち着いた選択中のものは `settled` で飛ばす）。
   `idle(time)` は選択せず時計だけ進める（`Hlod.update` が選択を省いたフレーム用）。
 - 「落ち着いた後にもう一度 update する」ケースをテストに含める（表示し終えたメッシュが消える回帰があった）。
-- `FadeMaterialCache`: クローンは全メッシュで共有し、元マテリアルが `dispose` されたら破棄。クローン作成後の元マテリアルの
-  変更は反映されないので、変えたら `fadeMaterialCache.dispose()`。
-- `clippingPlanes` は配列ごと共有する（`createFadeClone`。`Material.copy` は `Plane` を clone するので、動かした面が
-  フェード中だけ古い位置になる）。
+- `FadeMaterialCache`: クローンは全メッシュで共有し、元マテリアルが `dispose` されたら破棄。元マテリアルは弱参照
+  （`WeakMap` + `dispose` / `setNodeFade` で辿る `WeakRef` の集合）。`Map` に戻さない（手放したモデルが解放されない）。
+- 元マテリアルのクローンは `createLiveClone`（`Object.create(source)`。プロパティを元から読むので後からの変更も反映）。
+  `id`（three のカウンタ。WebGLRenderer は id でマテリアルの切り替えを判定）・`uuid`・`_listeners`・`version`（元に追従）は
+  自前で持つ。`ShaderMaterial` は `uniforms` を浅いコピーにする（フェードの uniform を元に足さない）。
+  影用（ライブラリが作る depth / distance）は `clone()` のまま（`pinNull` / `copyShadowState` が自前のプロパティを書く）。
+- `FadeController.update` の `instant` を true にしたものはフェードせずに切り替える（Hlod のカリングの出入り）。
 
 ## three.js の挙動による制約
 

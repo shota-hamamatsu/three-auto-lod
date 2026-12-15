@@ -35,6 +35,11 @@ levels[i].distance = levelErrors[i] × ワールドスケール × k
 `matrixWorld.getMaxScaleOnAxis()` です。レベル選択そのものは `THREE.LOD` と同じ（カメラとの距離 / zoom、
 表示中のレベルにだけヒステリシス）です。
 
+正投影カメラでは画面上の大きさが距離によらず、誤差 e は `e × viewportHeight × zoom / (top − bottom)` px に見えます。
+そこで、切り替え距離と比べる距離には、しきい値の `fov`（`updateLodThresholds` では正投影カメラに 50°）の透視カメラが
+同じ大きさに見せる距離 `(top − bottom) / zoom / (2 tan(fov / 2))` を使います。レベルはカメラの位置ではなくズームで
+決まります。`InstancedLod`・`BatchedLod`・`Hlod` も同じです。
+
 `fov`・ビューポートの高さ・`pixelError`・オブジェクトのスケールが変わったら、`updateLodThresholds` を
 呼び直す必要があります。最初に呼ぶまでは、`fov` 50°・ビューポートの高さ 1080 px・`pixelError` 2・ワールドスケール 1
 を仮定した距離が入っているので、呼び忘れても一般的な画面ではそれらしい距離で切り替わります。

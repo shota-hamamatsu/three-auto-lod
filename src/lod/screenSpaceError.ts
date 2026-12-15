@@ -26,12 +26,34 @@ export function distanceFactor({
   return viewportHeight / (2 * tanHalfFov * Math.max(pixelError, 1e-6));
 }
 
+/** Field of view assumed for cameras without one (orthographic). @internal */
+export const DEFAULT_FOV = 50;
+
+/**
+ * For an orthographic camera, the distance to compare with switch distances: the size on screen
+ * does not depend on the distance there, only on the zoom and the height of the view, so this is
+ * the distance at which a perspective camera with `fov` (the one the thresholds were made for)
+ * shows things at the same size. Null for other cameras (use the distance divided by the zoom).
+ * @internal
+ */
+export function orthographicDistance(
+  camera: Camera & { zoom?: number },
+  fov: number,
+): number | null {
+  const ortho = camera as Partial<
+    Record<'isOrthographicCamera', boolean> & Record<'top' | 'bottom' | 'zoom', number>
+  >;
+  if (ortho.isOrthographicCamera !== true) return null;
+  const height = ((ortho.top ?? 1) - (ortho.bottom ?? -1)) / (ortho.zoom ?? 1);
+  return height / (2 * Math.tan(MathUtils.degToRad(fov) / 2));
+}
+
 /**
  * Screen-space error parameters assumed until thresholds are set with `updateLodThresholds`
  * (or `updateThresholds`): fov 50°, a 1080 px high viewport, 2 px error, world scale 1.
  */
 const DEFAULT_SCREEN_SPACE_ERROR: Readonly<ScreenSpaceErrorParams> = {
-  fov: 50,
+  fov: DEFAULT_FOV,
   viewportHeight: 1080,
   pixelError: 2,
 };
@@ -72,7 +94,8 @@ export function updateLevelDistances(
  * World matrices are updated first so that world scale is taken into account.
  * Call it after building (and on resize / fov change); until then the LoD objects assume a 50°
  * fov, a 1080 px high viewport, a 2 px error and world scale 1.
- * @param camera Its `fov` is used (50 when it has none, e.g. an orthographic camera).
+ * @param camera Its `fov` is used (50 when it has none, e.g. an orthographic camera, whose
+ *   zoom and view height decide the level instead of its distance).
  * @param viewportHeight Height of the viewport in CSS pixels.
  * @param pixelError Maximum allowed on-screen error in pixels. Larger = more aggressive LoD.
  */
@@ -83,7 +106,11 @@ export function updateLodThresholds(
   pixelError = 2,
 ): void {
   root.updateMatrixWorld();
-  const params: ScreenSpaceErrorParams = { fov: camera.fov ?? 50, viewportHeight, pixelError };
+  const params: ScreenSpaceErrorParams = {
+    fov: camera.fov ?? DEFAULT_FOV,
+    viewportHeight,
+    pixelError,
+  };
   root.traverse((object) => {
     // Flags rather than `instanceof`: the LoD classes import this module.
     const lod = object as Partial<
