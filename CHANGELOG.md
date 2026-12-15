@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 See [Migrating to 0.4](docs/guide/migration.md#from-0-3-to-0-4) for the breaking changes, with before / after code.
 
