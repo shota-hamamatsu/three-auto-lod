@@ -30,8 +30,8 @@ so that the switches are visible on this sample._
 - **Off the main thread**: simplification, attribute preparation and HLOD merging run in a worker
   pool.
 
-> Status: early (0.x). The API may change between minor versions. Upgrading from 0.2: see
-> [Migrating to 0.3](docs/guide/migration.md).
+> Status: early (0.x). The API may change between minor versions. Upgrading: see
+> [Migration](docs/guide/migration.md).
 
 ## Documentation
 
