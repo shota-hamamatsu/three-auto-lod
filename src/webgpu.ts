@@ -167,7 +167,7 @@ function applyAtlasNode(material: Material, inputs: AtlasShaderInputs): void {
 export function enableWebGPU(cache: FadeMaterialCache = fadeMaterialCache): void {
   setAtlasNodeApplier(applyAtlasNode);
   cache.setNodeFade((clone, spec, source) => {
-    // Fade clones of HLOD atlas materials need the atlas shader too (`clone()` drops it).
+    // Fade clones of HLOD atlas materials need the atlas shader too (it may be set after the clone).
     const atlas = atlasInputsOf(source);
     if (atlas) applyAtlasNode(clone, atlas);
     const material = clone as MaskedMaterial;

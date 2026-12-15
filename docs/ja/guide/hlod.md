@@ -63,7 +63,7 @@ hlod.dispose();
 ```ts
 hlod.pixelError = 2; // 許容する画面上の誤差（px）
 hlod.fadeDuration = 0.25; // クロスフェード時間（秒）
-hlod.frustumCulling = true; // 視錐台外のノードをまるごと飛ばす
+hlod.frustumCulling = false; // true で視錐台外のノードをまるごと飛ばす（その影は落ちなくなる）
 hlod.enabled = false; // false で常に元メッシュを表示（比較用）
 
 hlod.selection; // 直近の選択の結果

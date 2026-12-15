@@ -34,6 +34,11 @@ With and without HLOD (a group per material, no baking):
 
 Visual: the pixel difference from no HLOD (RGB difference > 30) is 0.13% at pixelError 2 and 0.22% even at 8.
 
+`frustumCulling` (off by default since 0.4, so that objects outside the view keep casting shadows), inside the city
+looking along it while the camera turns, measured alternately: off 6.2 ms per frame (`update` 0.5 ms, 728 originals
+selected, 292 calls), on 4.9 ms (`update` 0.4 ms, 243 originals, 290 calls, 31 nodes culled). The draw calls barely
+change because three.js culls the meshes outside the view anyway; with it off, the renderer only visits more of them.
+
 ### Vertex color baking
 
 8 materials baked. Total draw calls of leaf proxies 2,758 → 512 (one per proxy).

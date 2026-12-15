@@ -210,6 +210,39 @@ describe('AutoLod cross-fade', () => {
     expect(lod.isFading).toBe(false);
   });
 
+  it('does not visit the levels again while the shown level stays settled', () => {
+    const { lod, at, d1, d2 } = setup(1);
+    at((d1 + d2) / 2, 0);
+    let visits = 0;
+    for (const { object } of lod.levels) {
+      const traverse = object.traverse.bind(object);
+      object.traverse = (callback) => {
+        visits++;
+        traverse(callback);
+      };
+    }
+    at((d1 + d2) / 2, 1);
+    at((d1 + d2) / 2 + 1e-3, 2);
+    expect(visits).toBe(0);
+    expect(lod.levels.map((l) => l.object.visible)).toEqual([false, true, false]);
+    // A switch still fades (from the time of the last update), then settles again.
+    at(d2 * 2, 2.5);
+    expect(lod.isFading).toBe(true);
+    at(d2 * 2, 3.5);
+    expect(lod.levels.map((l) => l.object.visible)).toEqual([false, false, true]);
+    expect(lod.isFading).toBe(false);
+  });
+
+  it('hides a level added after the selection settled', () => {
+    const { lod, at, d1, d2 } = setup(0);
+    at((d1 + d2) / 2, 0);
+    const extra = new Mesh(new BoxGeometry(), material);
+    lod.addErrorLevel(extra, 1);
+    at((d1 + d2) / 2, 1);
+    expect(extra.visible).toBe(false);
+    expect(lod.getCurrentLevel()).toBe(1);
+  });
+
   it('ignores updates from the shadow pass of WebGPURenderer', () => {
     const { lod, at, d1, d2 } = setup(1);
     const scene = new Scene().add(lod);

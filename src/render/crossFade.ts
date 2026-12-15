@@ -3,13 +3,15 @@ import {
   DoubleSide,
   FrontSide,
   BasicDepthPacking,
+  Material,
+  MathUtils,
   MeshDepthMaterial,
   MeshDistanceMaterial,
   REVISION,
   RGBADepthPacking,
   Vector2,
 } from 'three';
-import type { Material, Mesh, Side, WebGLRenderer } from 'three';
+import type { Mesh, Side, WebGLRenderer } from 'three';
 
 /** Direction of a dithered fade. */
 export type FadeMode = 'in' | 'out';
@@ -113,6 +115,9 @@ export function fadeLevel(opacity: number, mode: FadeMode): number {
  * shader program per source material (their fade value is a uniform), and since three.js sets
  * up each material once, sharing them keeps fading cheap for meshes that fade for the first
  * time. Clones of a material are disposed when it is disposed (its `dispose` event).
+ *
+ * The clones read every property from their source material (see {@link createLiveClone}), so
+ * changes to it (a color, a map, clipping planes, `needsUpdate`) also show while fading.
  */
 export class FadeMaterialCache {
   private readonly clones = new Map<Material, Material[]>();
@@ -174,8 +179,8 @@ export class FadeMaterialCache {
     const base = createShadowMaterial(kind);
     base.name = `${kind}${variant ? ` ${variant.name || variant.uuid}` : ''}`;
     const clones = instanced
-      ? [createFadeClone(base, 'instanced')]
-      : createFadeClones(base, (m, spec) => createFadeClone(m, spec));
+      ? [createFadeClone(base.clone(), base, 'instanced')]
+      : createFadeClones(base, (m, spec) => createFadeClone(m.clone(), m, spec));
     base.dispose();
     for (const clone of clones) {
       this.shadowSet.add(clone);
@@ -225,7 +230,7 @@ export class FadeMaterialCache {
   }
 
   private createClone(material: Material, spec: FadeSpec): Material {
-    const clone = createFadeClone(material, spec);
+    const clone = createFadeClone(createLiveClone(material), material, spec);
     this.specs.set(clone, spec);
     this.nodeFade?.(clone, spec, material);
     return clone;
@@ -432,11 +437,44 @@ export function fadeClonesOf(
   };
 }
 
-function createFadeClone(material: Material, spec: FadeSpec): Material {
-  const clone = material.clone();
+/**
+ * A material that reads every property from `source` (its prototype) and has its own identity:
+ * `id` (from three's counter, which the renderers compare to switch materials), `uuid`, event
+ * listeners, and a `version` that follows the source's (so `source.needsUpdate = true` also
+ * rebuilds the clone's program). What is assigned to the clone itself (the fade, three's
+ * per-draw state of shadow materials) stays its own. A `ShaderMaterial` gets its own `uniforms`
+ * object holding the source's uniforms, so the fade uniform is not added to the source.
+ */
+export function createLiveClone(source: Material): Material {
+  const clone = Object.create(source) as Material & Record<string, unknown>;
+  Object.defineProperty(clone, 'id', { value: new Material().id });
+  Object.defineProperty(clone, 'uuid', {
+    value: MathUtils.generateUUID(),
+    writable: true,
+    enumerable: true,
+  });
+  clone._listeners = undefined;
+  let own = 0;
+  Object.defineProperty(clone, 'version', {
+    get: () => source.version + own,
+    set: (value: number) => {
+      own = value - source.version;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  const uniforms = (source as Partial<Record<'uniforms', Record<string, unknown>>>).uniforms;
+  if (uniforms) clone.uniforms = { ...uniforms };
+  return clone;
+}
+
+/**
+ * Makes `clone` (a copy of `material`, or one reading from it) draw the dither of `spec`.
+ */
+function createFadeClone(clone: Material, material: Material, spec: FadeSpec): Material {
   // `Material.copy` clones each plane, which would freeze moving clipping planes (e.g. a
   // section view) in the cached clones. Share the array so the planes stay live.
-  clone.clippingPlanes = material.clippingPlanes;
+  if (Object.hasOwn(clone, 'clippingPlanes')) clone.clippingPlanes = material.clippingPlanes;
   const baseCompile = material.onBeforeCompile.bind(material);
   const baseKey = material.customProgramCacheKey.bind(material);
   if (spec === 'instanced') {

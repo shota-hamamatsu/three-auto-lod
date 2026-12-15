@@ -324,17 +324,18 @@ describe('Hlod.update', () => {
     expectExclusive(hlod.root);
   });
 
-  it('culls nodes outside the frustum', async () => {
+  it('culls nodes outside the frustum with frustumCulling', async () => {
     const { hlod } = await build();
+    hlod.frustumCulling = true;
     look([35, 5000, 35], [35, 10000, 35]); // looking away
     hlod.update(camera, 800);
     expect(hlod.selection.culledNodes).toBe(1);
     expect(hlod.proxiesGroup.children.some((p) => p.visible)).toBe(false);
   });
 
-  it('selects nodes outside the frustum when frustumCulling is off', async () => {
+  it('selects nodes outside the frustum by default (frustumCulling off)', async () => {
     const { hlod } = await build();
-    hlod.frustumCulling = false;
+    expect(hlod.frustumCulling).toBe(false);
     look([35, 5000, 35], [35, 10000, 35]); // looking away
     hlod.update(camera, 800);
     expect(hlod.selection.culledNodes).toBe(0);

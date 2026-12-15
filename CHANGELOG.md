@@ -42,6 +42,14 @@ See [Migrating to 0.4](docs/guide/migration.md#from-0-3-to-0-4) for the breaking
 - Fix: `precompileFade` compiled the dithered clones of a mesh's own `customDepthMaterial` /
   `customDistanceMaterial` without the side and alpha test that three.js copies into them from the mesh's
   material, so the first fade of such a mesh still compiled a shadow program.
+- **Breaking:** `Hlod.frustumCulling` is off by default (like `InstancedLod`): with it on, nodes outside the view show
+  nothing and so cast no shadows into it. Set it to `true` for the previous behavior. Nodes entering or leaving the
+  view now switch at once instead of fading in at the edge of the screen.
+- Fade clones read every property from their original material, so changing a material later (a highlight color,
+  `wireframe`, a map, a new `clippingPlanes` array) also shows while fading; `fadeMaterialCache.dispose()` is no
+  longer needed after such changes.
+- `AutoLod.update` does nothing while the shown level stays the same and nothing fades: it no longer visits the hidden
+  levels (and their meshes) or allocates in every frame.
 
 ## 0.3.0
 

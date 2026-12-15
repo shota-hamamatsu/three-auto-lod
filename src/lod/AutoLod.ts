@@ -34,6 +34,12 @@ export class AutoLod extends LOD {
   levelErrors: number[] = [];
   private readonly fader = new FadeController();
   private selectedLevel = 0;
+  /**
+   * The level the fader settled on (shown alone, nothing fading), or -1 when the next
+   * {@link update} must run in full; with the level count it was settled with.
+   */
+  private settledLevel = -1;
+  private settledCount = 0;
 
   /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
   get fadeDuration(): number {
@@ -58,11 +64,9 @@ export class AutoLod extends LOD {
    * @param time Current time in seconds; defaults to `fadeClock.now()`.
    */
   override update(camera: Camera & { zoom?: number }, time: number = fadeClock.now()): void {
-    // WebGPURenderer calls this again with the shadow camera; keep the selection for the view.
-    if (inShadowPass(this)) return;
     const levels = this.levels;
     if (levels.length <= 1) {
-      super.update(camera);
+      if (!inShadowPass(this)) super.update(camera);
       return;
     }
     _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
@@ -77,14 +81,31 @@ export class AutoLod extends LOD {
       if (i === this.selectedLevel) levelDistance -= levelDistance * level.hysteresis;
       if (distance < levelDistance) break;
     }
-    this.selectedLevel = i - 1;
+    const selectedLevel = i - 1;
 
-    const selected = (levels[this.selectedLevel] as (typeof levels)[number]).object;
+    // The common case: the same level, shown alone. Nothing to change, so this costs no
+    // traversal or allocation (and needs no shadow-pass check: it changes nothing either).
+    if (
+      selectedLevel === this.settledLevel &&
+      levels.length === this.settledCount &&
+      this.fader.fading === 0
+    ) {
+      this.fader.idle(time);
+      return;
+    }
+    // WebGPURenderer calls this again with the shadow camera; keep the selection for the view.
+    if (inShadowPass(this)) return;
+    this.selectedLevel = selectedLevel;
+
+    const selected = (levels[selectedLevel] as (typeof levels)[number]).object;
     this.fader.update(
       new Set([selected]),
       time,
       levels.map((l) => l.object),
     );
+    // Once nothing fades, every other level is hidden and `selected` is shown alone.
+    this.settledLevel = this.fader.fading === 0 ? selectedLevel : -1;
+    this.settledCount = levels.length;
   }
 
   /** The objects that may cross-fade (the levels), for `precompileFade`. */
@@ -95,6 +116,7 @@ export class AutoLod extends LOD {
   /** Restores the materials of fading levels and fires `dispose`. */
   override dispose(): void {
     this.fader.dispose();
+    this.settledLevel = -1;
     // Not `super.dispose()`: `Object3D.dispose` does not exist in three r170.
     this.dispatchEvent({ type: 'dispose' } as never);
   }
@@ -107,6 +129,7 @@ export class AutoLod extends LOD {
    */
   override addLevel(object: Object3D, distance = 0, hysteresis = 0): this {
     super.addLevel(object, distance, hysteresis);
+    this.settledLevel = -1;
     // `THREE.LOD.addLevel` inserts by distance; keep the errors at the same positions.
     const index = this.levels.findIndex((l) => l.object === object);
     this.levelErrors.splice(index, 0, distance / defaultDistance(1));
@@ -124,6 +147,7 @@ export class AutoLod extends LOD {
     const level = this.levels[index];
     const removed = super.removeLevel(distance);
     if (removed && level) {
+      this.settledLevel = -1;
       this.levelErrors.splice(index, 1);
       const raycast = levelRaycasts.get(level.object);
       levelRaycasts.delete(level.object);

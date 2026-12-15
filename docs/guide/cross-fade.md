@@ -18,20 +18,10 @@ _Right after changing pixelError from 2 to 16, mid-fade. The old and new proxies
 Only while a mesh is fading, its material is temporarily swapped for a clone with the dither injected, and
 restored when the fade ends. Clones are made per original material and shared by all meshes (`fadeMaterialCache`).
 
-::: warning After changing a material
-Clones are created from the original material as it was at its first fade. If you later change its color,
-wireframe and so on, call the following so that the clones are recreated.
-
-```ts
-import { fadeMaterialCache } from 'three-auto-lod';
-fadeMaterialCache.dispose();
-```
-
+The clones read every property from the original material, so changing it later (its color for a highlight,
+`wireframe`, a map, the clipping planes, with `needsUpdate` where three.js needs it) also applies while fading.
 If you `material.dispose()` the original material, its clones are disposed automatically.
-
-Clipping planes are shared with the clones: moving a `Plane` of `material.clippingPlanes` (a section view, for
-example) also applies while fading. Only replacing the array itself needs `fadeMaterialCache.dispose()`.
-:::
+`fadeMaterialCache.dispose()` releases every clone at once, for example after replacing many materials.
 
 ## Precompiling shaders
 

@@ -164,9 +164,8 @@ materials) plus proxy meshes. Main options (`BuildHlodOptions`): `maxMeshesPerLe
 
 `AutoLod`, `InstancedLod` and `Hlod` have a `fadeDuration` (seconds, default 0.25; 0 switches instantly).
 Fading meshes temporarily use shared dithering clones of their materials; your materials are
-never modified. Clones are created from a material the first time it fades, so if you change a
-material afterwards (color, wireframe, ...), call `fadeMaterialCache.dispose()`. Clipping planes
-are shared with the clones, so moving them needs no call.
+never modified. The clones read every property from your material, so changing it later (a
+highlight color, wireframe, clipping planes, ...) also shows while fading.
 
 Call `precompileFade(renderer, scene, camera)` after lights, fog and shadows are set up, since
 they affect the compiled programs. Shadow maps (`PCFShadowMap`, `BasicShadowMap`, `VSMShadowMap`)
@@ -194,6 +193,7 @@ explicit time.
   the proxy error). Importing a very large HLOD takes 0.5–0.65 s (35,000 meshes, decompressed in
   workers); with 141,000 meshes it takes about 3 s and its JSON header is parsed in one 170–270 ms
   task.
+- `Hlod.frustumCulling` (off by default) skips nodes outside the view, which then cast no shadows.
 - `BatchedLod` switches without a cross-fade; `InstancedMesh` / `BatchedMesh` are not part of HLOD.
 - `InstancedLod` draws off-screen instances unless `frustumCulling` is on, and with it on they
   cast no shadows (culling uses the rendering camera). It keeps a matrix buffer per level, and

@@ -65,7 +65,7 @@ borders are locked where nodes meet (`lockNodeBorders`).
 ```ts
 hlod.pixelError = 2; // allowed screen-space error (px)
 hlod.fadeDuration = 0.25; // cross-fade duration (seconds)
-hlod.frustumCulling = true; // skip whole nodes outside the frustum
+hlod.frustumCulling = false; // true skips whole nodes outside the frustum (they cast no shadows then)
 hlod.enabled = false; // false always shows the original meshes (for comparison)
 
 hlod.selection; // result of the last selection

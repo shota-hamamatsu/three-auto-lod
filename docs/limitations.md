@@ -59,13 +59,13 @@
   the node gets no proxy and its children are drawn instead (the root of the generated 200x200 city).
 - Proxies have buffers of their own (the originals often share geometry): the generated 200x200 city (141,200
   meshes, 45.8 M triangles from 5 geometries) has 35.7 M proxy triangles, 1.45 GB of proxy buffers.
+- With `frustumCulling` on, nodes outside the camera's view show nothing, so they cast no shadows into it (it is
+  off by default).
 - While the camera moves, selection walks every node (proportional to the node count). It is not redone while the
   view is still.
 
 ## Cross-fade
 
 - Both the old and the new are drawn while fading, so draw calls increase temporarily.
-- After changing an original material, call `fadeMaterialCache.dispose()` (moving its clipping planes does not
-  need it).
 - `precompileFade` approximates the vertex layout, so a missed variant is compiled on its first fade.
 - With `VSMShadowMap`, if nothing is drawn in the shadow map behind a shadow caster, its shadow mostly disappears while fading.

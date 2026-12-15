@@ -18,20 +18,10 @@ _pixelError を 2 → 16 に変えた直後のフェード途中。新旧の pro
 フェード中のメッシュだけ、マテリアルを「ディザを注入したクローン」に一時的に差し替え、終わったら元に戻します。
 クローンは元マテリアルごとに作り、全メッシュで共有します（`fadeMaterialCache`）。
 
-::: warning マテリアルを変更したら
-クローンは最初にフェードしたときの元マテリアルから作られます。その後に元マテリアルの色・wireframe などを
-変えた場合は、クローンを作り直させるために次を呼んでください。
-
-```ts
-import { fadeMaterialCache } from 'three-auto-lod';
-fadeMaterialCache.dispose();
-```
-
+クローンはすべてのプロパティを元マテリアルから読むので、後から元マテリアルを変えても（ハイライトの色、`wireframe`、
+マップ、クリッピング面など。three.js が必要とする場合は `needsUpdate` も）フェード中に反映されます。
 元マテリアルを `material.dispose()` した場合は、そのクローンは自動で破棄されます。
-
-クリッピング面はクローンと共有します。`material.clippingPlanes` の `Plane` を動かす（断面表示など）だけなら
-フェード中にも反映されます。配列自体を差し替えた場合だけ `fadeMaterialCache.dispose()` が必要です。
-:::
+`fadeMaterialCache.dispose()` はすべてのクローンをまとめて解放します（多くのマテリアルを差し替えた後など）。
 
 ## シェーダの事前コンパイル
 

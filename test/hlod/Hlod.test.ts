@@ -123,7 +123,7 @@ describe('Hlod cross-fade', () => {
     expect(reselects(() => {})).toBe(false);
     expect(reselects(() => (hlod.enabled = false))).toBe(true);
     expect(reselects(() => (hlod.enabled = true))).toBe(true);
-    expect(reselects(() => (hlod.frustumCulling = false))).toBe(true);
+    expect(reselects(() => (hlod.frustumCulling = true))).toBe(true);
     expect(reselects(() => hlod.position.set(1, 0, 0))).toBe(true);
     expect(reselects(() => camera.updateProjectionMatrix())).toBe(false);
     expect(
@@ -146,6 +146,35 @@ describe('Hlod cross-fade', () => {
     hlod.selection.originals = -1;
     hlod.update(camera.clone(), 600, 0);
     expect(hlod.selection.originals).not.toBe(-1);
+  });
+
+  it('shows and hides nodes entering or leaving the view at once (frustumCulling)', async () => {
+    const hlod = await buildScene();
+    hlod.fadeDuration = 1;
+    hlod.frustumCulling = true;
+    const proxy = proxyOf(hlod.root)!;
+    const away = (): void => {
+      camera.position.set(6, 0, 100000);
+      camera.lookAt(6, 0, 200000);
+      camera.updateMatrixWorld();
+    };
+
+    look(100000);
+    hlod.update(camera, 800, 0);
+    expect(proxy.visible).toBe(true);
+    away();
+    hlod.update(camera, 800, 0.1);
+    expect(hlod.selection.culledNodes).toBe(1);
+    expect(proxy.visible).toBe(false);
+    expect(hlod.selection.fading).toBe(0);
+    look(100000);
+    hlod.update(camera, 800, 0.2);
+    expect(proxy.visible).toBe(true);
+    expect(isFaded(proxy)).toBe(false);
+    // A switch inside the view still fades.
+    look(3);
+    hlod.update(camera, 800, 0.3);
+    expect(hlod.selection.fading).toBe(5);
   });
 
   it('reverses a fade from its current opacity', async () => {
