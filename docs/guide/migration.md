@@ -1,11 +1,109 @@
-# Migrating to 0.3
+# Migration
+
+Breaking changes between minor versions, with before / after code. Most are caught by the TypeScript compiler;
+the behavior changes listed in each section are not.
+
+## From 0.3 to 0.4 {#from-0-3-to-0-4}
+
+0.4 makes large scenes cheaper (`InstancedLod` while the camera moves, HLOD proxy memory and saved data size) and
+trims APIs that only existed for older code. **Saved data from 0.3 cannot be imported**: build and save it again.
+
+### Checklist (0.4) {#checklist-0-4}
+
+1. Replace `enableWebGPUFade()` with `enableWebGPU()` ([WebGPU](#webgpu-0-4)).
+2. Read HLOD proxies from `HlodNode.proxies` ([HLOD nodes](#hlod-nodes-0-4)).
+3. If you read proxy geometries, apply the proxy mesh's `matrix` to their positions
+   ([Proxy geometry](#proxy-geometry-0-4)).
+4. Rebuild and save again any data saved with 0.3 ([Saved data](#saved-data-0-4)).
+5. If you used `SimplifyWorkerPool.simplify` or `fadeMaterialCache` directly, see
+   [Lower-level APIs](#lower-level-apis-0-4).
+
+### WebGPU {#webgpu-0-4}
+
+`enableWebGPUFade()` was removed from `three-auto-lod/webgpu`. `enableWebGPU()` enables the cross-fades as before and
+also the texture atlas of HLOD atlas proxies. Call it before building or importing an HLOD, and before rendering.
+
+```ts
+// 0.3
+import { enableWebGPUFade } from 'three-auto-lod/webgpu';
+enableWebGPUFade();
+// 0.4
+import { enableWebGPU } from 'three-auto-lod/webgpu';
+enableWebGPU();
+```
+
+### HLOD nodes {#hlod-nodes-0-4}
+
+An `HlodNode` holds its proxy variants in one array, `proxies: HlodProxy[]`, with the fewest draw calls first. Each
+entry is `{ kind, mesh, error }`, where `kind` is `'baked'`, `'atlas'` or `'textured'`. A node without a proxy has an
+empty array (0.3: `proxy === null`). A variant that would equal another one is left out, as `bakedProxy` /
+`atlasProxy` were `null` in 0.3. `HlodNode.error` is still the geometric error.
+
+| 0.3                                 | 0.4                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------ |
+| `proxy`                             | the entry with `kind === 'textured'`                                                 |
+| `bakedProxy`, `bakedError`          | the entry with `kind === 'baked'`: its `mesh`, `error`                               |
+| `atlasProxy`, `atlasError`          | the entry with `kind === 'atlas'`: its `mesh`, `error`                               |
+| `textureError`, `atlasTextureError` | removed: a variant's `error` is `max(node.error, textureError)`, as `bakedError` was |
+| `proxy === null` (no proxy)         | `proxies.length === 0`                                                               |
+
+```ts
+// 0.3
+const mesh = node.proxy;
+const baked = node.bakedProxy ?? node.proxy;
+// 0.4
+const variant = (kind: HlodProxyKind) => node.proxies.find((p) => p.kind === kind);
+const mesh = variant('textured')?.mesh ?? null;
+const baked = (variant('baked') ?? variant('textured'))?.mesh ?? null;
+```
+
+### Proxy geometry {#proxy-geometry-0-4}
+
+This changes no types. With `quantizeProxies` (on by default), proxy positions are normalized 16-bit integers
+(`Int16Array`), and each proxy mesh's `matrix` maps them back to the `Hlod`'s local space. Drawing and raycasting need
+no change. Code that reads the positions of a proxy geometry must apply the mesh's matrix:
+
+```ts
+const { mesh } = node.proxies[0]!;
+const p = new Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position'), i);
+p.applyMatrix4(mesh.matrix); // 0.3: the attribute held these values directly
+```
+
+Proxies also have no `uv` attribute when no material of the node reads one (no texture and no shader of its own).
+Pass `quantizeProxies: false` to keep Float32 positions and all UVs (it uses more memory).
+
+### Saved data {#saved-data-0-4}
+
+The format version is now 5. `importLod` / `importHlod` reject data saved by 0.3 or earlier. Build again and save
+again with `exportLod` / `exportHlod`. If you cache saved data (for example in IndexedDB), include the library version
+in the cache key, or clear the cache when importing rejects.
+
+### Lower-level APIs {#lower-level-apis-0-4}
+
+- `SimplifyWorkerPool.simplify` (simplifying already prepared arrays) was removed, with its undocumented `compact`
+  option. Create a pool and pass it as `pool` to `buildLodAsync` / `buildHlod` / `importHlod`. To simplify one
+  geometry, use `simplifyGeometry`. `prepareAndSimplify`, `mergeAndSimplify` and `borderPositions` are now marked
+  internal and may change without notice.
+- `fadeMaterialCache` has one accessor per use. `spec` is `{ opacity, mode }`, or `'instanced'` for `InstancedLod`
+  clones whose opacity is per instance:
+
+| 0.3                                     | 0.4                                              |
+| --------------------------------------- | ------------------------------------------------ |
+| `get(material, opacity, mode)`          | `clone(material, { opacity, mode })`             |
+| `instanced(material)`                   | `clone(material, 'instanced')`                   |
+| `shadow(kind, material, opacity, mode)` | `shadowClone(kind, material, { opacity, mode })` |
+| `instancedShadow(kind, material)`       | `shadowClone(kind, material, 'instanced')`       |
+| `all(material)`                         | `all(material, instanced?)`                      |
+| `size`                                  | removed                                          |
+
+## From 0.2 to 0.3 {#from-0-2-to-0-3}
 
 0.3 makes the public API consistent before it settles. Most changes are renames that the TypeScript
 compiler points out; a few change defaults or behavior without a type error (see
 [Behavior changes](#behavior-changes)). The saved data format is the same as 0.2: data exported with
 0.2 imports in 0.3 without rebuilding.
 
-## Checklist
+### Checklist
 
 1. Rename the types and options in [Renamed types and options](#renamed-types-and-options).
 2. Update code that reads build statistics or `Hlod.selection`
@@ -16,7 +114,7 @@ compiler points out; a few change defaults or behavior without a type error (see
 5. Check the [behavior changes](#behavior-changes): hysteresis defaults, the switch distances before
    `updateLodThresholds`, and the GLSL fade uniform.
 
-## Renamed types and options
+### Renamed types and options
 
 | 0.2                              | 0.3                                                         |
 | -------------------------------- | ----------------------------------------------------------- |
@@ -34,9 +132,9 @@ const result = await buildLodAsync(root, { pool, instances: true });
 const result = await buildLodAsync(root, { pool, convertInstances: true });
 ```
 
-## Statistics
+### Statistics
 
-### `BuildLodStats`
+#### `BuildLodStats`
 
 ```ts
 // 0.2
@@ -45,7 +143,7 @@ stats.levelTriangles[i];
 stats.levels[i].triangles;
 ```
 
-### `BuildHlodStats`
+#### `BuildHlodStats`
 
 | 0.2                            | 0.3                                                     |
 | ------------------------------ | ------------------------------------------------------- |
@@ -71,7 +169,7 @@ console.log(stats.meshes, stats.drawCallsPerDepth[0], stats.atlasTextures);
 console.log(stats.hlodMeshes, stats.depths[0]?.drawCalls.baked, stats.atlas.textures);
 ```
 
-### `HlodSelection` (`Hlod.selection`)
+#### `HlodSelection` (`Hlod.selection`)
 
 | 0.2                  | 0.3                 |
 | -------------------- | ------------------- |
@@ -81,7 +179,7 @@ console.log(stats.hlodMeshes, stats.depths[0]?.drawCalls.baked, stats.atlas.text
 
 The new types are `HlodDepthStats` and `HlodSelectionDepth`.
 
-## Builder options
+### Builder options
 
 Builders accept only the simplification options that apply to them.
 
@@ -92,7 +190,7 @@ Builders accept only the simplification options that apply to them.
 - `BuildLodOptions` no longer takes `lockPositions` (it was one array for the whole scene). To lock
   vertices of one mesh, simplify it yourself with `simplifyGeometry` and its `lockPositions`.
 
-## Removed exports
+### Removed exports
 
 | 0.2 export                                                | 0.3                                                                                        |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -103,7 +201,7 @@ Builders accept only the simplification options that apply to them.
 
 `SkipReason` is still exported from the main entry.
 
-## Behavior changes
+### Behavior changes
 
 These do not cause type errors, so check them by hand.
 

@@ -8,7 +8,7 @@ LoD（Level of Detail）を自動生成して表示するライブラリです�
 - 描画は `WebGLRenderer` と `WebGPURenderer` に対応します（WebGPU の注意は [WebGPU](./webgpu)）。
 
 ::: warning 0.x
-API はマイナーバージョンで変わることがあります。0.2 からの更新は [0.3 への移行](./migration) を参照してください。
+API はマイナーバージョンで変わることがあります。以前のバージョンからの更新は [移行ガイド](./migration) を参照してください。
 :::
 
 ## インストール

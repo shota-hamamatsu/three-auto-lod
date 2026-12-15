@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+See [Migrating to 0.4](docs/guide/migration.md#from-0-3-to-0-4) for the breaking changes, with before / after code.
+
 - `InstancedLod` no longer rewrites every instance while the camera moves: a switching instance moves between the
   level buffers in place and only the written slots are uploaded, and each frame selects only the instances near a
   switch (every instance is selected again after the camera has moved some distance). 1,000,000 instances while
@@ -43,7 +45,7 @@
 
 ## 0.3.0
 
-See [Migrating to 0.3](docs/guide/migration.md) for the breaking changes, with before / after code.
+See [Migrating to 0.3](docs/guide/migration.md#from-0-2-to-0-3) for the breaking changes, with before / after code.
 
 - **Breaking:** public API names made consistent:
   - `HlodBuildResult` → `BuildHlodResult`, `HlodBuildStats` → `BuildHlodStats` (like `BuildLodResult` /

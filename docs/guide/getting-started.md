@@ -8,7 +8,7 @@ three.js (glTF / OBJ / FBX / STL and so on).
 - Renders with `WebGLRenderer` and `WebGPURenderer` (see [WebGPU](./webgpu) for notes).
 
 ::: warning 0.x
-The API may change in minor versions. Upgrading from 0.2: see [Migrating to 0.3](./migration).
+The API may change in minor versions. Upgrading from an earlier version: see [Migration](./migration).
 :::
 
 ## Install
