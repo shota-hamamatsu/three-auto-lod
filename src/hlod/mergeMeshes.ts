@@ -1,4 +1,5 @@
-import type { BufferGeometry, Color, Material, Matrix4 } from 'three';
+import { Material } from 'three';
+import type { BufferGeometry, Color, Matrix4 } from 'three';
 import { ATLAS_TILE, type MergeInput, type MergeRange } from '../simplify/mergeCore.js';
 import type { RawGeometry } from '../simplify/prepareCore.js';
 import { toRawGeometry } from '../simplify/simplifyGeometry.js';
@@ -75,6 +76,8 @@ export function materialRank(
 
 /** Attributes a merge reads. */
 const MERGE_ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color', ATLAS_TILE];
+/** The same without UVs, for meshes whose materials do not read them. */
+const MERGE_ATTRIBUTES_NO_UV = MERGE_ATTRIBUTES.filter((name) => !/^uv\d*$/.test(name));
 
 /** Plain-data form of a merge, as run by `mergeArrays` (in a worker or in place). */
 export interface MergeJob {
@@ -118,13 +121,14 @@ export function createMergeJob(
   const geometries: RawGeometry[] = [];
   const transfer: ArrayBuffer[] = [];
   let triangles = 0;
+  // UVs take a quarter of a proxy's vertex buffers: keep them only if a material may read them.
+  const only = items.some((item) => [item.material].flat().some(readsUv))
+    ? MERGE_ATTRIBUTES
+    : MERGE_ATTRIBUTES_NO_UV;
   const inputs = items.map((item): MergeInput => {
     let g = geometryIndex.get(item.geometry);
     if (g === undefined) {
-      const raw = toRawGeometry(item.geometry, {
-        forTransfer: true,
-        only: MERGE_ATTRIBUTES,
-      });
+      const raw = toRawGeometry(item.geometry, { forTransfer: true, only });
       g = geometries.length;
       geometries.push(raw.raw);
       transfer.push(...raw.transfer);
@@ -153,6 +157,19 @@ export function createMergeJob(
     };
   });
   return { geometries, inputs, transfer, triangles };
+}
+
+/**
+ * Whether `material` may read UVs: it has a texture, or a shader that is not a built-in one
+ * (shader and node materials, `onBeforeCompile`).
+ */
+export function readsUv(material: Material): boolean {
+  const m = material as Material & { isShaderMaterial?: boolean; isNodeMaterial?: boolean };
+  if (m.isShaderMaterial === true || m.isNodeMaterial === true) return true;
+  if (material.onBeforeCompile !== Material.prototype.onBeforeCompile) return true;
+  return Object.values(material).some(
+    (value) => (value as { isTexture?: boolean } | null)?.isTexture === true,
+  );
 }
 
 /** Triangle ranges of `geometry` with the material each is drawn with (like `Mesh`). */

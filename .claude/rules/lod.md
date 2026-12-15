@@ -32,13 +32,19 @@ paths:
   **`createPlan` の対象判定や走査順を変えたら保存データの `FORMAT_VERSION` を上げる**。同じジオメトリは 1 回だけ簡略化。置き換え（`applyPlan`）は全ジョブの完了後に行う（中断しても `inPlace` の入力が変わらないように）。大きいジオメトリから投入する。スキップ理由は `stats.skipped`。
 - `InstancedLod`:
   - `isLOD = true` の duck typing でレンダラに `update(camera)` を呼ばせる（`THREE.LOD` は継承しない）。
-  - 行列・色の正は `source`（シーンに入れない）。`instanceMatrix.version` / `instanceColor.version` / `count` の変化で
-    キャッシュし直す。変化があったフレームだけ全インスタンスを書き直す。
+  - 行列・色の正は `source`（シーンに入れない）。`instanceMatrix.version` / `instanceColor.version` / `count` の変化と
+    カリングの変化のフレームだけ全インスタンスを書き直す（`rebuild`）。それ以外は `LevelSlots`
+    （`instancedLevelSlots.ts`）で変わったインスタンスのスロットだけを書き、`addUpdateRange` で部分アップロードする。
+    全体アップロードが描画前に部分アップロードで上書きされないよう、`onBeforeRender` まで `pending` を保つ。
+  - 選択: 全選択のときに余裕距離（`keepRanges` の上下の閾値まで）を記録し、カメラが基準から `nearRange` 離れるまでは
+    `near` のインスタンスだけを選択する（`planNear`）。フェード中のインスタンスは余裕 0 で必ず `near` に入れる
+    （入れないとフェードが進まない）。選択の規則を変えたら `keepRanges` も変える（ずれると切り替えを取りこぼす。
+    テストは毎フレーム全選択との比較）。
   - `lodFade` は属性・index を共有する別 `BufferGeometry`（`shareGeometry`）に付ける。**この共有ジオメトリは dispose
     しない**（WebGL の geometry dispose は共有属性の GPU バッファも消す）。
   - `frustumCulling` は既定 off（シャドウパスは update を呼ばないので、on だと視野外の影が消える）。カリング中の
     インスタンスはフェードなしで切り替え、フェード中にカリングされたらフェードを終える。選択は全インスタンスで続ける。
-  - 選択の省略は `sameSelection` / `selectionKey`。レイキャストは `source` に委譲して `object` を書き換える。
+  - 選択の省略は `sameSelection` / `selectionKey`（カメラ位置以外）と `moveCamera`。レイキャストは `source` に委譲して `object` を書き換える。
   - インスタンス数の getter は `instanceCount`（Object3D に r18x で `count` がある）。
 - `BatchedLod`:
   - `getGeometryRangeAt`（index は vertexStart を足した値）。レベルは `compactGeometry` で使う頂点だけに詰める。

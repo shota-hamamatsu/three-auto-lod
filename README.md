@@ -188,7 +188,7 @@ explicit time.
   `textureDetailTolerance`).
 - The HLOD error is geometric: the holes of alpha-tested materials move with the simplified surface,
   and many objects that are each smaller than the error (a far-away city) are removed although
-  together they are visible. Proxies have their own buffers (2.0 GB for a 141,200-mesh city).
+  together they are visible. Proxies have their own buffers (1.45 GB for a 141,200-mesh city).
 - On WebGPU, `precompileFade` does not handle shadow materials.
 - Saved HLOD data stores proxy positions and UVs with less precision than when built (far below
   the proxy error). Importing a very large HLOD takes 0.5–0.65 s (35,000 meshes, decompressed in
@@ -197,8 +197,8 @@ explicit time.
 - `BatchedLod` switches without a cross-fade; `InstancedMesh` / `BatchedMesh` are not part of HLOD.
 - `InstancedLod` draws off-screen instances unless `frustumCulling` is on, and with it on they
   cast no shadows (culling uses the rendering camera). It keeps a matrix buffer per level, and
-  while the camera moves its selection is proportional to the instance count (about 35 ms per
-  frame for 1,000,000 instances).
+  while the camera moves it selects every instance again from time to time (about 13 ms for
+  1,000,000 instances, every few hundred frames at walking speed).
 - Saved LoD / HLOD data must be imported with the same model, and the data format may change
   between 0.x versions (build again in that case).
 - With `VSMShadowMap`, a fading shadow caster with nothing behind it in the shadow map loses most

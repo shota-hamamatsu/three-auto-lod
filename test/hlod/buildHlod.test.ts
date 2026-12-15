@@ -453,7 +453,8 @@ describe('buildHlod borders and proxy storage', () => {
   }
 
   it('keeps the vertices where tiles of different nodes meet', async () => {
-    const { hlod, stats } = await buildTerrain(true);
+    // Without packing the positions on a grid (see the test below), they are kept exactly.
+    const { hlod, stats } = await buildTerrain(true, { quantizeProxies: false });
     expect(stats.lockedBorderVertices).toBeGreaterThan(0);
     const leaves = hlod.nodes.filter((n) => n.children.length === 0);
     expect(leaves).toHaveLength(16);
@@ -468,7 +469,7 @@ describe('buildHlod borders and proxy storage', () => {
   });
 
   it('may move those vertices without border locks', async () => {
-    const { hlod, stats } = await buildTerrain(false);
+    const { hlod, stats } = await buildTerrain(false, { quantizeProxies: false });
     expect(stats.lockedBorderVertices).toBe(0);
     const missing = hlod.nodes
       .filter((n) => n.children.length === 0)
@@ -487,8 +488,41 @@ describe('buildHlod borders and proxy storage', () => {
     expect(normal.array).toBeInstanceOf(Int8Array);
     expect(normal.normalized).toBe(true);
     expect(color.array).toBeInstanceOf(Uint8Array);
-    expect(geometry.getAttribute('position').array).toBeInstanceOf(Float32Array);
     expect(Math.hypot(normal.getX(0), normal.getY(0), normal.getZ(0))).toBeCloseTo(1, 1);
+  });
+
+  it('packs proxy positions into Int16 on a grid finer than the proxy error', async () => {
+    const [packed, exact] = [
+      await buildTerrain(true),
+      await buildTerrain(true, { quantizeProxies: false }),
+    ];
+    packed.hlod.nodes.forEach((node, i) => {
+      const proxies = node.proxies.map((p) => p.mesh);
+      const geometry = (proxyOf(node) as Mesh).geometry;
+      const position = geometry.getAttribute('position');
+      expect(position.array).toBeInstanceOf(Int16Array);
+      expect(position.normalized).toBe(true);
+      // Every variant draws the packed buffer with the same matrix.
+      for (const mesh of proxies) {
+        expect(mesh.geometry.getAttribute('position')).toBe(position);
+        expect(mesh.matrix.equals(proxies[0]!.matrix)).toBe(true);
+      }
+      // Leaves are merged from the same inputs (parents from quantized normals and colors).
+      if (node.children.length > 0) return;
+      const reference = (proxyOf(exact.hlod.nodes[i]!) as Mesh).geometry.getAttribute('position');
+      expect(position.count).toBe(reference.count);
+      const step = node.error / 32;
+      const p = new Vector3();
+      const q = new Vector3();
+      for (let v = 0; v < position.count; v++) {
+        p.fromBufferAttribute(position, v).applyMatrix4(proxies[0]!.matrix);
+        q.fromBufferAttribute(reference, v);
+        expect(p.distanceTo(q)).toBeLessThanOrEqual(step);
+      }
+      // Bounds in the packed space still enclose the positions.
+      const box = geometry.boundingBox!.clone().applyMatrix4(proxies[0]!.matrix);
+      expect(box.distanceToPoint(p)).toBeLessThan(1e-4);
+    });
   });
 
   it('keeps float normals and colors with quantizeProxies: false', async () => {

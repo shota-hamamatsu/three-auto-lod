@@ -17,6 +17,10 @@ export interface HlodProxy {
    *   materials share one draw call.
    */
   kind: HlodProxyKind;
+  /**
+   * The proxy mesh (in the {@link Hlod}'s local space). With `quantizeProxies` its positions are
+   * 16-bit grid coordinates and its `matrix` maps them back: apply it to read positions.
+   */
   mesh: Mesh;
   /**
    * Error of this variant in local units: the node's geometric `error`, or more when texture

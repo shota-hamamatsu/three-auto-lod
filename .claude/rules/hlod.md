@@ -26,6 +26,12 @@ paths:
 - proxy の結合・簡略化は Worker（`pool.mergeAndSimplify`）。メインは `createMergeJob` で入力を作るだけ（`mergeTimeMs`）。
   結果は `compact` で proxy 専用の頂点バッファにする（結合入力を参照し続けるとメモリが深さ倍）。
 - 子 proxy の再結合では `MERGE_ATTRIBUTES` にない属性が落ちる。proxy に属性を足したらここにも足す（テストあり）。
+  UV はノードのどのマテリアルも読まない（`readsUv`）とき結合しない。
+- 位置の Int16 化（`proxyPositions.ts` の `packPositions`）は **親を作り終えた深さだけ**（親の結合は子の Float32 の
+  境界位置がロックと一致することに頼る）。格子は保存データと同じ `positionStep`（0 基準）で、proxy のメッシュ（3 種とも）に
+  一様スケール + 平行移動の `matrix` を持たせ、箱・球も詰めた空間へ写す。収まらなければ格子を `MAX_COARSENING` 倍まで粗くする
+  （ステップは保存データに入る）。書き出しは `unpackedPositions` で格子値に戻し、読み込みは Worker が保存値から直接 Int16 にして
+  `adoptPackedPositions`（中心は min + 32767 で揃う。ビルドと読み込みで位置・行列が一致。テストあり）。
 - 境界の固定: 位置は Worker（`borders`）で求め、メインで結合と **同じ `transformPoint`** で変換する（ビット一致のため）。
 - 誤差予算は `maxError` で渡す（比率だけだと `Prune` が物体を丸ごと消す）。三角形があったのに結果が空なら proxy を
   作らず `lost`（誤差は子の最大）。子が `lost` なら親も `lost`（結合すると穴）。保存データでは proxy が null のノード。

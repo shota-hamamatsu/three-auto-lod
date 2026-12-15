@@ -40,21 +40,21 @@ hlod.dispose();
 
 ## Options (`BuildHlodOptions`)
 
-| Option                   | Default | Description                                                                                                    |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------- |
-| `maxMeshesPerLeaf`       | `16`    | Maximum meshes per leaf node                                                                                   |
-| `proxyErrorRatio`        | `0.01`  | Error budget of a proxy (relative to the node radius). Larger means lighter proxies that are not used up close |
-| `minProxyRatio`          | `0`     | Do not simplify a proxy below this ratio                                                                       |
-| `minProxyTriangles`      | `64`    | Do not simplify a proxy below this triangle count                                                              |
-| `proxyVertexColors`      | `true`  | Bake simple materials into vertex colors so that one proxy is one draw call                                    |
-| `bakeTextures`           | `true`  | Also bake textured materials as their average color                                                            |
-| `textureDetailTolerance` | `0.02`  | Tolerance for counting texture detail lost by baking as error. `Infinity` ignores it                           |
-| `textureAtlas`           | `true`  | Pack textures into one atlas so that textured proxies are one draw call too                                    |
-| `atlasTileSize`          | `256`   | Size of one texture in the atlas (texels, a power of two). Halved when the atlas would exceed 4096²            |
-| `lockNodeBorders`        | `true`  | Keep border vertices where meshes of different nodes meet fixed (no gaps at seams such as terrain tiles)       |
-| `quantizeProxies`        | `true`  | Store proxy normals and vertex colors as 8-bit integers (less memory and smaller saved data)                   |
-| `pool` / `onProgress`    | -       | Worker pool / progress after each proxy                                                                        |
-| `signal`                 | -       | An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build))                    |
+| Option                   | Default | Description                                                                                                                                       |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxMeshesPerLeaf`       | `16`    | Maximum meshes per leaf node                                                                                                                      |
+| `proxyErrorRatio`        | `0.01`  | Error budget of a proxy (relative to the node radius). Larger means lighter proxies that are not used up close                                    |
+| `minProxyRatio`          | `0`     | Do not simplify a proxy below this ratio                                                                                                          |
+| `minProxyTriangles`      | `64`    | Do not simplify a proxy below this triangle count                                                                                                 |
+| `proxyVertexColors`      | `true`  | Bake simple materials into vertex colors so that one proxy is one draw call                                                                       |
+| `bakeTextures`           | `true`  | Also bake textured materials as their average color                                                                                               |
+| `textureDetailTolerance` | `0.02`  | Tolerance for counting texture detail lost by baking as error. `Infinity` ignores it                                                              |
+| `textureAtlas`           | `true`  | Pack textures into one atlas so that textured proxies are one draw call too                                                                       |
+| `atlasTileSize`          | `256`   | Size of one texture in the atlas (texels, a power of two). Halved when the atlas would exceed 4096²                                               |
+| `lockNodeBorders`        | `true`  | Keep border vertices where meshes of different nodes meet fixed (no gaps at seams such as terrain tiles)                                          |
+| `quantizeProxies`        | `true`  | Store proxy normals and vertex colors as 8-bit integers, UVs as half floats and positions as 16-bit integers (less memory and smaller saved data) |
+| `pool` / `onProgress`    | -       | Worker pool / progress after each proxy                                                                                                           |
+| `signal`                 | -       | An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build))                                                       |
 
 Of the simplification options of [mesh LoD](./mesh-lod#options-buildlodoptions), `normalWeight`, `colorWeight` and `prune`
 work too. `maxError` and `lockBorder` are not accepted: the error of each proxy comes from `proxyErrorRatio`, and

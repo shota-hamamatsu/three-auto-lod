@@ -12,6 +12,7 @@ import { Hlod, texturedProxy, type HlodNode } from './Hlod.js';
 import { applyShadowFlags, createProxies, hlodRecords, hlodStats } from './hlodAssembly.js';
 import { cloneOriginal, collectItems, type Item } from './hlodInputs.js';
 import { createMergeJob, MaterialTable, type MergeItem } from './mergeMeshes.js';
+import { MAX_COARSENING, packPositions, positionStep } from './proxyPositions.js';
 import {
   bakeLayouts,
   buildAtlas,
@@ -102,7 +103,9 @@ export interface BuildHlodOptions extends Pick<
   lockNodeBorders?: boolean;
   /**
    * Store proxy normals and colors as 8-bit integers (4 bytes per vertex each instead of
-   * 12). Positions and UVs stay 32-bit floats.
+   * 12), UVs within [-1, 1] as half floats and positions as normalized 16-bit integers on a
+   * grid of at most 1/32 of the proxy error (1/4 for proxies that are large compared with
+   * their error; the proxy meshes' matrix maps them back).
    * @default true
    */
   quantizeProxies?: boolean;
@@ -351,6 +354,7 @@ interface ProxyContext {
  */
 async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Promise<number> {
   const { settings, table, bake, atlas, signal } = ctx;
+  const slice = createSlicer(signal);
   const measureTextures =
     bake !== undefined && bake.textured > 0 && Number.isFinite(settings.textureDetailTolerance);
   /** Nodes left without a proxy although they have content (see below). */
@@ -446,9 +450,34 @@ async function buildProxies(nodes: readonly HlodNode[], ctx: ProxyContext): Prom
       jobs.push(job);
     }
     await Promise.all(jobs);
+    // The children's proxies were the last merge inputs that needed exact positions.
+    if (settings.quantizeProxies) await packProxyPositions(nodes, d + 1, slice);
   }
   signal?.throwIfAborted();
+  if (settings.quantizeProxies) await packProxyPositions(nodes, 0, slice);
   return mergeTimeMs;
+}
+
+/** Packs the proxy positions of the nodes at `depth` (see `packPositions`). */
+async function packProxyPositions(
+  nodes: readonly HlodNode[],
+  depth: number,
+  slice: () => Promise<void>,
+): Promise<void> {
+  for (const node of nodes) {
+    const proxy = texturedProxy(node);
+    if (node.depth !== depth || !proxy) continue;
+    const positions = proxy.geometry.getAttribute('position').array;
+    if (!(positions instanceof Float32Array)) continue;
+    const step = positionStep(node.error, positions);
+    packPositions(
+      proxy.geometry,
+      step,
+      node.proxies.map((p) => p.mesh),
+      step * MAX_COARSENING,
+    );
+    await slice();
+  }
 }
 
 /** What a node's proxy is merged from: its original meshes (leaves) or its children's proxies. */

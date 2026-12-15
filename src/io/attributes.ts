@@ -1,7 +1,7 @@
 import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute } from 'three';
 import type { TypedArray, WeldedAttribute } from '../simplify/prepareCore.js';
 import type { ArrayRef, ContainerReader, ContainerWriter } from './container.js';
-import { fromGrid } from './decodeCore.js';
+import { PACKED_OFFSET, readGrid, type GridSpec } from './decodeCore.js';
 
 /** A vertex attribute in exported data. */
 export interface AttributeData {
@@ -27,6 +27,17 @@ export type GridStep = (name: string, array: Float32Array) => number | null;
 
 /** Grid steps of arrays read with {@link readAttributes}, reused when they are exported again. */
 const readGrids = new WeakMap<object, number>();
+
+/** Grids of positions read packed by {@link readAttributes}. */
+const packedGrids = new WeakMap<object, { step: number; center: number[] }>();
+
+/**
+ * The grid of positions that {@link readAttributes} read as packed Int16: the value of `q` is
+ * `(q + center[c]) * step`.
+ */
+export function packedGridOf(array: object): { step: number; center: number[] } | undefined {
+  return packedGrids.get(array);
+}
 
 /**
  * Exports the (non-interleaved) attributes of a geometry, compressed with the meshoptimizer
@@ -118,24 +129,35 @@ export function readAttributes(
   const attributes: Record<string, WeldedAttribute> = {};
   for (const a of data) {
     let array = decoded?.get(a.array);
+    let normalized = a.normalized === true;
     if (a.grid) {
-      const grid = { itemSize: a.itemSize, origin: a.grid.origin, step: a.grid.step };
-      array ??= fromGrid(reader.get(a.array, true), grid);
-      if (!(array instanceof Float32Array)) {
+      array ??= readGrid(reader.get(a.array, true), gridSpecOf(a));
+      if (array instanceof Int16Array) {
+        const origin = a.grid.origin;
+        packedGrids.set(array, { step: a.grid.step, center: origin.map((o) => o + PACKED_OFFSET) });
+        normalized = true;
+      } else if (array instanceof Float32Array) {
+        readGrids.set(array, a.grid.step);
+      } else {
         throw new Error('Corrupt three-auto-lod data (bad quantized attribute).');
       }
-      readGrids.set(array, a.grid.step);
     } else {
       array ??= reader.get(a.array);
     }
-    attributes[a.name] = {
-      array,
-      itemSize: a.itemSize,
-      normalized: a.normalized === true,
-      float16: a.float16 === true,
-    };
+    attributes[a.name] = { array, itemSize: a.itemSize, normalized, float16: a.float16 === true };
   }
   return attributes;
+}
+
+/** How to decode a gridded attribute: positions packed as Int16 when they fit. */
+export function gridSpecOf(a: AttributeData): GridSpec {
+  const grid = a.grid ?? { origin: [], step: 1 };
+  return {
+    itemSize: a.itemSize,
+    origin: grid.origin,
+    step: grid.step,
+    packed: a.name === 'position' && a.itemSize === 3,
+  };
 }
 
 /** Reads an index array, checking its type. */

@@ -38,21 +38,21 @@ hlod.dispose();
 
 ## オプション（`BuildHlodOptions`）
 
-| オプション               | 既定値 | 説明                                                                                        |
-| ------------------------ | ------ | ------------------------------------------------------------------------------------------- |
-| `maxMeshesPerLeaf`       | `16`   | 葉ノードあたりの最大メッシュ数                                                              |
-| `proxyErrorRatio`        | `0.01` | proxy の誤差予算（ノード半径に対する割合）。大きいほど軽い proxy になり、近くまで使われない |
-| `minProxyRatio`          | `0`    | proxy をこの比率より少なくは簡略化しない                                                    |
-| `minProxyTriangles`      | `64`   | proxy をこの三角形数より少なくは簡略化しない                                                |
-| `proxyVertexColors`      | `true` | 単純なマテリアルを頂点カラーに焼き込み、proxy 1 つを 1 draw call にする                     |
-| `bakeTextures`           | `true` | テクスチャ付きマテリアルも平均色で焼き込む                                                  |
-| `textureDetailTolerance` | `0.02` | 焼き込みで失われるテクスチャの細部を誤差に含める許容値。`Infinity` で無視                   |
-| `textureAtlas`           | `true` | テクスチャを 1 枚のアトラスにまとめ、テクスチャ付きの proxy も 1 draw call で描く           |
-| `atlasTileSize`          | `256`  | アトラスの 1 枚あたりの大きさ（texel, 2 のべき）。アトラスが 4096² を超えるときは半分にする |
-| `lockNodeBorders`        | `true` | 別のノードのメッシュと接する境界の頂点を簡略化で動かさない（地形などの継ぎ目の隙間を防ぐ）  |
-| `quantizeProxies`        | `true` | proxy の法線・頂点カラーを 8 bit 整数で持つ（メモリと保存データが小さくなる）               |
-| `pool` / `onProgress`    | -      | Worker プール / proxy 1 つごとの進捗                                                        |
-| `signal`                 | -      | `AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)）                            |
+| オプション               | 既定値 | 説明                                                                                                           |
+| ------------------------ | ------ | -------------------------------------------------------------------------------------------------------------- |
+| `maxMeshesPerLeaf`       | `16`   | 葉ノードあたりの最大メッシュ数                                                                                 |
+| `proxyErrorRatio`        | `0.01` | proxy の誤差予算（ノード半径に対する割合）。大きいほど軽い proxy になり、近くまで使われない                    |
+| `minProxyRatio`          | `0`    | proxy をこの比率より少なくは簡略化しない                                                                       |
+| `minProxyTriangles`      | `64`   | proxy をこの三角形数より少なくは簡略化しない                                                                   |
+| `proxyVertexColors`      | `true` | 単純なマテリアルを頂点カラーに焼き込み、proxy 1 つを 1 draw call にする                                        |
+| `bakeTextures`           | `true` | テクスチャ付きマテリアルも平均色で焼き込む                                                                     |
+| `textureDetailTolerance` | `0.02` | 焼き込みで失われるテクスチャの細部を誤差に含める許容値。`Infinity` で無視                                      |
+| `textureAtlas`           | `true` | テクスチャを 1 枚のアトラスにまとめ、テクスチャ付きの proxy も 1 draw call で描く                              |
+| `atlasTileSize`          | `256`  | アトラスの 1 枚あたりの大きさ（texel, 2 のべき）。アトラスが 4096² を超えるときは半分にする                    |
+| `lockNodeBorders`        | `true` | 別のノードのメッシュと接する境界の頂点を簡略化で動かさない（地形などの継ぎ目の隙間を防ぐ）                     |
+| `quantizeProxies`        | `true` | proxy の法線・頂点カラーを 8 bit 整数、UV を半精度、位置を 16 bit 整数で持つ（メモリと保存データが小さくなる） |
+| `pool` / `onProgress`    | -      | Worker プール / proxy 1 つごとの進捗                                                                           |
+| `signal`                 | -      | `AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)）                                               |
 
 [メッシュ LoD](./mesh-lod#オプション-buildlodoptions) の簡略化のオプションのうち `normalWeight`、`colorWeight`、`prune` も使えます。
 `maxError` と `lockBorder` は受け付けません（proxy の誤差は `proxyErrorRatio` で決まり、境界はノードの継ぎ目で

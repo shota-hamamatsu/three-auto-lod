@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   gridStepFor,
+  packedGridOf,
   quantizeToGrid,
   readAttributes,
   writeAttributes,
@@ -18,7 +19,13 @@ describe('quantizeToGrid', () => {
       new BufferGeometry().setAttribute('position', new BufferAttribute(array, 3));
     const data = [a, b].map((array) => writeAttributes(writer, geometry(array), () => step));
     const reader = await ContainerReader.open(await writer.finish('test', null), 'test');
-    const [da, db] = data.map((d) => readAttributes(reader, d).position!.array);
+    // Positions are read as packed Int16 (see packedGridOf): compare their values.
+    const [da, db] = data.map((d) => {
+      const q = readAttributes(reader, d).position!.array;
+      const grid = packedGridOf(q)!;
+      expect(q).toBeInstanceOf(Int16Array);
+      return Float64Array.from(q, (v, i) => (v + grid.center[i % 3]!) * grid.step);
+    });
     // Vertex 1 of `a` equals vertex 0 of `b` except for x.
     expect(Array.from(da!.slice(4, 6))).toEqual(Array.from(db!.slice(1, 3)));
     expect(da![3]).toBe(db![3]);
@@ -50,6 +57,18 @@ describe('quantizeToGrid', () => {
 });
 
 describe('writeAttributes / readAttributes', () => {
+  it('reads gridded positions as Float32 when they do not fit 16 bits', async () => {
+    const writer = new ContainerWriter();
+    const wide = new Float32Array([0, 0, 0, 70000, 1, 2]);
+    const geometry = new BufferGeometry().setAttribute('position', new BufferAttribute(wide, 3));
+    const data = writeAttributes(writer, geometry, () => 1);
+    const reader = await ContainerReader.open(await writer.finish('test', null), 'test');
+    const position = readAttributes(reader, data).position!;
+    expect(position.array).toBeInstanceOf(Float32Array);
+    expect(Array.from(position.array)).toEqual(Array.from(wide));
+    expect(position.normalized).toBe(false);
+  });
+
   it('writes the normalized and float16 flags only when set', async () => {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(9).fill(1), 3));

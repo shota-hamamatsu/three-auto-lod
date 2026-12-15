@@ -29,7 +29,20 @@ depth are built in parallel.
 3. **Compact and quantize**: moves the result into a small vertex buffer of the proxy's own. Keeping references to
    the merged input vertices would multiply memory by the depth of the tree. With `quantizeProxies` (on by default),
    normals become 8-bit signed integers and vertex colors 8-bit integers (4 components = 4 bytes each, instead of 12
-   bytes as Float32). Positions and UVs stay Float32, so that border positions match exactly between nodes.
+   bytes as Float32), and UVs within [-1, 1] half floats (steps of 2⁻¹¹ at most). UVs are left out when no
+   material of the node reads them (no texture, no shader of its own).
+4. **Pack the positions** (main thread, once the parent is built): positions stay Float32 until then, so that the
+   border positions of child proxies match exactly when the parent merges them. Then, with `quantizeProxies`, they
+   are rounded to the grid of the [saved data](./saved-data) (a power of two not above 1/32 of the error, multiples
+   from 0) and stored as normalized 16-bit integers around the proxy's center. The proxy meshes get the matrix that
+   maps them back (a uniform scale and a translation, so normals are unchanged): 6 bytes per vertex instead of 12.
+   A proxy whose extent exceeds 65,534 steps (a proxy that is large compared with its error) gets a grid up to 8
+   times coarser (1/4 of the error: positions move by at most 1/8 of it, below a pixel where the proxy is shown);
+   if it still does not fit, it keeps Float32 positions. The saved data stores the grid used, so built and imported
+   proxies have the same positions and matrices.
+
+In the 200x200 city, the proxy buffers went from 2.0 to 1.45 GB with these (positions 668 → 334 MB, UVs 434 → 217 MB;
+[Performance](./performance)).
 
 ### Error budget
 

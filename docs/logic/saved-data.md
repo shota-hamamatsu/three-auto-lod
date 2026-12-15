@@ -23,15 +23,15 @@ Each array is stored with one of the [meshoptimizer](https://github.com/zeux/mes
 (`MeshoptEncoder` / `MeshoptDecoder`, the same compression as the glTF extension `EXT_meshopt_compression`).
 The codecs are fast to decode and their output still compresses well with gzip / brotli.
 
-| Array                                        | Codec                                                                       | Lossless                                                         |
-| -------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| HLOD proxy positions                         | quantized to a grid (below), then vertex codec                              | no (half a step: 1/64 of the node error, or a few float32 steps) |
-| HLOD proxy UVs                               | quantized to a grid of 2⁻¹² (1/4096 of a texture repeat), then vertex codec | no (within 2⁻¹³)                                                 |
-| HLOD normals, vertex colors, atlas tiles     | vertex codec (as stored: 8-bit with `quantizeProxies`)                      | yes                                                              |
-| HLOD proxy indices                           | index buffer codec where allowed, otherwise index sequence codec            | yes (see below)                                                  |
-| Mesh LoD level indices                       | index sequence codec                                                        | yes                                                              |
-| Mesh LoD welded vertices (non-indexed input) | vertex codec                                                                | yes                                                              |
-| Atlas tiles (RGBA texels), triangle counts   | vertex codec                                                                | yes                                                              |
+| Array                                        | Codec                                                                              | Lossless                                                         |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| HLOD proxy positions                         | quantized to a grid (below), then vertex codec                                     | no (half a step: 1/64 of the node error, or a few float32 steps) |
+| HLOD proxy UVs                               | half floats as stored; Float32 ones quantized to a grid of 2⁻¹², then vertex codec | half floats: yes; Float32: no (within 2⁻¹³)                      |
+| HLOD normals, vertex colors, atlas tiles     | vertex codec (as stored: 8-bit with `quantizeProxies`)                             | yes                                                              |
+| HLOD proxy indices                           | index buffer codec where allowed, otherwise index sequence codec                   | yes (see below)                                                  |
+| Mesh LoD level indices                       | index sequence codec                                                               | yes                                                              |
+| Mesh LoD welded vertices (non-indexed input) | vertex codec                                                                       | yes                                                              |
+| Atlas tiles (RGBA texels), triangle counts   | vertex codec                                                                       | yes                                                              |
 
 Mesh LoD data is lossless: levels refer to the vertices of the input model, so the imported levels are
 exactly the built ones. HLOD proxies are new geometry that is only shown far enough away for its error
@@ -43,7 +43,8 @@ The positions of a proxy are rounded to multiples of a step `s` and stored as Ui
 
 - `s` is the largest power of two not above **1/32 of the node error**. A position moves by at most
   `s/2` per axis (`√3·s/2 ≈ 0.027 × error`): at the distance where the proxy is shown, that is a few
-  hundredths of a pixel.
+  hundredths of a pixel. With `quantizeProxies`, a proxy too large for 16-bit positions on that grid uses a
+  grid up to 8 times coarser ([HLOD](/logic/hlod)), and the saved step is that grid.
 - `s` is at least 8 float32 steps of the largest coordinate, so reading and saving again gives the same
   bytes (and a proxy with error 0 is kept almost exactly).
 - The grid does not depend on the proxy (multiples of `s` from 0, not from the proxy's bounds), so a
@@ -60,9 +61,10 @@ Other options considered:
   each array's range, so equal positions in two proxies could round differently and open gaps at
   locked borders; with separate exponents, the precision depends on the distance from the origin,
   which is poor for models far from it.
-- Normalized 16-bit positions with a per-proxy offset and scale would need the proxy's matrix (or a
-  shader) to apply them, and the same per-proxy dependency as above. The decoded proxies use Float32
-  positions, as when built, so nothing else changes at runtime.
+- Storing normalized 16-bit positions with a per-proxy offset and scale in the data would make the grid
+  depend on the proxy, as above. At runtime the proxies do use 16-bit positions, but on this grid (the
+  offset is a multiple of `s`, see [HLOD](/logic/hlod)): the data keeps the grid coordinates, and the
+  imported positions and proxy matrices are the built ones.
 
 ### UVs
 

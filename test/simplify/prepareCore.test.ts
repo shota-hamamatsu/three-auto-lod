@@ -6,11 +6,13 @@ import {
   InterleavedBuffer,
   InterleavedBufferAttribute,
   SphereGeometry,
+  DataUtils,
 } from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   compactVertices,
   decode,
+  floatToHalf,
   prepareArrays,
   type RawAttribute,
 } from '../../src/simplify/prepareCore.js';
@@ -198,5 +200,44 @@ describe('compactVertices', () => {
     expect(result.attributes.color!.array).toBeInstanceOf(Uint8Array);
     expect(Array.from(result.attributes.color!.array)).toEqual([40, 41, 42, 20, 21, 22]);
     expect(result.attributes.color!.normalized).toBe(true);
+  });
+});
+
+describe('floatToHalf', () => {
+  it('rounds to the nearest half float (ties to even), as decoded by three.js', () => {
+    const values = [
+      0,
+      -0,
+      1,
+      -1,
+      0.5,
+      1 / 3,
+      0.1,
+      2 ** -14,
+      2 ** -20,
+      2 ** -25,
+      2 ** -26,
+      65504,
+      70000,
+    ];
+    for (let i = 0; i < 2000; i++) values.push(Math.sin(i * 12.9898) * 4, Math.cos(i) * 2 ** -15);
+    for (const value of values) {
+      const h = floatToHalf(value);
+      const decoded = DataUtils.fromHalfFloat(h);
+      const error = Math.abs(decoded - Math.fround(value));
+      if (Math.abs(value) > 65520) {
+        expect(decoded).toBe(Math.sign(value) * Infinity);
+        continue;
+      }
+      // No neighbouring half is closer.
+      for (const other of [h - 1, h + 1]) {
+        if ((other & 0x7fff) > 0x7bff || other < 0) continue;
+        expect(Math.abs(DataUtils.fromHalfFloat(other) - value)).toBeGreaterThanOrEqual(error);
+      }
+    }
+    // Ties go to the even mantissa.
+    expect(floatToHalf(1 + 2 ** -11)).toBe(DataUtils.toHalfFloat(1));
+    expect(floatToHalf(1 + 3 * 2 ** -11)).toBe(DataUtils.toHalfFloat(1 + 2 ** -9));
+    expect(Number.isNaN(DataUtils.fromHalfFloat(floatToHalf(NaN)))).toBe(true);
   });
 });

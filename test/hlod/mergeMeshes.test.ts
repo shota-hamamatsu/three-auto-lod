@@ -10,6 +10,7 @@ import {
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
+  ShaderMaterial,
   Texture,
   Vector3,
 } from 'three';
@@ -21,6 +22,8 @@ import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
 
 const red = new MeshBasicMaterial({ color: 'red' });
 const blue = new MeshBasicMaterial({ color: 'blue' });
+/** A material that reads UVs (proxies keep UVs only for those). */
+const textured = new MeshBasicMaterial({ map: new Texture() });
 
 describe('MaterialTable', () => {
   it('assigns stable indices to distinct materials', () => {
@@ -64,7 +67,7 @@ describe('mergeMeshes', () => {
     const box = new BoxGeometry();
     const merged = mergeMeshes(
       [
-        { geometry: box, matrix: null, material: red },
+        { geometry: box, matrix: null, material: textured },
         { geometry: noUv, matrix: null, material: red },
       ],
       table,
@@ -78,13 +81,31 @@ describe('mergeMeshes', () => {
     expect(merged.getAttribute('uv1')).toBeUndefined();
   });
 
+  it('drops UVs when no material reads them', () => {
+    const table = new MaterialTable();
+    const items = [
+      { geometry: new BoxGeometry(), matrix: null, material: red },
+      { geometry: new BoxGeometry(), matrix: null, material: [blue, red] },
+    ];
+    expect(mergeMeshes(items, table).getAttribute('uv')).toBeUndefined();
+    const custom = new MeshBasicMaterial();
+    custom.onBeforeCompile = () => undefined;
+    for (const material of [textured, custom, new ShaderMaterial()]) {
+      const merged = mergeMeshes(
+        [...items, { geometry: new BoxGeometry(), matrix: null, material }],
+        table,
+      );
+      expect(merged.getAttribute('uv')).toBeDefined();
+    }
+  });
+
   it('keeps a second UV set (uv1)', () => {
     const table = new MaterialTable();
     const withUv1 = new BoxGeometry();
     withUv1.setAttribute('uv1', withUv1.getAttribute('uv').clone());
     const merged = mergeMeshes(
       [
-        { geometry: withUv1, matrix: null, material: red },
+        { geometry: withUv1, matrix: null, material: textured },
         { geometry: new BoxGeometry(), matrix: null, material: red },
       ],
       table,

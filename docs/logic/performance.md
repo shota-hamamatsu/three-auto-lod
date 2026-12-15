@@ -325,6 +325,29 @@ Rendering (one frame of update + render + GPU sync, median; canvas 2048 x 1536):
 | Oblique     | 373 ms / 141,197 calls / 45.8 M | 67.5 ms                   | 11.6 ms / 140 calls / 2.03 M |
 | Near ground | 274 ms / 104,662 calls / 34.0 M | 69.0 ms                   | 11.6 ms / 481 calls / 2.50 M |
 
+### Proxy memory and saved data (0.4)
+
+The same city, built again, after the proxy positions became 16-bit grid coordinates and UVs half floats
+([HLOD](./hlod)). Imports alternated between the two ways, 8 s idle before each:
+
+| Item                           | 0.3                            | 0.4                                                                |
+| ------------------------------ | ------------------------------ | ------------------------------------------------------------------ |
+| Proxy buffers                  | 2.0 GB                         | 1.45 GB (positions 668 → 334 MB, UVs 434 → 217 MB)                 |
+| Longest Long Task of the build | 53–67 ms                       | 54–55 ms (packing the positions is sliced)                         |
+| `exportHlod`                   | 435 MB in 19.3 s, header 47 MB | 401 MB in 12.6 s, header 24 MB; Long Tasks of 67 and 148 ms        |
+| `JSON.parse` of the header     | about 170 ms                   | 74 ms                                                              |
+| `importHlod`, shared pool      | 2.9–3.6 s                      | 2.8–3.2 s                                                          |
+| `importHlod`, main thread only | 5.0–6.6 s                      | 4.75–4.8 s                                                         |
+| Long Tasks of the import       | 125–460 ms                     | opening the data 101–160 ms; others 51–197 ms (garbage collection) |
+
+The workers decode the saved grid coordinates straight into the 16-bit positions (no Float32 step): repacking the
+Float32 positions on the main thread had made the import with a shared pool 4.8 s. Opening the data is still one
+task over 50 ms at this size; splitting the header further would need another format change.
+
+Drawing the proxies with 16-bit positions and their matrix against Float32 positions on the same grid: identical except
+for scattered pixels at the edges of buildings 1–2 px wide (0.8% of the pixels from straight above at a height of 900,
+0–52 pixels in oblique and ground views).
+
 ### World matrices of still meshes (0.3)
 
 The `Hlod` has `matrixAutoUpdate` on (like any `Object3D`), so three.js recomputed the world matrix of every original
@@ -360,9 +383,37 @@ Spheres (64 × 32 segments, 4 levels) on a 1,000 × 1,000 grid 4 units apart, ca
 The selection used to visit every instance in every frame: 10 ms per frame for 1,000,000 instances (1.3 ms for
 99,856) even with a still camera. It is now skipped while the camera position (in the object's space), the instances,
 the thresholds and the culled set stay the same and nothing fades; the level of an instance depends only on its
-distance, so rotating the camera does not redo it either. While the camera translates, the selection and the rewriting
-of the level buffers remain proportional to the instance count. Memory: each level keeps a matrix buffer of the full
-instance count (4 levels × 64 MB for 1,000,000 instances, plus the source).
+distance, so rotating the camera does not redo it either. While the camera translated, the selection and the rewriting
+of the level buffers remained proportional to the instance count (see below for 0.4). Memory: each level keeps a matrix
+buffer of the full instance count (4 levels × 64 MB for 1,000,000 instances, plus the source).
+
+### While the camera translates (0.4)
+
+Of the 35 ms per `update` above, most was rewriting and uploading every level buffer whenever any instance switched
+(about 49 of 61 ms in Node with the same field), the rest the selection itself. Both now only touch what can change:
+
+- **Level buffers**: each instance keeps its slot in its level. A switch moves the level's last slot into the hole and
+  appends the instance to its new level, and only the slots written are uploaded (`addUpdateRange`, nearby slots
+  merged; over 256 ranges, the whole buffer).
+- **Selection**: when every instance is selected, each one records how far the camera may move before its level can
+  change (its distance to the nearest switch distance, hysteresis included). Until the camera is `R` away from where
+  that happened, only the instances with less room than `R` are selected again. `R` is chosen from a sample of those
+  distances and the camera speed so that the instances checked per frame plus a full selection every `R / speed`
+  frames cost the least.
+
+1,000,000 spheres (64 × 32, 32 × 16, 16 × 8 and 8 × 4 segments) 4 units apart, camera 3 units above the field moving
+0.14 per frame, 2048 x 1536, `fadeDuration` 0. "Every frame" forces a full selection and a full rewrite in each frame
+(about what 0.3 did), alternated with the new update in the same session, 34 frames each:
+
+| Translating     | `update` (median / max) | Frame (median) |
+| --------------- | ----------------------- | -------------- |
+| Every frame     | 46.9 / 50.5 ms          | 129.3 ms       |
+| Only what moves | 0.10 / 0.2 ms           | 25.0 ms        |
+
+A full selection now takes about 13 ms (Node) and comes every few hundred frames at this speed (4,201 instances were
+checked per frame, `R` = 72 units). With `fadeDuration` 0.25 (about 50 instances fading at a time) `update` took
+0.20 ms. The drawn result is the same as with a full selection in every frame (pixel-identical in WebGL and WebGPU, and
+compared per slot in the tests).
 
 ## Per-instance frustum culling (`InstancedLod`)
 
