@@ -17,6 +17,7 @@ trims APIs that only existed for older code. **Saved data from 0.3 cannot be imp
 4. Rebuild and save again any data saved with 0.3 ([Saved data](#saved-data-0-4)).
 5. If you used `SimplifyWorkerPool.simplify` or `fadeMaterialCache` directly, see
    [Lower-level APIs](#lower-level-apis-0-4).
+6. Check the [changed behavior](#behavior-0-4) of `Hlod.frustumCulling` and of orthographic cameras.
 
 ### WebGPU {#webgpu-0-4}
 
@@ -77,6 +78,14 @@ Pass `quantizeProxies: false` to keep Float32 positions and all UVs (it uses mor
 The format version is now 5. `importLod` / `importHlod` reject data saved by 0.3 or earlier. Build again and save
 again with `exportLod` / `exportHlod`. If you cache saved data (for example in IndexedDB), include the library version
 in the cache key, or clear the cache when importing rejects.
+
+### Changed behavior {#behavior-0-4}
+
+- `Hlod.frustumCulling` is off by default, so that nodes outside the view still cast shadows. Set it to `true` for
+  the 0.3 behavior (cheaper selection, but shadows of objects outside the view disappear).
+- With an orthographic camera, `AutoLod`, `InstancedLod`, `BatchedLod` and `Hlod` select by the zoom and the height
+  of the view, no longer by the camera's distance divided by the zoom. Check `pixelError` if you tuned it for an
+  orthographic view.
 
 ### Lower-level APIs {#lower-level-apis-0-4}
 

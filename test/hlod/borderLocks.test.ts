@@ -4,6 +4,7 @@ import { nodeBorderLocks } from '../../src/hlod/borderLocks.js';
 import type { HlodNode } from '../../src/hlod/Hlod.js';
 import type { Item } from '../../src/hlod/hlodInputs.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
+import { failFast } from '../../src/utils/failFast.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
 import { FakeWorker } from '../helpers/FakeWorker.js';
 
@@ -46,7 +47,9 @@ describe('nodeBorderLocks', () => {
     const items = new Map<HlodNode, Item[]>(leaves.map((leaf, i) => [leaf, [tile(geometry, i)]]));
 
     const pool = new SimplifyWorkerPool({ size: 2, createWorker: () => new FakeWorker() });
-    const locks = await nodeBorderLocks(root, items, pool, undefined, () => Promise.resolve());
+    const locks = await nodeBorderLocks(root, items, pool, failFast(undefined), () =>
+      Promise.resolve(),
+    );
     pool.dispose();
 
     const edge = (x: number): string[] => [`${x},-0.5`, `${x},0.5`];
@@ -74,12 +77,12 @@ describe('nodeBorderLocks', () => {
     const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
     try {
       const noop = (): Promise<void> => Promise.resolve();
-      expect((await nodeBorderLocks(root, items, pool, undefined, noop)).size).toBe(0);
+      expect((await nodeBorderLocks(root, items, pool, failFast(undefined), noop)).size).toBe(0);
       const controller = new AbortController();
       controller.abort(new Error('stop'));
-      await expect(nodeBorderLocks(root, items, pool, controller.signal, noop)).rejects.toThrow(
-        'stop',
-      );
+      await expect(
+        nodeBorderLocks(root, items, pool, failFast(controller.signal), noop),
+      ).rejects.toThrow('stop');
     } finally {
       pool.dispose();
     }

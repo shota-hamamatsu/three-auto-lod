@@ -2,6 +2,7 @@
 import type { BufferGeometry } from 'three';
 import { transformPoint } from '../simplify/mergeCore.js';
 import { toRawGeometry } from '../simplify/simplifyGeometry.js';
+import type { FailFast } from '../utils/failFast.js';
 import type { SimplifyWorkerPool } from '../worker/SimplifyWorkerPool.js';
 import type { HlodNode } from './Hlod.js';
 import type { Item } from './hlodInputs.js';
@@ -16,7 +17,7 @@ export async function nodeBorderLocks(
   root: HlodNode,
   nodeItems: ReadonlyMap<HlodNode, readonly Item[]>,
   pool: SimplifyWorkerPool,
-  signal: AbortSignal | undefined,
+  jobs: FailFast,
   slice: () => Promise<void>,
 ): Promise<Map<HlodNode, Float32Array>> {
   // Leaves in depth-first order: every subtree covers a contiguous range of leaf numbers.
@@ -43,14 +44,14 @@ export async function nodeBorderLocks(
         forTransfer: true,
         only: ['position'],
       });
-      const job = pool.borderPositions(raw, transfer, signal);
-      job.catch(() => undefined);
+      const job = pool.borderPositions(raw, transfer, jobs.signal);
+      job.catch(jobs.fail);
       geometries.set(mesh.geometry, job);
     }
   }
   const borders = new Map<BufferGeometry, Float32Array>();
   for (const [geometry, job] of geometries) borders.set(geometry, await job);
-  signal?.throwIfAborted();
+  jobs.signal.throwIfAborted();
 
   // Leaves touching each border position (keyed by the bits of the transformed position).
   const touching = new Map<string, { position: [number, number, number]; leaves: number[] }>();

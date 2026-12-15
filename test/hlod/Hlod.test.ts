@@ -9,6 +9,7 @@ import {
 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildHlod } from '../../src/hlod/buildHlod.js';
+import { exportHlod, importHlod } from '../../src/hlod/hlodData.js';
 import type { Hlod } from '../../src/hlod/Hlod.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { SimplifyWorkerPool } from '../../src/worker/SimplifyWorkerPool.js';
@@ -247,6 +248,37 @@ describe('Hlod raycast', () => {
       expect(hits).toHaveLength(1);
       expect(hits[0]!.object.name).toBe('m5');
     }
+  });
+
+  it('maps a hit original mesh back to the input mesh (built or imported)', async () => {
+    const root = new Group();
+    const material = new MeshStandardMaterial();
+    const inputs: Mesh[] = [];
+    for (let i = 0; i < 8; i++) {
+      const mesh = new Mesh(new SphereGeometry(1, 16, 8), material);
+      mesh.position.set(i * 3, 0, 0);
+      // userData that JSON cannot copy (circular) is shared instead of throwing.
+      mesh.userData = { id: i };
+      mesh.userData.self = mesh.userData;
+      root.add(mesh);
+      inputs.push(mesh);
+    }
+    const pool = new SimplifyWorkerPool({ size: 1, createWorker: () => new FakeWorker() });
+    const built = (await buildHlod(root, { pool, maxMeshesPerLeaf: 2 })).hlod;
+    const imported = (await importHlod(root, await exportHlod(built), { pool })).hlod;
+    pool.dispose();
+    for (const hlod of [built, imported]) {
+      hlod.updateMatrixWorld(true);
+      const hit = new Raycaster(new Vector3(6, 0.1, 100), new Vector3(0, 0, -1)).intersectObject(
+        hlod,
+        true,
+      )[0]!;
+      const source = hlod.sourceOf(hit.object as Mesh);
+      expect(source).toBe(inputs[2]);
+      expect(hit.object.userData).toBe(inputs[2]!.userData);
+      expect(hlod.sourceOf(proxyOf(hlod.root)!)).toBeNull();
+    }
+    expect(inputs[2]!.userData.id).toBe(2); // the input is given back its userData
   });
 });
 

@@ -72,6 +72,8 @@ hlod.nodes; // 全ノード（HlodNode）
 ```
 
 `Hlod` のレイキャストは、表示中のものにかかわらず元メッシュに対して行い、ヒットは 1 回だけ、`object` は元メッシュ（入力メッシュの clone。ジオメトリとマテリアルは共有）になります。proxy にはヒットしません。
+`hlod.sourceOf(hit.object)` で clone 元の入力メッシュが得られます（proxy なら `null`）。clone は入力の `userData` を
+コピーします（three.js と同じ）。JSON でコピーできない `userData`（循環参照など）はコピーせずに共有します。
 
 ## 統計（`BuildHlodStats`）
 

@@ -118,15 +118,27 @@ export function fadeLevel(opacity: number, mode: FadeMode): number {
  *
  * The clones read every property from their source material (see {@link createLiveClone}), so
  * changes to it (a color, a map, clipping planes, `needsUpdate`) also show while fading.
+ *
+ * Source materials are held weakly: a material dropped without `dispose()` (e.g. a reloaded model)
+ * is garbage collected with its clones.
  */
 export class FadeMaterialCache {
-  private readonly clones = new Map<Material, Material[]>();
-  private readonly instancedClones = new Map<Material, Material[]>();
+  private readonly clones = new WeakMap<Material, Material[]>();
+  private readonly instancedClones = new WeakMap<Material, Material[]>();
+  /** The materials with clones (weakly), for {@link dispose} and {@link setNodeFade}. */
+  private readonly tracked = new Set<WeakRef<Material>>();
+  private readonly refs = new WeakMap<Material, WeakRef<Material>>();
+  private readonly finalizer = new FinalizationRegistry<WeakRef<Material>>((ref) => {
+    this.tracked.delete(ref);
+  });
   private readonly sources = new WeakMap<Material, Material>();
   private readonly specs = new WeakMap<Material, FadeSpec>();
   private nodeFade: NodeFadeApplier | null = null;
-  /** Dithering shadow materials per kind, keyed by the material they are specific to (or null). */
-  private readonly shadowClones = new Map<ShadowSetKey, Map<Material | null, Material[]>>();
+  /** Dithering shadow materials per kind: the shared set, and the sets specific to a material. */
+  private readonly shadowClones = new Map<
+    ShadowSetKey,
+    { shared: Material[] | null; variants: WeakMap<Material, Material[]> }
+  >();
   private readonly shadowSet = new WeakSet<Material>();
 
   /**
@@ -161,7 +173,7 @@ export class FadeMaterialCache {
       : createFadeClones(material, (m, spec) => this.createClone(m, spec));
     for (const clone of clones) this.sources.set(clone, material);
     map.set(material, clones);
-    this.onDispose(material);
+    this.track(material);
     return clones;
   }
 
@@ -173,8 +185,8 @@ export class FadeMaterialCache {
   allShadow(kind: ShadowKind, variant: Material | null, instanced = false): Material[] {
     const key: ShadowSetKey = instanced ? `${kind}-instanced` : kind;
     let perKind = this.shadowClones.get(key);
-    if (!perKind) this.shadowClones.set(key, (perKind = new Map<Material | null, Material[]>()));
-    const existing = perKind.get(variant);
+    if (!perKind) this.shadowClones.set(key, (perKind = { shared: null, variants: new WeakMap() }));
+    const existing = variant ? perKind.variants.get(variant) : perKind.shared;
     if (existing) return existing;
     const base = createShadowMaterial(kind);
     base.name = `${kind}${variant ? ` ${variant.name || variant.uuid}` : ''}`;
@@ -189,8 +201,12 @@ export class FadeMaterialCache {
       // set) the maps have no effect, so they are kept null for one deterministic program.
       if (!variant) for (const key of ['map', 'alphaMap']) pinNull(clone, key);
     }
-    perKind.set(variant, clones);
-    if (variant) this.onDispose(variant);
+    if (variant) {
+      perKind.variants.set(variant, clones);
+      this.track(variant);
+    } else {
+      perKind.shared = clones;
+    }
     return clones;
   }
 
@@ -206,11 +222,12 @@ export class FadeMaterialCache {
   setNodeFade(applier: NodeFadeApplier | null): void {
     this.nodeFade = applier;
     if (!applier) return;
-    for (const [source, clones] of this.clones) {
-      for (const clone of clones) applier(clone, this.specs.get(clone) as FadeSpec, source);
-    }
-    for (const [source, clones] of this.instancedClones) {
-      for (const clone of clones) applier(clone, 'instanced', source);
+    for (const source of this.trackedMaterials()) {
+      for (const clone of this.clones.get(source) ?? []) {
+        applier(clone, this.specs.get(clone) as FadeSpec, source);
+      }
+      for (const clone of this.instancedClones.get(source) ?? [])
+        applier(clone, 'instanced', source);
     }
   }
 
@@ -221,10 +238,9 @@ export class FadeMaterialCache {
 
   /** Disposes all clones (meshes still showing them must be restored first). */
   dispose(): void {
-    const sources = new Set([...this.clones.keys(), ...this.instancedClones.keys()]);
-    for (const material of sources) this.release(material);
+    for (const material of this.trackedMaterials()) this.release(material);
     for (const perKind of this.shadowClones.values()) {
-      for (const clones of perKind.values()) for (const clone of clones) clone.dispose();
+      for (const clone of perKind.shared ?? []) clone.dispose();
     }
     this.shadowClones.clear();
   }
@@ -236,25 +252,48 @@ export class FadeMaterialCache {
     return clone;
   }
 
-  /** Releases the clones made for `material` when it is disposed (once per material). */
-  private onDispose(material: Material): void {
-    if (material.hasEventListener('dispose', this.handleDispose)) return;
+  /**
+   * Remembers (weakly) that `material` has clones, and releases them when it is disposed (its
+   * `dispose` event).
+   */
+  private track(material: Material): void {
+    if (this.refs.has(material)) return;
+    const ref = new WeakRef(material);
+    this.refs.set(material, ref);
+    this.tracked.add(ref);
+    this.finalizer.register(material, ref, ref);
     material.addEventListener('dispose', this.handleDispose);
   }
 
+  /** The tracked materials that are still alive. */
+  private trackedMaterials(): Material[] {
+    const materials: Material[] = [];
+    for (const ref of this.tracked) {
+      const material = ref.deref();
+      if (material) materials.push(material);
+    }
+    return materials;
+  }
+
   private readonly handleDispose = (event: { target: Material }): void => {
-    event.target.removeEventListener('dispose', this.handleDispose);
     this.release(event.target);
   };
 
   private release(material: Material): void {
+    material.removeEventListener('dispose', this.handleDispose);
+    const ref = this.refs.get(material);
+    if (ref) {
+      this.tracked.delete(ref);
+      this.finalizer.unregister(ref);
+      this.refs.delete(material);
+    }
     for (const clone of this.clones.get(material) ?? []) clone.dispose();
     this.clones.delete(material);
     for (const clone of this.instancedClones.get(material) ?? []) clone.dispose();
     this.instancedClones.delete(material);
     for (const perKind of this.shadowClones.values()) {
-      for (const clone of perKind.get(material) ?? []) clone.dispose();
-      perKind.delete(material);
+      for (const clone of perKind.variants.get(material) ?? []) clone.dispose();
+      perKind.variants.delete(material);
     }
   }
 }

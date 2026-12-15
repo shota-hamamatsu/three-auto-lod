@@ -91,6 +91,45 @@ describe('SimplifyWorkerPool', () => {
     pool.dispose();
   });
 
+  it('rejects the task whose request or response cannot be read and stays usable', async () => {
+    const pool = createPool(1);
+    const first = sphereJob(pool);
+    FakeWorker.instances[0]!.unreadableRequestNext = true;
+    await expect(first).rejects.toThrow('unreadable request');
+    const second = sphereJob(pool);
+    FakeWorker.instances[0]!.unreadableResponseNext = true;
+    await expect(second).rejects.toThrow('Could not read');
+    await expect(sphereJob(pool)).resolves.toBeInstanceOf(Float32Array);
+    expect(FakeWorker.instances).toHaveLength(1); // the worker itself is fine
+    pool.dispose();
+  });
+
+  it('rejects a job that cannot be split instead of losing it', async () => {
+    const pool = new SimplifyWorkerPool({
+      size: 2,
+      createWorker: () => new FakeWorker(),
+      parallelLevelsMinTriangles: 0,
+    });
+    vi.stubGlobal(
+      'MessageChannel',
+      class {
+        constructor() {
+          throw new Error('no channels');
+        }
+      },
+    );
+    try {
+      const { raw, transfer } = toRawGeometry(new SphereGeometry(1, 16, 8), { forTransfer: true });
+      await expect(pool.prepareAndSimplify(raw, [0.5, 0.25], {}, transfer)).rejects.toThrow(
+        'no channels',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await expect(sphereJob(pool)).resolves.toBeInstanceOf(Float32Array);
+    pool.dispose();
+  });
+
   it('rejects running and queued tasks on dispose and terminates workers', async () => {
     await disposeTest();
   });

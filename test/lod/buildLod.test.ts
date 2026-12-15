@@ -215,3 +215,44 @@ describe('buildLod', () => {
     expect(count).toBe(1);
   });
 });
+
+describe('buildLod userData', () => {
+  it('keeps userData that JSON cannot copy (circular) by sharing it with the clone', () => {
+    const { root, knot } = createScene();
+    const userData: Record<string, unknown> = { id: 1 };
+    userData.self = userData;
+    knot.userData = userData;
+    root.userData = { plain: [1, 2] };
+    const result = buildLod(root);
+    expect(knot.userData).toBe(userData);
+    const lod = result.lods.find((l) => l.name === 'knot')!;
+    expect(lod.userData).toBe(userData);
+    // Copyable userData is still copied, as by three.js.
+    expect(result.root.userData).toEqual({ plain: [1, 2] });
+    expect(result.root.userData).not.toBe(root.userData);
+  });
+});
+
+describe('buildLodAsync failures', () => {
+  it('cancels the other geometries when one fails', async () => {
+    const root = new Group();
+    for (let i = 0; i < 3; i++) {
+      root.add(new Mesh(new TorusKnotGeometry(1, 0.3, 64 + i * 16, 16), new MeshBasicMaterial()));
+    }
+    const workers: FakeWorker[] = [];
+    const pool = new SimplifyWorkerPool({
+      size: 1,
+      createWorker: () => {
+        const worker = new FakeWorker();
+        worker.crashNext = workers.length === 0;
+        workers.push(worker);
+        return worker;
+      },
+    });
+    await expect(buildLodAsync(root, { pool })).rejects.toThrow('boom');
+    // Let anything still queued run, if it was not cancelled.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(workers.reduce((n, w) => n + w.received, 0)).toBe(1);
+    pool.dispose();
+  });
+});

@@ -35,6 +35,12 @@ is set by `AutoLod.updateThresholds` / `updateLodThresholds`. The world scale is
 `matrixWorld.getMaxScaleOnAxis()`. Level selection itself is the same as `THREE.LOD` (distance to the camera / zoom,
 with hysteresis only on the displayed level).
 
+With an orthographic camera the size on screen does not depend on the distance: an error e shows as
+`e × viewportHeight × zoom / (top − bottom)` px. So the distance compared with the switch distances is the one at which
+a perspective camera with the `fov` of the thresholds (50° for an orthographic camera in `updateLodThresholds`) shows
+things at that size, `(top − bottom) / zoom / (2 tan(fov / 2))`: the level follows the zoom, not where the camera is.
+The same holds for `InstancedLod`, `BatchedLod` and `Hlod`.
+
 When `fov`, the viewport height, `pixelError` or the object's scale changes, call `updateLodThresholds` again.
 Until it is first called, the distances assume a 50° `fov`, a 1080 px high viewport, a `pixelError` of 2 and world
 scale 1, so a forgotten call still gives reasonable switch distances on a typical screen.

@@ -2,8 +2,10 @@ import { LOD, Vector3 } from 'three';
 import type { Camera, Intersection, Object3D, Raycaster } from 'three';
 import { FadeController, fadeClock } from '../render/FadeController.js';
 import {
+  DEFAULT_FOV,
   DEFAULT_HYSTERESIS,
   defaultDistance,
+  orthographicDistance,
   updateLevelDistances,
   type ScreenSpaceErrorParams,
 } from './screenSpaceError.js';
@@ -24,8 +26,9 @@ const noRaycast = (): void => undefined;
  * pixel error or the object's world scale changes.
  *
  * Level switches are cross-faded over {@link fadeDuration} seconds with a screen-space
- * dither (see `FadeController`); the level is chosen exactly like `THREE.LOD` (distance /
- * zoom, per-level hysteresis). `update()` is called by the renderer as usual
+ * dither (see `FadeController`); the level is chosen like `THREE.LOD` (distance / zoom,
+ * per-level hysteresis), except that with an orthographic camera it depends on the zoom and the
+ * height of the view, not on the distance (see `updateLodThresholds`). `update()` is called by the renderer as usual
  * (`autoUpdate`) and uses `fadeClock.now()` as time.
  */
 export class AutoLod extends LOD {
@@ -40,6 +43,8 @@ export class AutoLod extends LOD {
    */
   private settledLevel = -1;
   private settledCount = 0;
+  /** The fov the thresholds were made for (see `orthographicDistance`). */
+  private thresholdFov = DEFAULT_FOV;
 
   /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
   get fadeDuration(): number {
@@ -69,9 +74,12 @@ export class AutoLod extends LOD {
       if (!inShadowPass(this)) super.update(camera);
       return;
     }
-    _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
-    _objectPosition.setFromMatrixPosition(this.matrixWorld);
-    const distance = _cameraPosition.distanceTo(_objectPosition) / (camera.zoom ?? 1);
+    let distance = orthographicDistance(camera, this.thresholdFov);
+    if (distance === null) {
+      _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
+      _objectPosition.setFromMatrixPosition(this.matrixWorld);
+      distance = _cameraPosition.distanceTo(_objectPosition) / (camera.zoom ?? 1);
+    }
 
     let i = 1;
     for (; i < levels.length; i++) {
@@ -191,6 +199,7 @@ export class AutoLod extends LOD {
   override copy(source: this, recursive = true): this {
     super.copy(source, recursive);
     this.levelErrors = [...source.levelErrors];
+    this.thresholdFov = source.thresholdFov;
     this.fadeDuration = source.fadeDuration;
     if (recursive) {
       const levelObjects = new Set(source.levels.map((l) => l.object));
@@ -204,6 +213,7 @@ export class AutoLod extends LOD {
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
     updateLevelDistances(this, params);
+    this.thresholdFov = params.fov;
   }
 }
 

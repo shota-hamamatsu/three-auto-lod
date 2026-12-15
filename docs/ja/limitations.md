@@ -7,6 +7,11 @@
   マテリアルを扱いません。
 - `SkinnedMesh`・モーフターゲットを持つメッシュは LoD / HLOD の対象外です（そのまま残ります）。
   `InstancedMesh`・`BatchedMesh` はメッシュ LoD の対象ですが、HLOD では対象外です。
+- 選択はオブジェクトごとに 1 つです。`AutoLod`・`InstancedLod`・`BatchedLod` は `renderer.render` のたびにそのカメラで
+  選び（`THREE.LOD` と同じ）、`Hlod` は `update` に渡したカメラで選びます。1 フレームで複数の視点を描く（画面分割・
+  ミニマップ・反射など）と選択が交互に変わり、クロスフェードがやり直され続けます。1 つのカメラで選んでください:
+  メッシュ LoD のオブジェクトは `autoUpdate = false` にして描画前に `update(mainCamera)` を呼び、`hlod.update` は
+  メインのカメラでだけ呼びます。
 - `BatchedMesh` の LoD はフェードせず即時に切り替わります。ジオメトリを削除した跡のある `BatchedMesh` と、
   マテリアルが配列の `BatchedMesh` は対象外です。
 - `InstancedLod` はレベルごとにインスタンス数分の行列（と色）のバッファを持つので、その分メモリが増えます

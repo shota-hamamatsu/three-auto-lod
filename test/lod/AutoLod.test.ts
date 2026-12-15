@@ -143,21 +143,23 @@ describe('AutoLod', () => {
     expect(levelAt(d2! * 2)).toBe(2);
   });
 
-  it('divides the camera distance by camera.zoom (orthographic cameras)', () => {
-    const lod = createLod();
-    const camera = new OrthographicCamera();
+  it('selects by the on-screen error of an orthographic camera, whatever its distance', () => {
+    const lod = createLod(); // errors 0, 0.01, 0.1
+    const camera = new OrthographicCamera(); // a view 2 units high
     updateLodThresholds(lod, camera, 800, 1);
-    const [, d1, d2] = lod.levels.map((l) => l.distance);
-    camera.position.set(0, 0, (d1! + d2!) / 2);
-    camera.updateMatrixWorld();
-    const levelAt = (zoom: number): number => {
+    // An error e shows as e * 800 * zoom / 2 px: level 1 up to zoom 0.25, level 2 up to 0.025.
+    const levelAt = (zoom: number, distance: number): number => {
       camera.zoom = zoom;
+      camera.position.set(0, 0, distance);
+      camera.updateMatrixWorld();
       lod.update(camera);
       return lod.getCurrentLevel();
     };
-    expect(levelAt(1)).toBe(1);
-    expect(levelAt(d2! / d1!)).toBe(0);
-    expect(levelAt(d1! / d2!)).toBe(2);
+    expect(levelAt(1, 10)).toBe(0);
+    expect(levelAt(1, 1e6)).toBe(0);
+    expect(levelAt(0.2, 10)).toBe(1);
+    expect(levelAt(0.3, 1e6)).toBe(0);
+    expect(levelAt(0.02, 0.1)).toBe(2);
   });
 });
 

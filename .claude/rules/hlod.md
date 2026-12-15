@@ -70,7 +70,9 @@ paths:
 
 - 選択を省いたフレームも `fader.idle(time)` で時計だけ進める（`FadeController`）。
 - proxy（3 種）の `raycast` は no-op。元メッシュだけ当てる（非表示でも Raycaster は当てる）。
-- 距離は `camera.zoom` で割る（`THREE.LOD` と同じ）。
+- 距離は `camera.zoom` で割る（`THREE.LOD` と同じ）。正投影は `orthographicDistance`。
+- `cloneOriginal` は clone → 入力メッシュを WeakMap に記録（`Hlod.sourceOf`）。JSON でコピーできない `userData` は
+  `cloneSharingUncopyableUserData`（`src/utils/userData.ts`、失敗したときだけ入力の userData を一時的に外して共有）。
 - `frustumCulling` は既定 off（視野外のノードは何も選ばれず影が消えるため。InstancedLod と同じ）。カリングされたノード
   （今回と前回の選択、祖先を含む）のメッシュは `FadeController` の `instant` でフェードせずに切り替える。
 - 選択の省略（`sameView`）: 選択に効く状態を足したら比較にも足す（`lastView` の長さも）。zoom は

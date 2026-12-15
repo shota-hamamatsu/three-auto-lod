@@ -62,6 +62,8 @@ So each opacity gets its own clone.
   original's, so `needsUpdate` on the original rebuilds the clone's program too. A `ShaderMaterial` clone gets its own
   `uniforms` object holding the original's uniforms, so the fade uniform is not added to the original. The shadow
   materials below are made by the library and are plain copies.
+- The cache holds the original materials weakly (`WeakMap`, `WeakRef`): a material dropped without `dispose()`, such
+  as one of a reloaded model, is garbage collected with its clones.
 
 At first, clones were made per (mesh, material). But three.js performs first-time setup per material (computing
 parameters, cloning uniforms and so on), so frames where many meshes started fading at once were heavy.

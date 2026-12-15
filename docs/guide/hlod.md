@@ -74,6 +74,8 @@ hlod.nodes; // all nodes (HlodNode)
 ```
 
 Raycasting an `Hlod` tests the original meshes whatever is shown, and reports each hit once with `object` set to an original mesh (a clone of the input mesh, sharing its geometry and material). Proxies are never hit.
+`hlod.sourceOf(hit.object)` gives the input mesh it was cloned from (`null` for a proxy). The clone copies the input's
+`userData` (as three.js does); `userData` that JSON cannot copy (circular references) is shared instead.
 
 ## Statistics (`BuildHlodStats`)
 

@@ -1,5 +1,5 @@
 import { handleSimplifyRequest } from '../../src/worker/handleSimplifyRequest.js';
-import type { SimplifyRequest } from '../../src/worker/protocol.js';
+import { UNREADABLE_REQUEST_ID, type SimplifyRequest } from '../../src/worker/protocol.js';
 import type { WorkerLike } from '../../src/worker/SimplifyWorkerPool.js';
 
 /**
@@ -12,12 +12,17 @@ export class FakeWorker implements WorkerLike {
 
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: ((event: MessageEvent) => void) | null = null;
   terminated = false;
   received = 0;
   /** Kinds of the requests received, in order. */
   kinds: SimplifyRequest['kind'][] = [];
   /** When set, the next message triggers `onerror` instead of a response. */
   crashNext = false;
+  /** When set, the next request cannot be read in the worker (like its `messageerror`). */
+  unreadableRequestNext = false;
+  /** When set, the next response cannot be read on the main thread (`messageerror` there). */
+  unreadableResponseNext = false;
   /** Ports this worker owns; closed on terminate like a real worker would. */
   private readonly ports: MessagePort[] = [];
 
@@ -40,6 +45,17 @@ export class FakeWorker implements WorkerLike {
       if (this.crashNext) {
         this.crashNext = false;
         this.onerror?.({ message: 'boom' } as ErrorEvent);
+        return;
+      }
+      if (this.unreadableRequestNext) {
+        this.unreadableRequestNext = false;
+        const data = { id: UNREADABLE_REQUEST_ID, ok: false, error: 'unreadable request' };
+        this.onmessage?.({ data } as MessageEvent);
+        return;
+      }
+      if (this.unreadableResponseNext) {
+        this.unreadableResponseNext = false;
+        this.onmessageerror?.({} as MessageEvent);
         return;
       }
       void handleSimplifyRequest(request).then(({ response, transfer: out }) => {

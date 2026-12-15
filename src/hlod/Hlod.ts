@@ -1,7 +1,8 @@
 import { Frustum, Group, Matrix4, Object3D, Sphere, Vector3 } from 'three';
 import type { Box3, Camera, Material, Mesh } from 'three';
-import { distanceFactor } from '../lod/screenSpaceError.js';
+import { DEFAULT_FOV, distanceFactor, orthographicDistance } from '../lod/screenSpaceError.js';
 import { FadeController, fadeClock } from '../render/FadeController.js';
+import { sourceMeshOf } from './hlodInputs.js';
 
 /** Which variant of a node's proxy an {@link HlodProxy} is (they share their buffers). */
 export type HlodProxyKind = 'baked' | 'atlas' | 'textured';
@@ -140,6 +141,7 @@ class StaticGroup extends Group {
  *
  * Raycasting tests the original meshes (clones of the input meshes) whatever is shown, so each
  * hit is reported once with `object` set to an original mesh. Proxies are never hit.
+ * {@link sourceOf} gives the input mesh of an original mesh.
  */
 export class Hlod extends Object3D {
   readonly isHlod = true;
@@ -266,6 +268,14 @@ export class Hlod extends Object3D {
     selection.fading = this.fader.fading;
   }
 
+  /**
+   * The input mesh that `original` (one of the original meshes, e.g. the `object` of a raycast
+   * hit) was cloned from by `buildHlod` / `importHlod`, or null for any other mesh (a proxy).
+   */
+  sourceOf(original: Mesh): Mesh | null {
+    return sourceMeshOf(original);
+  }
+
   /** The meshes that may cross-fade (proxies and originals), for `precompileFade`. */
   fadeObjects(): readonly Mesh[] {
     return this.meshes;
@@ -340,13 +350,16 @@ export class Hlod extends Object3D {
     _frustum.setFromProjectionMatrix(_projScreen);
     _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
     // Distance at which an error of 1 world unit projects to `pixelError` pixels.
+    const fov = camera.fov ?? DEFAULT_FOV;
     const k = distanceFactor({
-      fov: camera.fov ?? 50,
+      fov,
       viewportHeight,
       pixelError: this.pixelError,
     });
     const worldScale = this.matrixWorld.getMaxScaleOnAxis();
     const zoom = camera.zoom ?? 1;
+    // Orthographic: the same for every node (the size on screen does not depend on the distance).
+    const ortho = orthographicDistance(camera, fov);
 
     const visit = (node: HlodNode): void => {
       _sphere.copy(node.sphere).applyMatrix4(this.matrixWorld);
@@ -355,8 +368,8 @@ export class Hlod extends Object3D {
         this.culled.add(node);
         return;
       }
-      // Divided by the zoom like THREE.LOD (orthographic cameras zoom instead of moving).
-      const distance = Math.max(_sphere.distanceToPoint(_cameraPosition), 0) / zoom;
+      // Divided by the zoom like THREE.LOD.
+      const distance = ortho ?? Math.max(_sphere.distanceToPoint(_cameraPosition), 0) / zoom;
       // Prefer the variants with fewer draw calls; they may need more distance (lost
       // texture detail).
       const proxy = node.proxies.find((p) => p.error * worldScale * k <= distance);

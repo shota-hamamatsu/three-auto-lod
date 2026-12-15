@@ -5,6 +5,7 @@ import {
   InstancedMesh,
   Matrix4,
   MeshStandardMaterial,
+  OrthographicCamera,
   PerspectiveCamera,
   Raycaster,
   Scene,
@@ -62,6 +63,24 @@ const levelCounts = (lod: InstancedLod): number[] =>
   lod.levels.map((l) => (l.object.visible ? l.object.count : 0));
 
 describe('InstancedLod', () => {
+  it('gives every instance the level of the zoom of an orthographic camera', () => {
+    const { lod } = build(); // switch distances 15 and 35 (fov 50)
+    lod.fadeDuration = 0;
+    // A view 24 units high shows like a 50° perspective camera at 24 / (2 tan 25°) / zoom.
+    const camera = new OrthographicCamera(-12, 12, 12, -12, 0.1, 1000);
+    const at = (zoom: number, x: number): number[] => {
+      camera.zoom = zoom;
+      camera.position.set(x, 0, 5);
+      camera.updateMatrixWorld();
+      lod.update(camera, 0);
+      return levelCounts(lod);
+    };
+    expect(at(1, 0)).toEqual([0, 5, 0]); // 25.7
+    expect(at(1, 40)).toEqual([0, 5, 0]); // moving does not change it
+    expect(at(0.6, 40)).toEqual([0, 0, 5]); // 42.9
+    expect(at(2, 0)).toEqual([5, 0, 0]); // 12.9
+  });
+
   it('replaces an InstancedMesh, keeping it as the source', () => {
     const { root, lod } = build();
     expect(isInstancedLod(lod)).toBe(true);

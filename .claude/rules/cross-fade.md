@@ -17,7 +17,8 @@ paths:
 - 状態が変わりうるものだけを辿る（不透明度 1 で落ち着いた選択中のものは `settled` で飛ばす）。
   `idle(time)` は選択せず時計だけ進める（`Hlod.update` が選択を省いたフレーム用）。
 - 「落ち着いた後にもう一度 update する」ケースをテストに含める（表示し終えたメッシュが消える回帰があった）。
-- `FadeMaterialCache`: クローンは全メッシュで共有し、元マテリアルが `dispose` されたら破棄。
+- `FadeMaterialCache`: クローンは全メッシュで共有し、元マテリアルが `dispose` されたら破棄。元マテリアルは弱参照
+  （`WeakMap` + `dispose` / `setNodeFade` で辿る `WeakRef` の集合）。`Map` に戻さない（手放したモデルが解放されない）。
 - 元マテリアルのクローンは `createLiveClone`（`Object.create(source)`。プロパティを元から読むので後からの変更も反映）。
   `id`（three のカウンタ。WebGLRenderer は id でマテリアルの切り替えを判定）・`uuid`・`_listeners`・`version`（元に追従）は
   自前で持つ。`ShaderMaterial` は `uniforms` を浅いコピーにする（フェードの uniform を元に足さない）。

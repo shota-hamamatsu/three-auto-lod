@@ -54,6 +54,9 @@ three.js の属性をそのまま meshoptimizer に渡せないため、Worker �
      （helper はポートからの入力を待つので、待ち合わせると deadlock しうるため）。
   3. preparer が失敗したら helper に error を送り、Worker がクラッシュしたら同じジョブの他の Worker を
      terminate してから reject します。
+- **失敗**: 読めない（デシリアライズできない、`messageerror`）リクエスト・レスポンスはそのジョブを失敗させます（待ち続けません）。
+  `buildLodAsync` / `buildHlod` のジョブが 1 つ失敗すると、そのビルドの他のジョブを取り消します（待ち行列から外し、実行中の
+  ものは terminate）。プールが無駄に処理を続けないようにするためです。
 
 ![preparer が準備した配列を MessageChannel で helper に送り、レベルを分担する様子](/images/worker-levels.svg)
 
