@@ -1,6 +1,7 @@
 import {
   BatchedMesh,
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
   Color,
   Float16BufferAttribute,
@@ -77,6 +78,19 @@ describe('extractBatchedGeometries', () => {
     expect([...geometries[1]!.getAttribute('normal').array]).toEqual([
       ...knot.getAttribute('normal').array,
     ]);
+  });
+
+  it('keeps half-float attributes', () => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
+    const mesh = new BatchedMesh(1, 3, 0, new MeshStandardMaterial());
+    mesh.addGeometry(geometry);
+    // BatchedMesh copies attributes into plain BufferAttributes; a half-float one set afterwards.
+    const uv = new Float16BufferAttribute(new Uint16Array(6), 2);
+    for (let i = 0; i < 3; i++) uv.setXY(i, 1, 0.5);
+    mesh.geometry.setAttribute('uv', uv);
+    const extracted = extractBatchedGeometries(mesh)![0]!.getAttribute('uv');
+    expect([extracted.getX(0), extracted.getY(2)]).toEqual([1, 0.5]);
   });
 });
 

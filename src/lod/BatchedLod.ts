@@ -20,6 +20,7 @@ import {
 import { compactVertices } from '../simplify/prepareCore.js';
 import { toBufferAttribute, toRawGeometry } from '../simplify/simplifyGeometry.js';
 import { copyDrawState, copyShadowMaterials } from '../utils/drawState.js';
+import { attributeArray, halfFloatAttribute } from '../utils/halfFloat.js';
 import { indexArray } from '../utils/indexArray.js';
 import { inShadowPass } from './shadowPass.js';
 
@@ -295,11 +296,14 @@ export function extractBatchedGeometries(mesh: BatchedMesh): BufferGeometry[] | 
     const geometry = new BufferGeometry();
     for (const [name, attribute] of Object.entries(batch.attributes)) {
       const a = attribute as BufferAttribute;
-      const array = a.array.slice(
-        vertexStart * a.itemSize,
-        (vertexStart + vertexCount) * a.itemSize,
+      const { array, float16 } = attributeArray(a);
+      const part = array.slice(vertexStart * a.itemSize, (vertexStart + vertexCount) * a.itemSize);
+      geometry.setAttribute(
+        name,
+        float16
+          ? halfFloatAttribute(part as Uint16Array, a.itemSize, a.normalized)
+          : new BufferAttribute(part, a.itemSize, a.normalized),
       );
-      geometry.setAttribute(name, new BufferAttribute(array, a.itemSize, a.normalized));
     }
     if (index) {
       const { indexStart, indexCount } = range as { indexStart: number; indexCount: number };

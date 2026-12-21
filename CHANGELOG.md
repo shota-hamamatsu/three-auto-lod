@@ -8,6 +8,7 @@
 - Half-float attributes work with three.js r188, whose `Float16BufferAttribute` holds a `Float16Array` instead of
   encoded bits: the UVs of HLOD proxies (and LoD levels of half-float input) rendered as integers, and half-float
   input was decoded wrongly.
+- `BatchedLod` keeps a half-float attribute of the `BatchedMesh` geometry as half floats (it was copied as integers).
 
 ## 0.4.0
 
