@@ -34,8 +34,8 @@ the [CHANGELOG](CHANGELOG.md)), and opening or exporting the saved data no longe
 nodes moved out of the JSON header). What is still open for very large scenes (see
 [limitations](docs/limitations.md)):
 
-- HLOD data is still large for very large scenes (200x200 city: 401 MB saved, 1.45 GB of proxy
-  buffers).
+- HLOD data is still large for very large scenes, although welding the merged vertices made it much
+  smaller (200x200 city: 401 → 260 MB saved, 1.45 → 0.79 GB of proxy buffers).
 
 And as before:
 

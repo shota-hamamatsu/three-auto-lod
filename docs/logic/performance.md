@@ -370,6 +370,44 @@ Drawing the proxies with 16-bit positions and their matrix against Float32 posit
 for scattered pixels at the edges of buildings 1–2 px wide (0.8% of the pixels from straight above at a height of 900,
 0–52 pixels in oblique and ground views).
 
+### Welding merged vertices (0.5) {#welding-merged-vertices-0-5}
+
+About a fifth of the proxy vertices were identical to another vertex in every attribute (23% at depth 8, 19% in the
+leaves). Merging now welds them ([HLOD](./hlod#building-proxies)). They come from inside the source geometries (the
+tips of the cone roofs, the cap centers of the cylinder trunks): in a 12x12 city, none were shared between two inputs.
+Without them the proxies also simplify further. The average error of each depth is practically unchanged (for example
+1.97 at depth 8, 0.09 in the leaves). The gain depends on the model: the city is built from such primitives, while
+Sponza saves 11%. The first import after the 100x100 build took 1.7 s and is left out of the table.
+
+| Item                                                      | Before                    | After                     |
+| --------------------------------------------------------- | ------------------------- | ------------------------- |
+| 200x200: proxy buffers                                    | 1.45 GB                   | 0.79 GB                   |
+| 200x200: proxy triangles / vertices                       | 35.7 M / 55.7 M           | 21.6 M / 30.1 M           |
+| 200x200: saved data                                       | 401 MB                    | 260 MB (149 MB gzipped)   |
+| 200x200: build / `importHlod` (shared pool)               | 37.1 s / 2.8–3.2 s        | 33.7 s / 2.7–3.2 s        |
+| 100x100: proxy buffers                                    | 361 MB                    | 197 MB                    |
+| 100x100: saved data (gzipped)                             | 99.9 MB (43.2 MB)         | 64.4 MB (36.9 MB)         |
+| 100x100: `exportHlod`                                     | 3.8 s                     | 2.3 s                     |
+| 100x100: `importHlod` (temporary pool / main thread only) | 0.60–0.72 s / 1.07–1.20 s | 0.57–0.59 s / 0.79–0.87 s |
+| 40x40: proxy buffers / saved data                         | 52.9 MB / 14.8 MB         | 27.8 MB / 9.1 MB          |
+| Sponza: proxy buffers / saved data                        | 4.57 MB / 4.25 MB         | 4.05 MB / 4.12 MB         |
+
+Rendering the 200x200 city with `pixelError` 2 (update + render + GPU sync, median; canvas 2048 x 1536; pixels whose
+RGB differs by more than 30 from the originals):
+
+| View        | Before                                | After                                 |
+| ----------- | ------------------------------------- | ------------------------------------- |
+| Top-down    | 12.0 ms / 169 calls / 2.41 M / 0.036% | 9.0 ms / 170 calls / 1.02 M / 0.067%  |
+| Oblique     | 14.3 ms / 253 calls / 2.60 M / 0.59%  | 9.2 ms / 253 calls / 1.06 M / 0.97%   |
+| Near ground | 14.2 ms / 633 calls / 2.01 M / 0.001% | 11.6 ms / 633 calls / 0.89 M / 0.001% |
+
+The proxies now use more of their error budget, so with the same `pixelError` more pixels differ from the
+originals: 100x100 city 1.37 → 2.29% from above and 1.54 → 2.04% obliquely (894 K → 386 K triangles, the same
+draw calls), 40x40 city 1.28 → 2.25% and 0.71 → 1.15%. Sponza is unchanged (0.04% from above, 0 elsewhere). For
+the earlier look, lower `pixelError`: in the 100x100 city, `pixelError` 1 gives 1.59% / 0.80% with 561 K / 571 K
+triangles, but 519 / 726 draw calls instead of 165 / 245, as the selection goes further down the tree. A smaller
+`proxyErrorRatio` (0.005: 290 MB of proxies, 1.96% from above with 58 draw calls) moves the proxies closer instead.
+
 ### World matrices of still meshes (0.3)
 
 The `Hlod` has `matrixAutoUpdate` on (like any `Object3D`), so three.js recomputed the world matrix of every original

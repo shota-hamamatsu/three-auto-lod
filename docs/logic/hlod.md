@@ -21,7 +21,10 @@ depth are built in parallel.
    transforms). `normal`, `uv` and `uv1` are kept when any input has them: an input without UVs gets zeros (what
    three.js reads for a missing attribute, so its materials look the same), one without normals gets normals
    computed from its triangles. (Dropping them for the whole proxy made every textured material in it sample one
-   texel.) `color` is kept when every input has it, and always when baking. The main thread only builds
+   texel.) `color` is kept when every input has it, and always when baking. Vertices that are identical in every
+   attribute are then welded: indexed geometries can hold such duplicates (the tip of a cone, the cap centers of a
+   cylinder), and proxies simplify further without them (in the generated city about a fifth of the proxy vertices
+   were duplicates). The main thread only builds
    and sends the list of inputs (the geometry arrays, plus matrices, material indices and baked colors).
    In the generated city, merging on the main thread went from 400–440 ms to 18 ms (preparation only), with no Long Task.
 2. **Simplify** (same worker): simplifies down to the error budget (next section). Vertices on node borders are
@@ -41,8 +44,8 @@ depth are built in parallel.
    if it still does not fit, it keeps Float32 positions. The saved data stores the grid used, so built and imported
    proxies have the same positions and matrices.
 
-In the 200x200 city, the proxy buffers went from 2.0 to 1.45 GB with these (positions 668 → 334 MB, UVs 434 → 217 MB;
-[Performance](./performance)).
+In the 200x200 city, the proxy buffers went from 2.0 to 1.45 GB with these (positions 668 → 334 MB, UVs 434 → 217 MB),
+and to 0.79 GB with the welding in step 1 ([Performance](./performance#welding-merged-vertices-0-5)).
 
 ### Error budget
 

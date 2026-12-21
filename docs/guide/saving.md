@@ -108,9 +108,9 @@ Vertices and indices are compressed with the meshoptimizer codecs
 | Target                                       | Saved data | gzipped |
 | -------------------------------------------- | ---------- | ------- |
 | Mesh LoD (generated sample, 830 K triangles) | 3.0 MB     | 1.4 MB  |
-| HLOD (generated 40x40 city, 5,649 meshes)    | 15.5 MB    | 6.2 MB  |
-| HLOD (generated 100x100 city, 35,299 meshes) | 108 MB     | 44 MB   |
-| HLOD (Sponza, 103 meshes, with the atlas)    | 4.3 MB     | 3.5 MB  |
+| HLOD (generated 40x40 city, 5,649 meshes)    | 9.1 MB     | 5.4 MB  |
+| HLOD (generated 100x100 city, 35,299 meshes) | 64 MB      | 37 MB   |
+| HLOD (Sponza, 103 meshes, with the atlas)    | 4.1 MB     | 3.5 MB  |
 
 The data still compresses with gzip / brotli. When serving it over the network, enable them on the
 server, or compress it with the browser's `CompressionStream` before storing it.
