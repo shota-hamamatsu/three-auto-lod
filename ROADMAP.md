@@ -29,15 +29,14 @@ guide) was done in 0.3.0, and both ends of the supported three.js range are test
 ### 0.5: Feedback and what is left of the scale problems
 
 0.4.0 fixed the scale problems found in 0.3 (the saved data header, proxy memory, `InstancedLod`
-while the camera moves). What is still open for very large scenes (see
+while the camera moves), and since then the `InstancedLod` level buffers fit their instances (see
+the [CHANGELOG](CHANGELOG.md)). What is still open for very large scenes (see
 [limitations](docs/limitations.md)):
 
 - Opening and exporting the saved data of the 200x200 city still has one Long Task of about
   100–160 ms (its JSON header is 24 MB).
 - HLOD data is still large for very large scenes (200x200 city: 401 MB saved, 1.45 GB of proxy
   buffers).
-- `InstancedLod` keeps a buffer of the full instance count per level (1,000,000 instances with 4
-  levels: about 345 MB more).
 
 And as before:
 

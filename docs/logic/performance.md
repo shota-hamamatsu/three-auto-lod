@@ -389,8 +389,8 @@ The selection used to visit every instance in every frame: 10 ms per frame for 1
 99,856) even with a still camera. It is now skipped while the camera position (in the object's space), the instances,
 the thresholds and the culled set stay the same and nothing fades; the level of an instance depends only on its
 distance, so rotating the camera does not redo it either. While the camera translated, the selection and the rewriting
-of the level buffers remained proportional to the instance count (see below for 0.4). Memory: each level keeps a matrix
-buffer of the full instance count (4 levels × 64 MB for 1,000,000 instances, plus the source).
+of the level buffers remained proportional to the instance count (see below for 0.4). Memory: each level kept a matrix
+buffer of the full instance count (4 levels × 64 MB for 1,000,000 instances, plus the source; see below for 0.5).
 
 ### While the camera translates (0.4)
 
@@ -419,6 +419,25 @@ A full selection now takes about 13 ms (Node) and comes every few hundred frames
 checked per frame, `R` = 72 units). With `fadeDuration` 0.25 (about 50 instances fading at a time) `update` took
 0.20 ms. The drawn result is the same as with a full selection in every frame (pixel-identical in WebGL and WebGPU, and
 compared per slot in the tests).
+
+### Level buffers sized to their instances (0.5)
+
+Each level used to keep buffers for every instance, although each instance is in one level (two while it fades). A
+level's buffers now hold about the instances that show it: sized when every instance is written again (1.5 times the
+count), doubled when it gets more than they hold, halved when it holds less than a quarter of them (never below 64
+instances). Resizing replaces the level's `InstancedMesh`, since renderers do not follow a buffer that changes size.
+
+The same 1,000,000 instances (4 levels, switch distances 30 / 60 / 120 units) with the camera 3 units above the field
+moving across it for 3,000 frames (Node):
+
+|                                       | Before       | After             |
+| ------------------------------------- | ------------ | ----------------- |
+| Instance slots of the 4 level buffers | 4,000,000    | 1,004,213 at most |
+| Their memory (matrix, fade, slot map) | 304 MB       | 76 MB             |
+| `update` while translating            | 0.23 / 56 ms | 0.22 / 56–63 ms   |
+
+(`update` as median / max; the max is the full selection.) The drawn result is the same as after writing every instance
+again (WebGL and WebGPU, a 40 × 40 instanced grid in the glTF viewer walked through, resizing levels 6–11 times).
 
 ## Per-instance frustum culling (`InstancedLod`)
 

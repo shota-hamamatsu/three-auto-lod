@@ -21,12 +21,15 @@ import {
 } from './screenSpaceError.js';
 import { copyDrawState } from '../utils/drawState.js';
 import { shareGeometry } from '../utils/shareGeometry.js';
-import { FADING_OUT, LevelSlots, SELECTED } from './instancedLevelSlots.js';
+import { FADING_OUT, LevelSlots, MIN_LEVEL_CAPACITY, SELECTED } from './instancedLevelSlots.js';
 import { inShadowPass } from './shadowPass.js';
 
 /** One level of an {@link InstancedLod}. */
 export interface InstancedLodLevel {
-  /** The `InstancedMesh` drawing the instances that currently show this level. */
+  /**
+   * The `InstancedMesh` drawing the instances that currently show this level. Its buffers are
+   * sized to them, and it is replaced (same geometry and material) when they are resized.
+   */
   object: InstancedMesh;
   /** Switch distance for an instance of scale 1 (set by `updateThresholds`). */
   distance: number;
@@ -219,28 +222,11 @@ export class InstancedLod extends Object3D {
     hysteresis = DEFAULT_HYSTERESIS,
   ): this {
     const source = this.source;
-    const capacity = source.instanceMatrix.count;
     // A geometry of its own (sharing all buffers) to hold the per-instance fade attribute.
     const shared = shareGeometry(geometry);
-    const fade = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
-    fade.setUsage(DynamicDrawUsage);
-    shared.setAttribute(INSTANCED_FADE_ATTRIBUTE, fade);
-
-    const mesh = new InstancedMesh(shared, source.material, capacity);
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    if (source.instanceColor) {
-      mesh.instanceColor = new InstancedBufferAttribute(
-        new Float32Array(capacity * source.instanceColor.itemSize),
-        source.instanceColor.itemSize,
-      );
-      mesh.instanceColor.setUsage(DynamicDrawUsage);
-    }
-    mesh.count = 0;
-    mesh.visible = false;
-    mesh.name = this.levels.length === 0 ? source.name : `${source.name}_lod${this.levels.length}`;
-    copyDrawState(source, mesh);
-    // Raycasting goes through the source (instance ids of the source).
-    mesh.raycast = () => undefined;
+    const name = this.levels.length === 0 ? source.name : `${source.name}_lod${this.levels.length}`;
+    const capacity = Math.min(source.instanceMatrix.count, MIN_LEVEL_CAPACITY);
+    const mesh = this.createLevelMesh(shared, source.material, capacity, name);
     this.add(mesh);
 
     this.levels.push({
@@ -630,12 +616,77 @@ export class InstancedLod extends Object3D {
     const source = this.source;
     const meshes = this.levels.map((l) => l.object);
     if (!this.slots?.matches(meshes, source.instanceMatrix.count)) {
-      this.slots = new LevelSlots(source, meshes);
+      this.slots = new LevelSlots(source, meshes, (level, capacity) =>
+        this.resizeLevel(level, capacity),
+      );
     }
-    this.slots.clear();
+    // Instances each level will hold, to size its buffers once.
+    const needed = meshes.map(() => 0);
+    for (let i = 0; i < source.count; i++) {
+      if (this.culled[i] === 1) continue;
+      const level = this.selected[i] as number;
+      needed[level] = (needed[level] as number) + 1;
+      const out = this.previous[i] as number;
+      if (out >= 0) needed[out] = (needed[out] as number) + 1;
+    }
+    this.slots.clear(needed);
     for (let i = 0; i < source.count; i++) {
       if (this.culled[i] !== 1) this.showInstance(i);
     }
+  }
+
+  /**
+   * An `InstancedMesh` drawing a level with buffers for `capacity` instances (none shown yet);
+   * `geometry` (of its own) gets a fade attribute of that size.
+   */
+  private createLevelMesh(
+    geometry: BufferGeometry,
+    material: Material | Material[],
+    capacity: number,
+    name: string,
+  ): InstancedMesh {
+    const source = this.source;
+    const fade = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
+    fade.setUsage(DynamicDrawUsage);
+    geometry.setAttribute(INSTANCED_FADE_ATTRIBUTE, fade);
+    const mesh = new InstancedMesh(geometry, material, capacity);
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    if (source.instanceColor) {
+      mesh.instanceColor = new InstancedBufferAttribute(
+        new Float32Array(capacity * source.instanceColor.itemSize),
+        source.instanceColor.itemSize,
+      );
+      mesh.instanceColor.setUsage(DynamicDrawUsage);
+    }
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.name = name;
+    mesh.boundingSphere = source.boundingSphere;
+    mesh.boundingBox = source.boundingBox;
+    copyDrawState(source, mesh);
+    // Raycasting goes through the source (instance ids of the source).
+    mesh.raycast = () => undefined;
+    return mesh;
+  }
+
+  /**
+   * Replaces level `level`'s mesh with one (same geometry and material) holding `capacity`
+   * instances, at the same place among the children, and releases the old one's buffers.
+   */
+  private resizeLevel(level: number, capacity: number): InstancedMesh {
+    const entry = this.levels[level] as InstancedLodLevel;
+    const old = entry.object;
+    const mesh = this.createLevelMesh(old.geometry, old.material, capacity, old.name);
+    const index = this.children.indexOf(old);
+    this.remove(old);
+    this.add(mesh);
+    if (index >= 0) {
+      this.children.pop();
+      this.children.splice(index, 0, mesh);
+    }
+    entry.object = mesh;
+    old.dispose();
+    return mesh;
   }
 }
 

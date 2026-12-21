@@ -1,5 +1,6 @@
 // Which slot of which level mesh draws each instance of an InstancedLod, updated in place so that
-// a frame where a few instances switch levels writes and uploads only their slots.
+// a frame where a few instances switch levels writes and uploads only their slots; each level's
+// buffers are sized to the instances it holds.
 import type { InstancedBufferAttribute, InstancedMesh } from 'three';
 import { INSTANCED_FADE_ATTRIBUTE } from '../render/crossFade.js';
 
@@ -11,16 +12,30 @@ export const FADING_OUT = 1;
 const RANGE_GAP = 64;
 /** Above this many ranges, a level's buffers are uploaded whole. */
 const MAX_RANGES = 256;
+/** Smallest buffer size (instances) of a level mesh, below which it is not shrunk. */
+export const MIN_LEVEL_CAPACITY = 64;
+
+/**
+ * Creates the mesh that replaces level `level`'s mesh, with buffers for `capacity` instances
+ * (their content is copied by {@link LevelSlots}).
+ */
+export type ResizeLevel = (level: number, capacity: number) => InstancedMesh;
 
 /**
  * The instance slots of the level meshes of an `InstancedLod`. Each instance has up to two
  * entries (its selected level and the level fading out); removing one moves the level's last
  * slot into its place.
+ *
+ * A level's buffers grow (doubling) when it gets more instances than they hold, and shrink when
+ * it holds less than a quarter of them: the level mesh is then replaced (`resize`), since
+ * renderers do not follow a buffer that changes size.
  */
 export class LevelSlots {
   readonly capacity: number;
   private readonly meshes: InstancedMesh[];
   private readonly fades: Float32Array[];
+  /** Per level: instances its buffers hold. */
+  private readonly sizes: number[];
   private readonly counts: number[];
   /** Per level and slot: `instance * 2 + role`. */
   private readonly owners: Int32Array[];
@@ -35,26 +50,21 @@ export class LevelSlots {
 
   constructor(
     private readonly source: InstancedMesh,
-    meshes: InstancedMesh[],
+    meshes: readonly InstancedMesh[],
+    private readonly resize: ResizeLevel,
   ) {
     const capacity = source.instanceMatrix.count;
     this.capacity = capacity;
-    this.meshes = meshes;
-    this.fades = meshes.map(
-      (m) => (m.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) as InstancedBufferAttribute).array,
-    ) as Float32Array[];
+    this.meshes = [...meshes];
+    this.fades = meshes.map(fadeArray);
+    this.sizes = meshes.map((m) => m.instanceMatrix.count);
     this.counts = meshes.map(() => 0);
-    this.owners = meshes.map(() => new Int32Array(capacity));
+    this.owners = this.sizes.map((size) => new Int32Array(size));
     this.levelOf = new Int8Array(capacity * 2).fill(-1);
     this.slotOf = new Int32Array(capacity * 2);
     this.written = meshes.map(() => null);
     this.pending = meshes.map(() => 'none');
-    meshes.forEach((mesh, l) => {
-      // Drawing the mesh uploads its pending buffers (renderers update attributes first).
-      mesh.onBeforeRender = () => {
-        this.pending[l] = 'none';
-      };
-    });
+    meshes.forEach((mesh, l) => this.watchDraw(mesh, l));
   }
 
   /** Whether the slots were made for these level meshes and capacity. */
@@ -66,10 +76,20 @@ export class LevelSlots {
     );
   }
 
-  /** Empties every level; the next {@link flush} uploads the buffers whole. */
-  clear(): void {
+  /**
+   * Empties every level, sizing its buffers for `needed[level]` instances (kept if they hold
+   * that many and not four times more); the next {@link flush} uploads the buffers whole.
+   */
+  clear(needed: readonly number[]): void {
     this.counts.fill(0);
     this.levelOf.fill(-1);
+    this.meshes.forEach((_, l) => {
+      const need = needed[l] ?? 0;
+      const size = this.sizes[l] as number;
+      if (size < need || this.tooLarge(size, need)) {
+        this.resizeLevel(l, Math.min(this.capacity, levelSize(need + (need >> 1))));
+      }
+    });
     this.written.fill(null);
   }
 
@@ -91,6 +111,8 @@ export class LevelSlots {
     }
     if (current >= 0) this.remove(i, role);
     const slot = this.counts[level] as number;
+    const size = this.sizes[level] as number;
+    if (slot >= size) this.resizeLevel(level, Math.min(this.capacity, levelSize(size * 2)));
     this.counts[level] = slot + 1;
     (this.owners[level] as Int32Array)[slot] = key;
     this.levelOf[key] = level;
@@ -117,11 +139,16 @@ export class LevelSlots {
     this.write(level, slot, moved >> 1, fade[last * 2] as number, fade[last * 2 + 1] as number);
   }
 
-  /** Sets the level meshes' counts and marks what changed for upload. */
+  /**
+   * Shrinks the buffers of levels that hold less than a quarter of them, sets the level meshes'
+   * counts and marks what changed for upload.
+   */
   flush(): void {
     const source = this.source;
-    this.meshes.forEach((mesh, l) => {
+    this.meshes.forEach((_, l) => {
       const count = this.counts[l] as number;
+      if (this.tooLarge(this.sizes[l] as number, count)) this.resizeLevel(l, levelSize(count * 2));
+      const mesh = this.meshes[l] as InstancedMesh;
       mesh.count = count;
       mesh.visible = count > 0;
       const written = this.written[l];
@@ -150,6 +177,44 @@ export class LevelSlots {
     });
   }
 
+  /** Whether buffers of `size` instances are too large for `count` (four times or more). */
+  private tooLarge(size: number, count: number): boolean {
+    return size > MIN_LEVEL_CAPACITY && size >= count * 4;
+  }
+
+  /**
+   * Replaces level `level`'s mesh with one holding `size` instances, copying its slots; the next
+   * {@link flush} uploads it whole.
+   */
+  private resizeLevel(level: number, size: number): void {
+    const old = this.meshes[level] as InstancedMesh;
+    const count = this.counts[level] as number;
+    const mesh = this.resize(level, size);
+    mesh.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, count * 16));
+    if (old.instanceColor && mesh.instanceColor) {
+      const colors = old.instanceColor;
+      mesh.instanceColor.array.set(colors.array.subarray(0, count * colors.itemSize));
+    }
+    const fade = fadeArray(mesh);
+    fade.set((this.fades[level] as Float32Array).subarray(0, count * 2));
+    const owners = new Int32Array(size);
+    owners.set((this.owners[level] as Int32Array).subarray(0, count));
+    this.meshes[level] = mesh;
+    this.fades[level] = fade;
+    this.owners[level] = owners;
+    this.sizes[level] = size;
+    this.written[level] = null;
+    this.pending[level] = 'none';
+    this.watchDraw(mesh, level);
+  }
+
+  /** Drawing the mesh uploads its pending buffers (renderers update attributes first). */
+  private watchDraw(mesh: InstancedMesh, level: number): void {
+    mesh.onBeforeRender = () => {
+      if (this.meshes[level] === mesh) this.pending[level] = 'none';
+    };
+  }
+
   /** Copies instance `i` (matrix, color) and its fade into `slot` of `level`. */
   private write(level: number, slot: number, i: number, opacity: number, mode: number): void {
     const mesh = this.meshes[level] as InstancedMesh;
@@ -168,6 +233,17 @@ export class LevelSlots {
     fade[slot * 2 + 1] = mode;
     this.written[level]?.push(slot);
   }
+}
+
+/** The per-instance fade values of a level mesh. */
+function fadeArray(mesh: InstancedMesh): Float32Array {
+  const fade = mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) as InstancedBufferAttribute;
+  return fade.array as Float32Array;
+}
+
+/** Buffer size (instances) of a level holding up to `count`: at least {@link MIN_LEVEL_CAPACITY}. */
+function levelSize(count: number): number {
+  return Math.max(MIN_LEVEL_CAPACITY, count);
 }
 
 /**

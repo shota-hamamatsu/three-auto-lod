@@ -46,6 +46,10 @@ paths:
     `near` のインスタンスだけを選択する（`planNear`）。フェード中のインスタンスは余裕 0 で必ず `near` に入れる
     （入れないとフェードが進まない）。選択の規則を変えたら `keepRanges` も変える（ずれると切り替えを取りこぼす。
     テストは毎フレーム全選択との比較）。
+  - レベルのバッファはそのレベルのインスタンス数に合わせて伸縮する（`LevelSlots.clear(needed)` で 1.5 倍、足りなければ 2 倍、
+    1/4 未満で半分、最小 `MIN_LEVEL_CAPACITY`）。**サイズを変えるときは属性ではなくレベルの `InstancedMesh` ごと作り直す**
+    （`resizeLevel`。WebGPU r170 / オブジェクト固有ビルドは属性の差し替えに追従しない）。共有ジオメトリはそのままで `lodFade` だけ差し替え、
+    古いメッシュは `dispose`（instanceMatrix / instanceColor の GPU バッファを解放）。
   - `lodFade` は属性・index を共有する別 `BufferGeometry`（`shareGeometry`）に付ける。**この共有ジオメトリは dispose
     しない**（WebGL の geometry dispose は共有属性の GPU バッファも消す）。
   - `frustumCulling` は既定 off（シャドウパスは update を呼ばないので、on だと視野外の影が消える）。カリング中の

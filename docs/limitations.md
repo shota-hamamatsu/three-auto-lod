@@ -12,8 +12,9 @@
   rendering, and call `hlod.update` with the main camera only.
 - A `BatchedMesh` LoD switches instantly (no fade). A `BatchedMesh` with deleted geometries or a
   material array is skipped.
-- An `InstancedLod` keeps a matrix (and color) buffer of the full instance count per level
-  (1,000,000 instances with 4 levels: about 345 MB more). While the camera moves, each frame
+- An `InstancedLod` keeps a matrix (and color) buffer per level sized to the instances that show it (about the
+  instance count in all, up to twice it while many instances fade), so a level that gets many more instances
+  replaces its `InstancedMesh` (`levels[i].object`). While the camera moves, each frame
   checks only the instances near a switch, but every instance is selected again from time to
   time (about 13 ms for 1,000,000 instances, every few hundred frames at walking speed) and
   whenever the instances, the thresholds or the camera zoom change.
