@@ -12,6 +12,7 @@ import {
 } from '../io/attributes.js';
 import { readGroups, writeGroups, type SavedGroups } from '../io/groups.js';
 import { ContainerReader, ContainerWriter, type ArrayRef } from '../io/container.js';
+import { readJsonChunks, writeJsonChunks } from '../io/jsonChunks.js';
 import type { EncodedArray } from '../io/decodeCore.js';
 import type { TypedArray } from '../simplify/prepareCore.js';
 import { toBufferAttribute } from '../simplify/simplifyGeometry.js';
@@ -96,8 +97,11 @@ interface HlodBody {
   )[];
   /** Texture atlas: tiles (RGBA, sRGB, `tileSize`² texels each) in tile order. */
   atlas?: { tileSize: number; tiles: ArrayRef } | null;
-  /** Nodes in `Hlod.nodes` order (root first). */
-  nodes: NodeData[];
+  /**
+   * Nodes in `Hlod.nodes` order (root first), as JSON in chunks (parsed in slices: one
+   * header with all nodes was a Long Task for large scenes).
+   */
+  nodes: ArrayRef[];
   bakedMaterials: number;
   bakedTexturedMaterials: number;
   lockedBorderVertices: number;
@@ -216,7 +220,7 @@ export async function exportHlod(
     atlas: atlas
       ? { tileSize: atlas.tileSize, tiles: writer.add(atlas.pixels, { vertex: 4 }) }
       : null,
-    nodes,
+    nodes: await writeJsonChunks(writer, nodes, slice),
     bakedMaterials: record.stats.bake.materials,
     bakedTexturedMaterials: record.stats.bake.texturedMaterials,
     lockedBorderVertices: record.stats.lockedBorderVertices,
@@ -321,6 +325,7 @@ async function importHlodData(
   await slice();
   signal?.throwIfAborted();
   const body = reader.body;
+  const savedNodes = await readJsonChunks<NodeData>(reader, body.nodes, slice);
   const { items, meshes, skipped, originalTriangles } = await collectItems(root, slice);
   await slice();
 
@@ -345,10 +350,10 @@ async function importHlodData(
   // Start decompressing the proxies in workers while the originals are cloned.
   const decoded = new Map<ArrayRef, TypedArray>();
   let take = (_node: number): Promise<void> => Promise.resolve();
-  const pool = decodePool(reader, body, options);
+  const pool = decodePool(reader, savedNodes, options);
   if (pool) {
     used.pool = pool;
-    take = await decodeInWorkers(reader, body, pool, decoded, decodingSignal, slice);
+    take = await decodeInWorkers(reader, savedNodes, pool, decoded, decodingSignal, slice);
   }
 
   const sources = sourceMaterials(items.map((i) => i.mesh));
@@ -382,7 +387,7 @@ async function importHlodData(
 
     const nodes: HlodNode[] = [];
     const originalIndices = new Map<Mesh, number>();
-    for (const n of body.nodes) {
+    for (const n of savedNodes) {
       const box = new Box3().setFromArray(n.box);
       nodes.push({
         depth: n.depth,
@@ -401,7 +406,7 @@ async function importHlodData(
       });
       await slice();
     }
-    for (const [i, n] of body.nodes.entries()) {
+    for (const [i, n] of savedNodes.entries()) {
       const node = nodes[i] as HlodNode;
       node.children = n.children.map((c) => {
         const child = nodes[c];
@@ -478,14 +483,14 @@ async function importHlodData(
 /** The pool to decompress the proxies in, or `null` to decompress on the main thread. */
 function decodePool(
   reader: ContainerReader<HlodBody>,
-  body: HlodBody,
+  nodes: readonly NodeData[],
   options: ImportHlodOptions,
 ): SimplifyWorkerPool | null {
   if (options.workers === false) return null;
   if (options.pool) return options.pool;
   if (typeof Worker === 'undefined') return null;
   let bytes = 0;
-  for (const node of body.nodes) {
+  for (const node of nodes) {
     for (const array of proxyArrays(node)) bytes += reader.stored(array.ref).byteLength;
     if (bytes >= importTuning.minWorkerBytes) return new SimplifyWorkerPool();
   }
@@ -533,7 +538,7 @@ interface Chunk {
  */
 async function decodeInWorkers(
   reader: ContainerReader<HlodBody>,
-  body: HlodBody,
+  nodes: readonly NodeData[],
   pool: SimplifyWorkerPool,
   decoded: Map<ArrayRef, TypedArray>,
   signal: AbortSignal,
@@ -543,7 +548,7 @@ async function decodeInWorkers(
   /** Chunk of each node with a proxy. */
   const nodeChunk: (Chunk | undefined)[] = [];
   let chunk: Chunk | null = null;
-  for (const [i, node] of body.nodes.entries()) {
+  for (const [i, node] of nodes.entries()) {
     for (const array of proxyArrays(node)) {
       const { entry, byteOffset, byteLength } = reader.stored(array.ref);
       if (!chunk) {

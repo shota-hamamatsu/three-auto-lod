@@ -349,6 +349,23 @@ The workers decode the saved grid coordinates straight into the 16-bit positions
 Float32 positions on the main thread had made the import with a shared pool 4.8 s. Opening the data is still one
 task over 50 ms at this size; splitting the header further would need another format change.
 
+### Nodes out of the header (0.5)
+
+Format version 6 stores the HLOD nodes as JSON chunks of about 256 K characters (91 chunks for the 200x200 city),
+outside the header, written and parsed one chunk per slice. The same city, render loop paused:
+
+| Item                                     | 0.4                                  | 0.5                                                                                                     |
+| ---------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| JSON header                              | 24 MB                                | 1 KB                                                                                                    |
+| Opening the data                         | 101–160 ms (one task)                | 3–4 ms                                                                                                  |
+| Parsing the nodes                        | (in the header)                      | 76–121 ms in all, at most 1.4–10.5 ms per chunk                                                         |
+| Long Tasks of `exportHlod`               | 67 and 148 ms                        | none (3 runs)                                                                                           |
+| Long Tasks of `importHlod` (shared pool) | opening 101–160 ms; others 51–197 ms | none when opening; others 53–183 ms, once 573 ms (garbage collection, at a different point in each run) |
+
+Writing the nodes in chunks takes 74–88 ms against 41 ms for one `JSON.stringify` (after warm-up), spread over short
+tasks. The size of the data does not change (401 MB). The Long Tasks left in the import come at a different point of
+each run with a heap of several GB, as before (garbage collection).
+
 Drawing the proxies with 16-bit positions and their matrix against Float32 positions on the same grid: identical except
 for scattered pixels at the edges of buildings 1–2 px wide (0.8% of the pixels from straight above at a height of 900,
 0–52 pixels in oblique and ground views).

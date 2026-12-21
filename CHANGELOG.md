@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Breaking:** the saved data format version is now 6: the HLOD nodes are stored as JSON chunks outside the header
+  and are written and parsed in short tasks. Opening the data of the 200x200 city went from one 101–160 ms Long Task
+  to 3–4 ms, and `exportHlod` no longer has Long Tasks (67 and 148 ms before). Data saved by 0.4 or earlier is
+  rejected by `importLod` / `importHlod`: build and save it again.
 - `InstancedLod` sizes each level's buffers to the instances that show it instead of the full instance count
   (1,000,000 instances with 4 levels: 304 → 76 MB of level buffers). A level whose buffers are resized gets a new
   `InstancedMesh` (`levels[i].object`, same geometry and material).

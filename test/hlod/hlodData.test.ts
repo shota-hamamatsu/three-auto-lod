@@ -13,6 +13,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildHlod, type BuildHlodResult } from '../../src/hlod/buildHlod.js';
 import { exportHlod, importHlod, importTuning } from '../../src/hlod/hlodData.js';
 import { Hlod } from '../../src/hlod/Hlod.js';
+import { jsonChunkTuning } from '../../src/io/jsonChunks.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { ContainerReader } from '../../src/io/container.js';
 import { toRawGeometry } from '../../src/simplify/simplifyGeometry.js';
@@ -225,6 +226,25 @@ describe('exportHlod / importHlod', () => {
       expect(visibleFrom(imported, z)).toEqual(visibleFrom(built.hlod, z));
     }
     expect(new Uint8Array(await exportHlod(imported))).toEqual(new Uint8Array(data));
+  });
+
+  it('stores the nodes in JSON chunks outside the header', async () => {
+    const root = createCity();
+    const built = await build(root);
+    const chars = jsonChunkTuning.chars;
+    try {
+      jsonChunkTuning.chars = 1000;
+      const data = await exportHlod(built.hlod);
+      const reader = await ContainerReader.open<{ nodes: number[] }>(data, 'hlod');
+      expect(reader.body.nodes.length).toBeGreaterThan(2);
+      expect(new DataView(data).getUint32(8, true)).toBeLessThan(1000);
+      const imported = (await importHlod(root, data)).hlod;
+      expect(imported.nodes.map((n) => n.error)).toEqual(built.hlod.nodes.map((n) => n.error));
+      jsonChunkTuning.chars = chars;
+      expect(new Uint8Array(await exportHlod(imported)).length).toBeLessThan(data.byteLength);
+    } finally {
+      jsonChunkTuning.chars = chars;
+    }
   });
 
   it('restores nodes left without a proxy', async () => {
