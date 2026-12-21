@@ -7,6 +7,7 @@
 // The JSON refers to arrays by their position in the table (see ArrayRef). Since version 3,
 // arrays may be compressed with the meshoptimizer vertex / index codecs (see ArrayEntry).
 // Since version 5 the table is binary (as JSON it took a third of the header and of its parsing).
+// Since version 6 long lists (HLOD nodes) are JSON chunks stored as arrays (see jsonChunks.ts).
 
 import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import type { TypedArray } from '../simplify/prepareCore.js';
@@ -21,7 +22,7 @@ import {
 
 const MAGIC = 0x444c4154; // "TALD"
 /** Bumped on incompatible changes; older data is rejected with a clear error. */
-export const FORMAT_VERSION = 5;
+export const FORMAT_VERSION = 6;
 
 /** Index of an array in the container. */
 export type ArrayRef = number;

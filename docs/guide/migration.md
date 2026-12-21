@@ -3,6 +3,12 @@
 Breaking changes between minor versions, with before / after code. Most are caught by the TypeScript compiler;
 the behavior changes listed in each section are not.
 
+## From 0.4 to 0.5 {#from-0-4-to-0-5}
+
+The API does not change. **Saved data from 0.4 cannot be imported** (format version 6 stores the HLOD nodes outside
+the header, so that opening large data has no Long Task): `importLod` / `importHlod` reject it. Build and save it
+again, for example with the fallback in [Saving and cancelling](./saving#compatibility).
+
 ## From 0.3 to 0.4 {#from-0-3-to-0-4}
 
 0.4 makes large scenes cheaper (`InstancedLod` while the camera moves, HLOD proxy memory and saved data size) and

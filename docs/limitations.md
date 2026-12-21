@@ -39,9 +39,6 @@
   city: 401 MB). Importing decompresses the proxies in workers: 0.5–0.65 s in total for the 100x100 city
   (0.9–1.0 s on the main thread only), 2.8–3.2 s for the 200x200 city. Exporting takes 4.7 s for the
   100x100 city and 12.6 s for the 200x200 city, in short tasks.
-- The header of the data (nodes, array list) is JSON, written and parsed in one task: 24 MB for the 200x200
-  city (32,767 nodes), so opening it is a Long Task of about 100–160 ms, and exporting has one of about 150 ms
-  (the 100x100 city stays under 50 ms).
 
 ## HLOD
 

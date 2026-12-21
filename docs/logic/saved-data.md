@@ -5,13 +5,17 @@ How `exportLod` / `exportHlod` store a build and how `importLod` / `importHlod` 
 
 ## Container
 
-One `ArrayBuffer`: the magic `TALD`, the format version (currently **5**), a binary table of the arrays
-(type, codec, element count and stored size: 12 bytes each), a JSON header (options, the hierarchy, errors,
-groups and materials, referring to the arrays by their position in the table) and the arrays themselves.
+One `ArrayBuffer`: the magic `TALD`, the format version (currently **6**), a binary table of the arrays
+(type, codec, element count and stored size: 12 bytes each), a JSON header (options, groups and materials,
+referring to the arrays by their position in the table) and the arrays themselves. The HLOD nodes (hierarchy,
+errors, proxy attributes) are not in the header: they are JSON arrays of consecutive nodes, about 256 K
+characters each, stored as arrays of the container, so that writing and parsing them is split into short tasks.
 Attribute flags that are false (`normalized`, `float16`) are left out of the JSON. Data of another version is
 rejected with an error that says to build again. Version 3 added the compression below; version 5 (0.4.0)
 dropped HLOD node fields kept only for older readers and moved the list of arrays out of the JSON (a third of
-the header, parsed in one task when the data is opened). Data of 0.1.0 – 0.3.x (versions 2 and 3) is not read.
+the header, parsed in one task when the data is opened); version 6 moved the HLOD nodes out of the header (the
+200x200 city's 24 MB header was one Long Task of 100–160 ms when opened). Data of 0.1.0 – 0.4.x (versions 2 to 5)
+is not read.
 
 ![Byte layout of the saved data](/images/saved-container.en.svg)
 
@@ -126,7 +130,7 @@ Measured in `examples/hlod` and `examples/gltf` ([performance](/logic/performanc
 | Mesh LoD, generated sample (830 K tris) | 8.7 MB    | 3.0 MB    | → 1.4 MB        |
 
 What remains in the 100x100 city: positions 36.0 MB, UVs 30.8 MB, normals 14.1 MB, indices 13.1 MB, the JSON
-header 11.7 MB (one entry per node and array) and vertex colors / atlas tiles 2.5 MB. Sponza's data is mostly the atlas tiles (5.8 → 3.0 MB).
+header 11.7 MB (one entry per node and array; 6.2 MB in version 5, now mostly the node chunks) and vertex colors / atlas tiles 2.5 MB. Sponza's data is mostly the atlas tiles (5.8 → 3.0 MB).
 
 Pixel difference between the built and the imported HLOD (RGB difference > 30, fades off): 0.003–0.24% of
 the pixels for the 40x40 city (the HLOD itself differs from the originals by 1.8–6.2% in the same views),
