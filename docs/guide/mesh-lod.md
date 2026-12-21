@@ -110,7 +110,8 @@ _A 12x12 grid of `InstancedMesh` colored by level (L0 green → L1 yellow → L2
   the view and is recomputed only when needed, so a moving camera does not rewrite the instance
   buffers every frame. Culled instances switch levels without a fade; `lod.culledCount`.
 - To change a level's material, assign `lod.levels[i].material` (`levels[i].object.material` is
-  swapped for fade clones while instances fade).
+  swapped for fade clones while instances fade). `levels[i].object` itself is replaced when the
+  level's buffers are resized to the instances that show it; read it again rather than keeping it.
 - Raycasting tests the original instances (level 0 shape); `instanceId` is the original index.
 - During a fade, a switching instance is in both levels, and a per-instance attribute (`lodFade`)
   sets its dither; the two levels cover complementary pixels ([Cross-fade](./cross-fade)).

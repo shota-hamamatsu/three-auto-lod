@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `InstancedLod` sizes each level's buffers to the instances that show it instead of the full instance count
+  (1,000,000 instances with 4 levels: 304 → 76 MB of level buffers). A level whose buffers are resized gets a new
+  `InstancedMesh` (`levels[i].object`, same geometry and material).
+
 ## 0.4.0
 
 See [Migrating to 0.4](docs/guide/migration.md#from-0-3-to-0-4) for the breaking changes, with before / after code.

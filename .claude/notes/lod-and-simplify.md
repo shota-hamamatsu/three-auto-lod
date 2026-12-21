@@ -27,6 +27,17 @@
   - `R` の初期値: 速さが分からない最初は 0（どこへ動いても全選択）。距離 0 のときは全選択しない（`outOfRange`）。
   - WebGPU の検証で canvas を `drawImage` して読むと、同じ描画でも毎回 1〜2% の画素が違った（読み戻しのタイミング）。
     `RenderTarget` + `readRenderTargetPixelsAsync` で読むと 0。
+- レベルのバッファの伸縮（0.5, 2026-12-22）: 100 万インスタンス・4 レベル（切り替え 30 / 60 / 120）で地面の 3 上を
+  3,000 フレーム移動（Node）。スロットの合計 400 万 → 最大 1,004,213（行列 + フェード + owners で 304 → 76 MB）。
+  update 中央値 0.23 → 0.22 ms、最大 56 → 56〜63 ms（全選択。揺れの範囲）。
+  - 属性を差し替える案は採らなかった: WebGL は `WebGLBindingStates` が instanceMatrix も比べるので追従するが、
+    WebGPU r187 は参照パス（`canReferenceInstanceData`、頂点バッファ数が上限内）だけが追従し、オブジェクト固有ビルドと
+    r170 の `InstanceNode` は構築時の属性を握る。メッシュごと作り直せば新しい RenderObject になる。
+  - ジオメトリを作り直す案も採らなかった: WebGL の `WebGLBindingStates` は geometry.id ごとの状態に属性を強参照で持ち、
+    geometry の dispose（共有属性の GPU バッファも消える）でしか解放されない。同じジオメトリで `setAttribute` すれば
+    次の bind で状態が置き換わる。
+  - ブラウザ: glTF ビューアの 40 × 40 グリッド（しきい値の距離を 50 倍）を歩き、伸縮後の画像と全書き直し後の画像を比較。
+    WebGL は 13 ステップ中 1 回 2 画素（同じ深度の描画順）、WebGPU（RenderTarget で読み戻し）は 0。プログラム数 9 → 9。
 - レベル選択のループ（`THREE.LOD` と同じ規則）は AutoLod / InstancedLod / BatchedLod で共通化しない。共有関数
   `selectLevel(levels, current, distance, scale)` にすると 100 万インスタンスの `update` が 32 → 42 ms（2026-12-08、
   Node で計測。既定引数をやめても同じ）。閾値の計算（`errorToDistance`）だけ共有している。

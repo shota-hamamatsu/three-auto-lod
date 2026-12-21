@@ -1,26 +1,48 @@
 import { BoxGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4 } from 'three';
 import type { Camera, Scene, WebGLRenderer } from 'three';
 import { describe, expect, it } from 'vitest';
-import { FADING_OUT, LevelSlots, SELECTED } from '../../src/lod/instancedLevelSlots.js';
+import {
+  FADING_OUT,
+  LevelSlots,
+  MIN_LEVEL_CAPACITY,
+  SELECTED,
+} from '../../src/lod/instancedLevelSlots.js';
 import { INSTANCED_FADE_ATTRIBUTE } from '../../src/render/crossFade.js';
 
-/** A source of `count` instances at x = index, and two level meshes with fade attributes. */
-function setup(count = 1000): {
+/** A level mesh with buffers (and a fade attribute) for `capacity` instances. */
+function levelMesh(capacity: number): InstancedMesh {
+  const geometry = new BoxGeometry();
+  geometry.setAttribute(
+    INSTANCED_FADE_ATTRIBUTE,
+    new InstancedBufferAttribute(new Float32Array(capacity * 2), 2),
+  );
+  return new InstancedMesh(geometry, undefined, capacity);
+}
+
+/**
+ * A source of `count` instances at x = index, and two level meshes of `capacity` instances
+ * (`meshes` follows their replacements; `sizes` lists every resize).
+ */
+function setup(
+  count = 1000,
+  capacity = count,
+): {
   source: InstancedMesh;
   meshes: InstancedMesh[];
   slots: LevelSlots;
+  sizes: [number, number][];
 } {
   const source = new InstancedMesh(new BoxGeometry(), undefined, count);
   for (let i = 0; i < count; i++) source.setMatrixAt(i, new Matrix4().makeTranslation(i, 0, 0));
-  const meshes = [0, 1].map(() => {
-    const geometry = new BoxGeometry();
-    geometry.setAttribute(
-      INSTANCED_FADE_ATTRIBUTE,
-      new InstancedBufferAttribute(new Float32Array(count * 2), 2),
-    );
-    return new InstancedMesh(geometry, undefined, count);
+  const meshes = [0, 1].map(() => levelMesh(capacity));
+  const sizes: [number, number][] = [];
+  const slots = new LevelSlots(source, meshes, (level, size) => {
+    sizes.push([level, size]);
+    const mesh = levelMesh(size);
+    meshes[level] = mesh;
+    return mesh;
   });
-  return { source, meshes, slots: new LevelSlots(source, meshes) };
+  return { source, meshes, slots, sizes };
 }
 
 /** Instance index drawn in each slot of `mesh` (from its matrix). */
@@ -63,7 +85,7 @@ describe('LevelSlots', () => {
 
   it('uploads whole buffers after clear, then only the written slots', () => {
     const { meshes, slots } = setup();
-    slots.clear();
+    slots.clear([1000, 1000]);
     for (let i = 0; i < 1000; i++) slots.set(i, SELECTED, 0, 1);
     slots.flush();
     const matrices = meshes[0]!.instanceMatrix;
@@ -86,7 +108,7 @@ describe('LevelSlots', () => {
 
   it('keeps a whole upload until the mesh is drawn', () => {
     const { meshes, slots } = setup();
-    slots.clear();
+    slots.clear([1000, 1000]);
     for (let i = 0; i < 1000; i++) slots.set(i, SELECTED, 0, 1);
     slots.flush();
     slots.set(10, SELECTED, 1, 1);
@@ -100,7 +122,7 @@ describe('LevelSlots', () => {
 
   it('merges nearby slots into one range', () => {
     const { meshes, slots } = setup();
-    slots.clear();
+    slots.clear([1000, 1000]);
     for (let i = 0; i < 1000; i++) slots.set(i, SELECTED, 0, 1);
     slots.flush();
     draw(meshes[0]!);
@@ -119,7 +141,7 @@ describe('LevelSlots', () => {
 
   it('uploads whole buffers past too many ranges', () => {
     const { meshes, slots } = setup(20000);
-    slots.clear();
+    slots.clear([20000, 0]);
     for (let i = 0; i < 20000; i++) slots.set(i, SELECTED, 0, 1);
     slots.flush();
     draw(meshes[0]!);
@@ -127,5 +149,69 @@ describe('LevelSlots', () => {
     slots.flush();
     expect(meshes[0]!.instanceMatrix.updateRanges).toEqual([]);
     expect(meshes[0]!.instanceMatrix.version).toBeGreaterThan(1);
+  });
+
+  it('grows a level that gets more instances than its buffers hold, keeping its slots', () => {
+    const { meshes, slots, sizes } = setup(1000, MIN_LEVEL_CAPACITY);
+    slots.clear([0, 0]);
+    for (let i = 0; i < 300; i++) slots.set(i, SELECTED, 0, 1);
+    slots.set(5, SELECTED, 1, 0.25);
+    slots.set(5, FADING_OUT, 0, 0.75);
+    slots.flush();
+    expect(sizes).toEqual([
+      [0, 128],
+      [0, 256],
+      [0, 512],
+    ]);
+    expect(meshes[0]!.instanceMatrix.count).toBe(512);
+    expect(meshes[0]!.count).toBe(300);
+    expect(new Set(instances(meshes[0]!))).toEqual(
+      new Set(Array.from({ length: 300 }, (_, i) => i)),
+    );
+    const fade = meshes[0]!.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE);
+    const slot = instances(meshes[0]!).indexOf(5);
+    expect([fade.getX(slot), fade.getY(slot)]).toEqual([0.75, 0]);
+    expect(meshes[0]!.instanceMatrix.updateRanges).toEqual([]);
+  });
+
+  it('never grows a level past the instance count', () => {
+    const { meshes, slots } = setup(100, MIN_LEVEL_CAPACITY);
+    slots.clear([0, 0]);
+    for (let i = 0; i < 100; i++) slots.set(i, SELECTED, 0, 1);
+    slots.flush();
+    expect(meshes[0]!.instanceMatrix.count).toBe(100);
+  });
+
+  it('sizes levels on clear and shrinks a level holding less than a quarter', () => {
+    const { meshes, slots, sizes } = setup(10000, MIN_LEVEL_CAPACITY);
+    slots.clear([8000, 2000]);
+    expect(sizes).toEqual([
+      [0, 10000],
+      [1, 3000],
+    ]);
+    for (let i = 0; i < 8000; i++) slots.set(i, SELECTED, 0, 1);
+    for (let i = 8000; i < 10000; i++) slots.set(i, SELECTED, 1, 1);
+    slots.flush();
+    expect(sizes).toHaveLength(2);
+    meshes.forEach(draw);
+
+    // 7,500 instances move to level 1: it doubles, and level 0 (500 left) shrinks.
+    for (let i = 500; i < 8000; i++) slots.set(i, SELECTED, 1, 1);
+    slots.flush();
+    expect(sizes.slice(2)).toEqual([
+      [1, 6000],
+      [1, 10000],
+      [0, 1000],
+    ]);
+    expect(meshes[0]!.count).toBe(500);
+    expect(new Set(instances(meshes[0]!))).toEqual(
+      new Set(Array.from({ length: 500 }, (_, i) => i)),
+    );
+    expect(meshes[1]!.count).toBe(9500);
+    expect(meshes[1]!.instanceMatrix.updateRanges).toEqual([]);
+
+    // Kept on clear when the need is within the buffers and above a quarter of them.
+    slots.clear([500, 9500]);
+    expect(sizes).toHaveLength(5);
   });
 });

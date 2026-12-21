@@ -277,6 +277,62 @@ describe('InstancedLod', () => {
     expect(lod.getLevelAt(0)).toBeLessThan(small);
   });
 
+  it('sizes the buffers of each level to its instances', () => {
+    const { lod } = build(1000);
+    lod.fadeDuration = 0;
+    // Before the first update, no level holds more than the smallest buffers.
+    for (const level of lod.levels) expect(level.object.instanceMatrix.count).toBe(64);
+    const first = lod.levels.map((l) => l.object);
+    const disposed: Object3D[] = [];
+    for (const mesh of first) mesh.addEventListener('dispose', () => disposed.push(mesh));
+
+    lod.update(createCamera(0), 0);
+    expect(levelCounts(lod)).toEqual([2, 2, 996]);
+    const sizes = (): number[] => lod.levels.map((l) => l.object.instanceMatrix.count);
+    expect(sizes()).toEqual([64, 64, 1000]);
+    // The level 2 mesh was replaced in place: same position among the children, old one disposed.
+    expect(lod.levels[2]!.object).not.toBe(first[2]);
+    expect(disposed).toEqual([first[2]]);
+    expect(lod.children).toEqual(lod.levels.map((l) => l.object));
+    expect(lod.levels[2]!.object.geometry).toBe(first[2]!.geometry);
+    expect(lod.levels[2]!.object.material).toBe(lod.source.material);
+    expect(lod.levels[2]!.object.name).toBe('spheres_lod2');
+    expect(lod.levels[2]!.object.castShadow).toBe(lod.source.castShadow);
+
+    // Moving along the row keeps the few instances near the camera in levels 0 and 1.
+    const matrix = new Matrix4();
+    lod.update(createCamera(5000), 1);
+    expect(levelCounts(lod)).toEqual([3, 4, 993]);
+    lod.update(createCamera(9990), 2);
+    expect(levelCounts(lod)).toEqual([2, 2, 996]);
+    const last = lod.levels[0]!.object;
+    const xs = Array.from({ length: last.count }, (_, j) => {
+      last.getMatrixAt(j, matrix);
+      return new Vector3().setFromMatrixPosition(matrix).x;
+    });
+    expect(xs.sort((a, b) => a - b)).toEqual([9980, 9990]);
+    expect(sizes().every((size) => size <= 1000)).toBe(true);
+    expect(sizes().reduce((a, b) => a + b)).toBeLessThan(1500);
+  });
+
+  it('shrinks a level that empties', () => {
+    // Every instance shows level 0, then (camera far away) level 2.
+    const { lod } = build(1000);
+    lod.fadeDuration = 0;
+    lod.levels[1]!.distance = 1e6;
+    lod.levels[2]!.distance = 2e6;
+    lod.update(createCamera(0), 0);
+    expect(lod.levels[0]!.object.instanceMatrix.count).toBe(1000);
+    lod.levels[1]!.distance = 15;
+    lod.levels[2]!.distance = 35;
+    const camera = createCamera(0);
+    camera.position.set(0, 1e5, 0);
+    camera.updateMatrixWorld();
+    lod.update(camera, 1);
+    expect(levelCounts(lod)).toEqual([0, 0, 1000]);
+    expect(lod.levels.map((l) => l.object.instanceMatrix.count)).toEqual([64, 64, 1000]);
+  });
+
   describe('while the camera moves', () => {
     /** A 30 x 30 grid of boxes, scaled 0.5–1.5, 3 levels at fixed distances. */
     const grid = (): InstancedLod => {
