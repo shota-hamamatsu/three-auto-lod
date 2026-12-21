@@ -1,6 +1,6 @@
 import {
   Color,
-  Float16BufferAttribute,
+  DataUtils,
   MeshBasicMaterial,
   SphereGeometry,
   Texture,
@@ -196,12 +196,15 @@ describe('handleSimplifyRequest', () => {
       const uv = result.attributes.uv!;
       expect(uv).toMatchObject({ itemSize: 2, float16: true });
       expect(uv.array).toBeInstanceOf(Uint16Array);
-      const attribute = new Float16BufferAttribute(uv.array as Uint16Array, 2);
+      const half = uv.array as Uint16Array;
       const position = result.attributes.position!.array;
       // Sphere UVs: u from the angle around y, v from the height.
       for (let i = 0; i < 20; i++) {
-        expect(attribute.getY(i)).toBeCloseTo(0.5 + Math.asin(position[i * 3 + 1]!) / Math.PI, 1);
-        expect(attribute.getX(i)).toBeGreaterThanOrEqual(0);
+        expect(DataUtils.fromHalfFloat(half[i * 2 + 1]!)).toBeCloseTo(
+          0.5 + Math.asin(position[i * 3 + 1]!) / Math.PI,
+          1,
+        );
+        expect(DataUtils.fromHalfFloat(half[i * 2]!)).toBeGreaterThanOrEqual(0);
       }
 
       const tiled = new SphereGeometry(1, 32, 16);

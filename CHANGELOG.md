@@ -5,6 +5,9 @@
 - `InstancedLod` sizes each level's buffers to the instances that show it instead of the full instance count
   (1,000,000 instances with 4 levels: 304 → 76 MB of level buffers). A level whose buffers are resized gets a new
   `InstancedMesh` (`levels[i].object`, same geometry and material).
+- Half-float attributes work with three.js r188, whose `Float16BufferAttribute` holds a `Float16Array` instead of
+  encoded bits: the UVs of HLOD proxies (and LoD levels of half-float input) rendered as integers, and half-float
+  input was decoded wrongly.
 
 ## 0.4.0
 
