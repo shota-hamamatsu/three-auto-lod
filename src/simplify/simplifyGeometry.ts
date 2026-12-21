@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Float16BufferAttribute } from 'three';
+import { BufferAttribute, BufferGeometry } from 'three';
 import type { InterleavedBufferAttribute } from 'three';
 import {
   prepareArrays,
@@ -9,6 +9,7 @@ import {
   type TypedArray,
   type WeldedAttribute,
 } from './prepareCore.js';
+import { attributeArray, halfFloatAttribute } from '../utils/halfFloat.js';
 import type { Group } from '../utils/shareGeometry.js';
 import { simplifyLevels, type CoreSimplifyOptions, type RawLevel } from './simplifyCore.js';
 
@@ -71,9 +72,9 @@ export function toRawGeometry(
     if (options.only && !options.only.includes(name)) continue;
     const a = attribute;
     const interleaved = (a as Partial<InterleavedBufferAttribute>).isInterleavedBufferAttribute;
-    const array = interleaved
-      ? (a as InterleavedBufferAttribute).data.array
-      : (a as BufferAttribute).array;
+    const { array, float16 } = interleaved
+      ? { array: (a as InterleavedBufferAttribute).data.array, float16: false }
+      : attributeArray(a as BufferAttribute);
     attributes[name] = {
       array: own(array),
       itemSize: a.itemSize,
@@ -81,7 +82,7 @@ export function toRawGeometry(
       stride: interleaved ? (a as InterleavedBufferAttribute).data.stride : a.itemSize,
       offset: interleaved ? (a as InterleavedBufferAttribute).offset : 0,
       count: a.count,
-      float16: (a as { isFloat16BufferAttribute?: boolean }).isFloat16BufferAttribute === true,
+      float16,
     };
   }
 
@@ -204,6 +205,6 @@ export function createWeldedSource(
 /** Wraps a plain attribute in a `BufferAttribute` (no copy). */
 export function toBufferAttribute(a: WeldedAttribute): BufferAttribute {
   return a.float16
-    ? new Float16BufferAttribute(a.array as Uint16Array, a.itemSize, a.normalized)
+    ? halfFloatAttribute(a.array as Uint16Array, a.itemSize, a.normalized)
     : new BufferAttribute(a.array, a.itemSize, a.normalized);
 }

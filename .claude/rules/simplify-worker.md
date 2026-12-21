@@ -20,6 +20,8 @@ paths:
   コピーする（そのまま postMessage すると buffer 全体が複製される）。同期版（`simplifyOnThisThread`）も Worker 版と
   同じ `prepareArrays` + `simplifyLevels` で、レベルはどちらも `createLevels` で組み立てる（同期版と結果を一致させるため、
   経路を分けない）。`createLevels` / `createWeldedSource` はコピーなしで組み立てる。
+- 半精度の属性は内部では Uint16Array のビット列 + `float16`。three との受け渡しは `src/utils/halfFloat.ts` だけで行い、
+  `Float16BufferAttribute` を直接使わない（r188 で中身が Uint16Array のビットから Float16Array / Float32Array の数値に変わった）。
 - `simplifyCore` は `vertexLock` があれば属性なしでも `simplifyWithAttributes`（`simplify` はロックを受け取らない）。
 
 ## src/worker/

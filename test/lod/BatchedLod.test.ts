@@ -1,6 +1,7 @@
 import {
   BatchedMesh,
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
   Color,
   Float16BufferAttribute,
@@ -78,6 +79,19 @@ describe('extractBatchedGeometries', () => {
       ...knot.getAttribute('normal').array,
     ]);
   });
+
+  it('keeps half-float attributes', () => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
+    const mesh = new BatchedMesh(1, 3, 0, new MeshStandardMaterial());
+    mesh.addGeometry(geometry);
+    // BatchedMesh copies attributes into plain BufferAttributes; a half-float one set afterwards.
+    const uv = new Float16BufferAttribute(new Uint16Array(6), 2);
+    for (let i = 0; i < 3; i++) uv.setXY(i, 1, 0.5);
+    mesh.geometry.setAttribute('uv', uv);
+    const extracted = extractBatchedGeometries(mesh)![0]!.getAttribute('uv');
+    expect([extracted.getX(0), extracted.getY(2)]).toEqual([1, 0.5]);
+  });
 });
 
 describe('compactGeometry', () => {
@@ -101,7 +115,9 @@ describe('compactGeometry', () => {
       4,
     );
     geometry.setAttribute('position', new InterleavedBufferAttribute(interleaved, 3, 0));
-    geometry.setAttribute('uv', new Float16BufferAttribute(new Uint16Array(8).fill(15360), 2));
+    const uv = new Float16BufferAttribute(new Uint16Array(8), 2);
+    for (let i = 0; i < 4; i++) uv.setXY(i, 1, 0.5);
+    geometry.setAttribute('uv', uv);
     geometry.setIndex([2, 0, 1]);
     const compact = compactGeometry(geometry);
     expect(compact.getAttribute('position').count).toBe(3);
@@ -109,10 +125,9 @@ describe('compactGeometry', () => {
     expect(compact.getAttribute('position').getX(compact.getIndex()!.getX(0))).toBe(0);
     expect(compact.getAttribute('position').getX(compact.getIndex()!.getX(1))).toBe(0);
     expect(compact.getAttribute('position').getX(compact.getIndex()!.getX(2))).toBe(1);
-    expect(
-      (compact.getAttribute('uv') as { isFloat16BufferAttribute?: boolean })
-        .isFloat16BufferAttribute,
-    ).toBe(true);
+    // Half floats on every three.js version (r188 stores them as Float32 where Float16Array is missing).
+    expect(compact.getAttribute('uv').getX(0)).toBe(1);
+    expect(compact.getAttribute('uv').getY(2)).toBe(0.5);
     expect(compact.getIndex()!.array).toBeInstanceOf(Uint16Array);
   });
 });

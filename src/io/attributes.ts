@@ -2,6 +2,7 @@ import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute } from
 import type { TypedArray, WeldedAttribute } from '../simplify/prepareCore.js';
 import type { ArrayRef, ContainerReader, ContainerWriter } from './container.js';
 import { PACKED_OFFSET, readGrid, type GridSpec } from './decodeCore.js';
+import { attributeArray } from '../utils/halfFloat.js';
 
 /** A vertex attribute in exported data. */
 export interface AttributeData {
@@ -53,11 +54,10 @@ export function writeAttributes(
       throw new Error(`Cannot export the interleaved attribute "${name}".`);
     }
     const a = attribute as BufferAttribute;
-    const float16 = (a as { isFloat16BufferAttribute?: boolean }).isFloat16BufferAttribute === true;
+    const { array, float16 } = attributeArray(a);
     const data: AttributeData = { name, array: 0, itemSize: a.itemSize };
     if (a.normalized) data.normalized = true;
     if (float16) data.float16 = true;
-    const array = a.array;
     const step =
       array instanceof Float32Array && !float16
         ? (readGrids.get(array) ?? gridStep?.(name, array) ?? null)
