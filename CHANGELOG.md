@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- HLOD proxies are much smaller: merging welds vertices that are identical in every attribute (such as the tip of
+  a cone or the cap centers of a cylinder), which also lets the proxies simplify further. How much it saves depends
+  on the model (Sponza: 4.57 → 4.05 MB of proxy buffers). 200x200 city: proxy buffers 1.45 → 0.79 GB, proxy triangles 35.7 → 21.6 M,
+  saved data 401 → 260 MB, frames 12–14 → 9–12 ms. The proxies now use more of their error budget, so with the same
+  `pixelError` more pixels differ from the originals (100x100 city from above: 1.37 → 2.29%); lower `pixelError` to
+  get closer to the earlier look.
 - **Breaking:** the saved data format version is now 6: the HLOD nodes are stored as JSON chunks outside the header
   and are written and parsed in short tasks. Opening the data of the 200x200 city went from one 101–160 ms Long Task
   to 3–4 ms, and `exportHlod` no longer has Long Tasks (67 and 148 ms before). Data saved by 0.4 or earlier is

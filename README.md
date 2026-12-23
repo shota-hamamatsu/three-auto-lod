@@ -130,7 +130,7 @@ const { hlod: restored } = await importHlod(cityRoot, hlodData, { pool }); // de
 
 The data holds only what the build generated (indices, errors, proxy meshes), not the model:
 load the model as usual and pass both. Vertices and indices are compressed with meshoptimizer
-(the generated 100x100 city: 108 MB, 44 MB gzipped). `importHlod` decompresses the proxies in workers
+(the generated 100x100 city: 64 MB, 37 MB gzipped). `importHlod` decompresses the proxies in workers
 (falling back to the main thread without them) and runs the rest in short slices on the main thread
 (no Long Task). Store it in IndexedDB or next to the model. The async builds and the import /
 export functions take a `signal` (`AbortSignal`) to cancel them.
@@ -187,10 +187,10 @@ explicit time.
   `textureDetailTolerance`).
 - The HLOD error is geometric: the holes of alpha-tested materials move with the simplified surface,
   and many objects that are each smaller than the error (a far-away city) are removed although
-  together they are visible. Proxies have their own buffers (1.45 GB for a 141,200-mesh city).
+  together they are visible. Proxies have their own buffers (0.79 GB for a 141,200-mesh city).
 - On WebGPU, `precompileFade` does not handle shadow materials.
 - Saved HLOD data stores proxy positions and UVs with less precision than when built (far below
-  the proxy error). Importing a very large HLOD takes 0.5–0.65 s (35,000 meshes, decompressed in
+  the proxy error). Importing a very large HLOD takes about 0.6 s (35,000 meshes, decompressed in
   workers); with 141,000 meshes it takes about 3 s.
 - Each LoD object selects for one camera at a time: with several views per frame, select for the
   main camera (`autoUpdate = false` and `update(mainCamera)`, `hlod.update(mainCamera, ...)`).

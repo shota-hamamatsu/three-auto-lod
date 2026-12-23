@@ -250,7 +250,7 @@ describe('exportHlod / importHlod', () => {
   it('restores nodes left without a proxy', async () => {
     // Tiny spheres far apart: the upper nodes prune everything and get no proxy.
     const root = new Group();
-    const geometry = new SphereGeometry(0.05, 16, 8);
+    const geometry = new SphereGeometry(0.005, 16, 8);
     const material = new MeshStandardMaterial({ color: 'red' });
     for (let i = 0; i < 4; i++) {
       for (let j = 0; j < 4; j++) {

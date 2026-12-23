@@ -99,9 +99,9 @@ async function loadFromCache(key: string): Promise<ArrayBuffer | undefined> {
 | 対象                                        | 保存データ | gzip 後 |
 | ------------------------------------------- | ---------- | ------- |
 | メッシュ LoD（生成サンプル, 83 万三角形）   | 3.0 MB     | 1.4 MB  |
-| HLOD（生成した街 40x40, 5,649 メッシュ）    | 15.5 MB    | 6.2 MB  |
-| HLOD（生成した街 100x100, 35,299 メッシュ） | 108 MB     | 44 MB   |
-| HLOD（Sponza, 103 メッシュ, アトラスあり）  | 4.3 MB     | 3.5 MB  |
+| HLOD（生成した街 40x40, 5,649 メッシュ）    | 9.1 MB     | 5.4 MB  |
+| HLOD（生成した街 100x100, 35,299 メッシュ） | 64 MB      | 37 MB   |
+| HLOD（Sponza, 103 メッシュ, アトラスあり）  | 4.1 MB     | 3.5 MB  |
 
 gzip / brotli でさらに小さくなります。ネットワーク越しに配る場合はサーバの圧縮を有効にするか、
 ブラウザの `CompressionStream` で圧縮して保存してください。

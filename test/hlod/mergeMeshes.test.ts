@@ -106,7 +106,11 @@ describe('mergeMeshes', () => {
     const merged = mergeMeshes(
       [
         { geometry: withUv1, matrix: null, material: textured },
-        { geometry: new BoxGeometry(), matrix: null, material: red },
+        {
+          geometry: new BoxGeometry(),
+          matrix: new Matrix4().makeTranslation(5, 0, 0),
+          material: red,
+        },
       ],
       table,
     );
@@ -116,6 +120,38 @@ describe('mergeMeshes', () => {
     expect(Array.from(uv1.array.slice(0, n * 2))).toEqual(
       Array.from(withUv1.getAttribute('uv').array),
     );
+  });
+
+  it('welds vertices that are identical in every attribute', () => {
+    const table = new MaterialTable();
+    const box = new BoxGeometry();
+    const n = box.getAttribute('position').count;
+    const twice = (second: Matrix4 | null): number =>
+      mergeMeshes(
+        [
+          { geometry: box, matrix: null, material: red },
+          { geometry: box, matrix: second, material: red },
+        ],
+        table,
+      ).getAttribute('position').count;
+    // The same box twice in the same place (every vertex has a duplicate).
+    expect(twice(null)).toBe(n);
+    expect(twice(new Matrix4().makeTranslation(5, 0, 0))).toBe(n * 2);
+    // Same positions with another baked color are kept apart.
+    const bake = {
+      material: new MeshStandardMaterial({ vertexColors: true }),
+      colorOf: (m: Material) => bakedColorOf(m),
+    };
+    const merged = mergeMeshes(
+      [
+        { geometry: box, matrix: null, material: new MeshStandardMaterial({ color: 'red' }) },
+        { geometry: box, matrix: null, material: new MeshStandardMaterial({ color: 'blue' }) },
+      ],
+      table,
+      { bake },
+    );
+    expect(merged.getAttribute('position').count).toBe(n * 2);
+    expect(countGeometryTriangles(merged)).toBe(24);
   });
 
   it('computes normals for inputs without them instead of dropping all normals', () => {

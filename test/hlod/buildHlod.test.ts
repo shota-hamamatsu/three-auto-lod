@@ -183,7 +183,7 @@ describe('buildHlod', () => {
   it('leaves no proxy where everything was pruned, and none above it', async () => {
     // Tiny spheres far apart: the error budget of the upper nodes exceeds every object.
     const root = new Group();
-    const geometry = new SphereGeometry(0.05, 16, 8);
+    const geometry = new SphereGeometry(0.005, 16, 8);
     for (let i = 0; i < 8; i++) {
       for (let j = 0; j < 8; j++) {
         const mesh = new Mesh(geometry, materials[0]);

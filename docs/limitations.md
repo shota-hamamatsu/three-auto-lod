@@ -35,10 +35,10 @@
   when built, so the imported positions are the built ones). Without `quantizeProxies`, and for UVs outside
   [-1, 1] (a grid of 2⁻¹²), the saved values have less precision than the built ones (see
   [Saved data format](/logic/saved-data)): far below a pixel where the proxies are shown. Mesh LoD data is lossless.
-- HLOD data is still large for very large scenes (generated 100x100 city: 108 MB, 44 MB gzipped; 200x200
-  city: 401 MB). Importing decompresses the proxies in workers: 0.5–0.65 s in total for the 100x100 city
-  (0.9–1.0 s on the main thread only), 2.8–3.2 s for the 200x200 city. Exporting takes 4.7 s for the
-  100x100 city and 12.6 s for the 200x200 city, in short tasks.
+- HLOD data is still large for very large scenes (generated 100x100 city: 64 MB, 37 MB gzipped; 200x200
+  city: 260 MB). Importing decompresses the proxies in workers: 0.57–0.59 s in total for the 100x100 city
+  (0.79–0.87 s on the main thread only), 2.7–3.2 s for the 200x200 city. Exporting takes 2.3 s for the
+  100x100 city and about 9 s for the 200x200 city, in short tasks.
 
 ## HLOD
 
@@ -61,7 +61,7 @@
   far away) are removed by the simplification, although together they are visible. When nothing would remain,
   the node gets no proxy and its children are drawn instead (the root of the generated 200x200 city).
 - Proxies have buffers of their own (the originals often share geometry): the generated 200x200 city (141,200
-  meshes, 45.8 M triangles from 5 geometries) has 35.7 M proxy triangles, 1.45 GB of proxy buffers.
+  meshes, 45.8 M triangles from 5 geometries) has 21.6 M proxy triangles, 0.79 GB of proxy buffers.
 - With `frustumCulling` on, nodes outside the camera's view show nothing, so they cast no shadows into it (it is
   off by default).
 - While the camera moves, selection walks every node (proportional to the node count). It is not redone while the

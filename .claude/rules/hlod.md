@@ -46,6 +46,7 @@ paths:
 
 - 本体は three 非依存の `mergeCore.mergeArrays`（Worker で動く）。`mergeMeshes.ts` はメインで入力を作る
   `createMergeJob` だけ（同期で結合するのはテスト用ヘルパー `test/helpers/mergeMeshes.ts`）。
+- 結合結果は全属性一致の頂点を溶接する（元ジオメトリ内の重複が残ると proxy の簡略化が進まず、大きくなる）。
 - 欠けた属性の扱いは docs/logic/hlod.md の通り。`uv` などを「全入力が持つときだけ」に戻さない。
 - 焼けるかは `bakedColorOf`、roughness / metalness は `bakedSurfaceOf`（Phong は sqrt(2 / (shininess + 2))、
   Lambert は 1、どちらも metalness 0）。**`roughnessMap` / `metalnessMap` の平均（G / B）を必ず掛ける**

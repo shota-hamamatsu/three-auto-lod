@@ -64,7 +64,7 @@ const MERGED_ATTRIBUTES = ['normal', 'uv', 'uv1', 'color'] as const;
  * - Positions are transformed by each input's matrix (see {@link transformPoint}), normals by
  *   its normal matrix; triangle winding is flipped for mirroring transforms.
  * - Triangles are sorted into one group per material, ordered by rank then material index.
- * - Non-indexed geometries are welded (bit-identical vertices).
+ * - Non-indexed geometries are welded (bit-identical vertices), and so is the result.
  * - With `bake`, each vertex gets the color of the first range using it (times its vertex
  *   color when the material uses vertex colors), or white / its vertex color otherwise.
  */
@@ -172,7 +172,22 @@ export function mergeArrays(
       float16: false,
     };
   }
-  return { attributes, index, groups, drawRange: { start: 0, count: Infinity } };
+  return { ...weldIndexed(attributes, index), groups, drawRange: { start: 0, count: Infinity } };
+}
+
+/**
+ * Merges the vertices of an indexed geometry whose attributes are all identical. Indexed
+ * inputs can hold such duplicates (e.g. the tip of a `ConeGeometry`, the cap centers of a
+ * `CylinderGeometry`, or a UV seam once the UVs are dropped): welded, the proxy stores them
+ * once and simplifies further.
+ */
+function weldIndexed(
+  attributes: Record<string, RawAttribute>,
+  index: Uint32Array,
+): { attributes: Record<string, RawAttribute>; index: Uint32Array } {
+  const welded = weldedSource(attributes);
+  for (let i = 0; i < index.length; i++) index[i] = welded.index[index[i] as number] as number;
+  return { attributes: welded.attributes, index };
 }
 
 /**
@@ -307,7 +322,15 @@ function decodeColor(attribute: RawAttribute): Float32Array {
 
 function indexedSource(geometry: RawGeometry): IndexedSource {
   if (geometry.index) return { attributes: geometry.attributes, index: geometry.index };
-  const welded = weld(geometry.attributes);
+  return weldedSource(geometry.attributes);
+}
+
+/** The distinct vertices of `source`, and the remap from its vertices to them. */
+function weldedSource(source: Record<string, RawAttribute>): {
+  attributes: Record<string, RawAttribute>;
+  index: Uint32Array;
+} {
+  const welded = weld(source);
   const attributes: Record<string, RawAttribute> = {};
   for (const [name, a] of Object.entries(welded.attributes)) {
     attributes[name] = {
