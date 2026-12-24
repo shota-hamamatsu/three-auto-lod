@@ -25,7 +25,8 @@ d ≥ e × k,    k = H / (2 · tan(fov / 2) · pixelError)
 
 ## Switch distances of mesh LoD
 
-From the error of each level, `levelErrors[i]` (the error in local units returned by meshoptimizer),
+From the error of each level, `levelErrors[i]` (in local units, returned by meshoptimizer; for skinned and
+morphed meshes also [measured in poses](./simplification#deformed-meshes)),
 
 ```
 levels[i].distance = levelErrors[i] × world scale × k
@@ -34,6 +35,10 @@ levels[i].distance = levelErrors[i] × world scale × k
 is set by `AutoLod.updateThresholds` / `updateLodThresholds`. The world scale is
 `matrixWorld.getMaxScaleOnAxis()`. Level selection itself is the same as `THREE.LOD` (distance to the camera / zoom,
 with hysteresis only on the displayed level).
+
+For a skinned mesh, the scale is the largest one of its bones (`bone.matrixWorld × boneInverse`), and the distance is the
+one to a point that follows its main bone: the center of the vertices moved by the bone with the most weight. The
+matrix of the mesh itself often says neither (an armature scaled by 0.01, a character moved by its root bone).
 
 With an orthographic camera the size on screen does not depend on the distance: an error e shows as
 `e × viewportHeight × zoom / (top − bottom)` px. So the distance compared with the switch distances is the one at which

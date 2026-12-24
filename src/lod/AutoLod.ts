@@ -1,5 +1,5 @@
-import { LOD, Vector3 } from 'three';
-import type { Camera, Intersection, Object3D, Raycaster } from 'three';
+import { BufferGeometry, LOD, Vector3 } from 'three';
+import type { Camera, Intersection, Mesh, Object3D, Raycaster, Skeleton } from 'three';
 import { FadeController, fadeClock } from '../render/FadeController.js';
 import {
   DEFAULT_FOV,
@@ -9,13 +9,17 @@ import {
   updateLevelDistances,
   type ScreenSpaceErrorParams,
 } from './screenSpaceError.js';
+import { isSkinnedMesh, shareDeformation } from './deformedLevels.js';
 import { inShadowPass } from './shadowPass.js';
+import { skinnedWorldPosition, skinnedWorldScale } from './skinnedPose.js';
 
 const _cameraPosition = new Vector3();
 const _objectPosition = new Vector3();
 
 /** The own `raycast` of each level object, which is disabled while it is a level. */
 const levelRaycasts = new WeakMap<Object3D, Object3D['raycast']>();
+/** See {@link AutoLod.geometry}. */
+const morphStandIns = new WeakMap<BufferGeometry, BufferGeometry>();
 const noRaycast = (): void => undefined;
 
 /**
@@ -28,7 +32,8 @@ const noRaycast = (): void => undefined;
  * Level switches are cross-faded over {@link fadeDuration} seconds with a screen-space
  * dither (see `FadeController`); the level is chosen like `THREE.LOD` (distance / zoom,
  * per-level hysteresis), except that with an orthographic camera it depends on the zoom and the
- * height of the view, not on the distance (see `updateLodThresholds`). `update()` is called by the renderer as usual
+ * height of the view, not on the distance (see `updateLodThresholds`), and that a skinned mesh is
+ * where its bones put it, not at its own origin. `update()` is called by the renderer as usual
  * (`autoUpdate`) and uses `fadeClock.now()` as time.
  */
 export class AutoLod extends LOD {
@@ -45,6 +50,50 @@ export class AutoLod extends LOD {
   private settledCount = 0;
   /** The fov the thresholds were made for (see `orthographicDistance`). */
   private thresholdFov = DEFAULT_FOV;
+
+  /**
+   * The morph influences of level 0 (shared by all levels), so that animations and code that
+   * address the original mesh by name also work on the LoD in its place. Undefined without
+   * morph targets.
+   */
+  get morphTargetInfluences(): number[] | undefined {
+    return (this.levels[0]?.object as Mesh | undefined)?.morphTargetInfluences;
+  }
+  set morphTargetInfluences(value: number[] | undefined) {
+    if (!value) return;
+    for (const { object } of this.levels) {
+      if ((object as Mesh).morphTargetInfluences) (object as Mesh).morphTargetInfluences = value;
+    }
+  }
+
+  /** The morph target names of level 0 (see {@link morphTargetInfluences}). */
+  get morphTargetDictionary(): Record<string, number> | undefined {
+    return (this.levels[0]?.object as Mesh | undefined)?.morphTargetDictionary;
+  }
+
+  /** The skeleton of level 0 (shared by all levels). Undefined without skinning. */
+  get skeleton(): Skeleton | undefined {
+    const object = this.levels[0]?.object;
+    return isSkinnedMesh(object) ? object.skeleton : undefined;
+  }
+
+  /**
+   * Only for `PropertyBinding`, which binds `name.morphTargetInfluences[i]` tracks (FBXLoader)
+   * only to objects whose geometry has morph attributes: a geometry with nothing else, so that
+   * e.g. `Box3.setFromObject` does not count level 0 twice. Undefined without morph targets.
+   * @internal
+   */
+  get geometry(): BufferGeometry | undefined {
+    const geometry = (this.levels[0]?.object as Mesh | undefined)?.geometry;
+    if (!geometry || Object.keys(geometry.morphAttributes).length === 0) return undefined;
+    let standIn = morphStandIns.get(geometry);
+    if (!standIn) {
+      standIn = new BufferGeometry();
+      standIn.morphAttributes = geometry.morphAttributes;
+      morphStandIns.set(geometry, standIn);
+    }
+    return standIn;
+  }
 
   /** Duration of a cross-fade between levels, in seconds. 0 switches instantly. */
   get fadeDuration(): number {
@@ -77,7 +126,10 @@ export class AutoLod extends LOD {
     let distance = orthographicDistance(camera, this.thresholdFov);
     if (distance === null) {
       _cameraPosition.setFromMatrixPosition(camera.matrixWorld);
-      _objectPosition.setFromMatrixPosition(this.matrixWorld);
+      const original = levels[0]?.object;
+      if (!isSkinnedMesh(original) || !skinnedWorldPosition(original, _objectPosition)) {
+        _objectPosition.setFromMatrixPosition(this.matrixWorld);
+      }
       distance = _cameraPosition.distanceTo(_objectPosition) / (camera.zoom ?? 1);
     }
 
@@ -194,7 +246,8 @@ export class AutoLod extends LOD {
 
   /**
    * `THREE.LOD.copy` only copies level objects; this also copies the level errors and
-   * non-level children (e.g. children of the original mesh moved under the LoD).
+   * non-level children (e.g. children of the original mesh moved under the LoD), in the order
+   * of the source (`SkeletonUtils.clone` walks both side by side to find the cloned bones).
    */
   override copy(source: this, recursive = true): this {
     super.copy(source, recursive);
@@ -202,17 +255,28 @@ export class AutoLod extends LOD {
     this.thresholdFov = source.thresholdFov;
     this.fadeDuration = source.fadeDuration;
     if (recursive) {
-      const levelObjects = new Set(source.levels.map((l) => l.object));
-      for (const child of source.children) {
-        if (!levelObjects.has(child)) this.add(child.clone());
-      }
+      const clones = new Map(source.levels.map((l, i) => [l.object, this.levels[i]?.object]));
+      const children = source.children.map((child) => {
+        const clone = clones.get(child) ?? child.clone();
+        if (!clones.has(child)) this.add(clone);
+        return clone;
+      });
+      this.children.splice(0, this.children.length, ...children);
     }
+    // The clones have their own influences and bounds: share those of the new level 0.
+    const [original, ...others] = this.levels.map((l) => l.object as Mesh);
+    if (original) for (const level of others) shareDeformation(original, level);
     return this;
   }
 
   /** Recomputes `levels[i].distance` from the level errors and screen-space error params. */
   updateThresholds(params: ScreenSpaceErrorParams): void {
-    updateLevelDistances(this, params);
+    const original = this.levels[0]?.object;
+    updateLevelDistances(
+      this,
+      params,
+      isSkinnedMesh(original) ? skinnedWorldScale(original) : undefined,
+    );
     this.thresholdFov = params.fov;
   }
 }

@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  AnimationMixer,
   Box3,
   Color,
   DirectionalLight,
@@ -14,7 +15,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import type { Material, Object3D } from 'three';
+import type { AnimationClip, Material, Object3D } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -65,6 +66,7 @@ const params = {
   colorLevels: false,
   wireframe: false,
   autoRotate: false,
+  animate: true,
   useWorker: true,
   cacheData: true,
   openFile: () => fileInput.click(),
@@ -131,6 +133,9 @@ let modelKey = '';
 /** Aborts the build in progress when a newer one starts. */
 let buildAbort: AbortController | null = null;
 let source: Object3D | null = null;
+let clips: AnimationClip[] = [];
+/** One mixer per copy in each grid (only those of the visible grid are updated). */
+const mixers = { original: [] as AnimationMixer[], lod: [] as AnimationMixer[] };
 /** What was built: `source`, or an instanced grid of it. */
 let buildInput: Object3D | null = null;
 let lodRoot: Object3D | null = null;
@@ -183,6 +188,7 @@ async function loadGlb(buffer: ArrayBuffer, name: string, path = ''): Promise<vo
   modelName = name;
   modelKey = `${name}|${buffer.byteLength}`;
   source = gltf.scene;
+  clips = gltf.animations;
   source.traverse((o) => {
     // Copied to the LoD levels by buildLod.
     if (o instanceof Mesh) o.castShadow = o.receiveShadow = true;
@@ -299,6 +305,8 @@ function layoutGrids(): void {
   if (!source || !lodRoot || !buildInput) return;
   originalGrid.clear();
   lodGrid.clear();
+  mixers.original = [];
+  mixers.lod = [];
 
   const spacing = gridSpacing(source);
   const n = params.grid;
@@ -313,9 +321,11 @@ function layoutGrids(): void {
       const original = cloneHierarchy(source);
       original.position.add(offset);
       originalGrid.add(original);
+      mixers.original.push(playFirstClip(original));
       const lod = cloneHierarchy(lodRoot);
       lod.position.add(offset);
       lodGrid.add(lod);
+      mixers.lod.push(playFirstClip(lod));
     }
   }
 
@@ -332,6 +342,20 @@ function layoutGrids(): void {
   camera.far = Math.max(1000, spacing * n * 20);
   camera.updateProjectionMatrix();
   fitShadows();
+}
+
+/** Plays the first animation of the model on a copy of it (also when its meshes are LoDs). */
+function playFirstClip(root: Object3D): AnimationMixer {
+  const mixer = new AnimationMixer(root);
+  const clip = clips.find((c) => c.duration > 0);
+  if (clip) mixer.clipAction(clip).play();
+  return mixer;
+}
+
+/** Poses both grids at `time` (seconds), so that switching between them shows the same pose. */
+function animate(time: number): void {
+  if (!params.animate || clips.length === 0) return;
+  for (const mixer of params.lodEnabled ? mixers.lod : mixers.original) mixer.setTime(time);
 }
 
 /** Fits the sun's shadow camera and the ground to the grid of copies. */
@@ -569,6 +593,7 @@ gui.add(params, 'colorLevels').name('color by level').onChange(applyMaterials);
 gui.add(params, 'wireframe').onChange(applyMaterials);
 gui.add(params, 'shadows').onChange(applyShadows);
 gui.add(params, 'autoRotate').name('auto rotate');
+gui.add(params, 'animate').name('play animation');
 gui.add(params, 'useWorker').name('build in worker');
 const requestRebuild = (): void => void rebuild().catch(reportError);
 const build = gui.addFolder('Build');
@@ -641,6 +666,7 @@ Object.assign(window, {
     lib,
     pool,
     rebuild,
+    animate,
   },
 });
 
@@ -648,6 +674,7 @@ let lastHud = 0;
 void renderer.setAnimationLoop((time) => {
   controls.autoRotate = params.autoRotate;
   controls.update();
+  animate(time / 1000);
   if (params.colorLevels) colorBatchedLevels();
   renderer.render(scene, camera);
   stats.update();

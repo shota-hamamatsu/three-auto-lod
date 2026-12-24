@@ -14,7 +14,7 @@ Simplification uses `simplifyWithAttributes` from [meshoptimizer](https://github
 ## Output: geometries with only a new index
 
 A simplified geometry **shares the original vertex attributes and only has a new index**. The extra memory is
-just the index. If there are 65535 vertices or fewer, the worker converts the index to 16 bits before returning it.
+just the index (except for morph targets, see [Deformed meshes](#deformed-meshes)). If there are 65535 vertices or fewer, the worker converts the index to 16 bits before returning it.
 
 ![Geometries that share the original vertex attributes and only own an index per level](/images/index-share.en.svg)
 
@@ -31,6 +31,32 @@ three.js attributes cannot be passed to meshoptimizer as they are, so the worker
 - Splits material groups into ranges and builds the lock array for vertices shared between groups
 
 `simplifyCore` / `prepareCore` do not import three.js, so that three is not included in the worker bundle.
+
+## Deformed meshes {#deformed-meshes}
+
+The simplifier only sees the unposed mesh. A straight sleeve or a flat flag has no error there, whatever is removed, and
+breaks when it moves. So for skinned meshes and morph targets the worker also computes the **displacement of every
+vertex in a few probe poses**:
+
+- **Skinning**: the skeleton is not part of the geometry, but the weights show it. Two bones that share vertices meet in
+  a joint at the center of these vertices, and the strongest joints connect the bones to a tree. In four poses every
+  joint is bent by 45° around a pseudo-random (but always the same) axis.
+- **Morph targets**: one pose per target. Beyond 16 targets, several share a pose.
+
+They are used twice:
+
+1. As extra attributes of the simplifier (`deformationWeight`, relative to positions), which keeps vertices around joints
+   and where morph targets act. Parts that move rigidly cost nothing: their displacement is linear, like a flat surface.
+   Many morph targets are combined to four attributes (a random projection), as meshoptimizer takes at most 32 numbers.
+2. To **measure the error** of each level: up to about 4,096 vertices of the original are matched with the point of the
+   simplified surface that stays closest in all poses, and 99% of them are within the reported error. The larger of this and
+   the error of meshoptimizer becomes the level error.
+
+The result is an estimate: a joint bent much further than 45° can be off by more. For measurements see
+[Animated models](/logic/performance#animated-models).
+
+The renderers keep a texture with all morph targets of all vertices per geometry, so levels that shared the vertices
+of the original would each upload everything. Levels with morph targets therefore have their own, compacted vertices.
 
 ## What the main thread does
 

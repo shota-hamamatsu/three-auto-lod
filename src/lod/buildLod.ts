@@ -17,6 +17,7 @@ import { AutoLod } from './AutoLod.js';
 import { DEFAULT_HYSTERESIS } from './screenSpaceError.js';
 import type { BatchedLod } from './BatchedLod.js';
 import { createBatchedLod, extractBatchedGeometries } from './BatchedLod.js';
+import { createLevelMesh, shareDeformation } from './deformedLevels.js';
 import { InstancedLod } from './InstancedLod.js';
 import { emptySkipCounts, meshSkipReason, type SkipReason } from '../utils/skipReason.js';
 import { yieldToEventLoop } from '../utils/slicer.js';
@@ -58,6 +59,12 @@ export interface BuildLodOptions extends Omit<SimplifyOptions, 'lockPositions'> 
    * @default true
    */
   convertInstances?: boolean;
+  /**
+   * Convert skinned meshes and meshes with morph targets too (their levels share the skeleton
+   * and the morph influences). When false they are skipped (`skinned` / `morph`).
+   * @default true
+   */
+  convertDeformed?: boolean;
 }
 
 export interface BuildLodAsyncOptions extends BuildLodOptions {
@@ -133,6 +140,8 @@ export interface BuildPlan {
   minReduction: number;
   hysteresis: number;
   minTriangles: number;
+  convertInstances: boolean;
+  convertDeformed: boolean;
 }
 
 /**
@@ -144,6 +153,8 @@ export interface LodRecord {
   ratios: number[];
   minTriangles: number;
   hysteresis: number;
+  convertInstances: boolean;
+  convertDeformed: boolean;
   geometries: { geometry: BufferGeometry; triangles: number; levels: SimplifiedLevel[] }[];
 }
 
@@ -269,17 +280,19 @@ export function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan 
 
   const entries: MeshEntry[] = [];
   const geometries = new Map<BufferGeometry, number>();
-  const instances = options.convertInstances ?? true;
+  const convertInstances = options.convertInstances ?? true;
+  const convertDeformed = options.convertDeformed ?? true;
+  const allow = { instanced: convertInstances, deformed: convertDeformed };
   target.traverse((object) => {
     if (!(object instanceof Mesh)) return;
     const mesh = object as Mesh;
     const flags = mesh as Partial<Record<'isInstancedMesh' | 'isBatchedMesh', boolean>>;
-    if (flags.isBatchedMesh && instances) {
+    if (flags.isBatchedMesh && convertInstances) {
       entries.push(planBatched(mesh as unknown as BatchedMesh, minTriangles, geometries));
       return;
     }
     const triangles = countGeometryTriangles(mesh.geometry);
-    const reason = checkEligibility(mesh, triangles, minTriangles, instances);
+    const reason = checkEligibility(mesh, triangles, minTriangles, allow);
     const kind = flags.isInstancedMesh ? 'instanced' : 'mesh';
     entries.push({ kind, mesh, triangles, reason });
     if (!reason) geometries.set(mesh.geometry, triangles);
@@ -294,6 +307,8 @@ export function createPlan(root: Object3D, options: BuildLodOptions): BuildPlan 
     minReduction: options.minReduction ?? 0.8,
     hysteresis: options.hysteresis ?? DEFAULT_HYSTERESIS,
     minTriangles,
+    convertInstances,
+    convertDeformed,
   };
 }
 
@@ -386,6 +401,8 @@ export function applyPlan(
     ratios: plan.ratios,
     minTriangles: plan.minTriangles,
     hysteresis: plan.hysteresis,
+    convertInstances: plan.convertInstances,
+    convertDeformed: plan.convertDeformed,
     geometries: [...plan.geometries].map(([geometry, triangles]) => ({
       geometry,
       triangles,
@@ -399,9 +416,9 @@ function checkEligibility(
   mesh: Mesh,
   triangles: number,
   minTriangles: number,
-  instances: boolean,
+  allow: { instanced: boolean; deformed: boolean },
 ): SkipReason | null {
-  const reason = meshSkipReason(mesh, instances);
+  const reason = meshSkipReason(mesh, allow);
   if (reason) return reason;
   if (!isSimplifiable(mesh.geometry)) return 'unsupported';
   if (triangles < minTriangles) return 'small';
@@ -507,7 +524,8 @@ function replaceWithLod(
   lod.addErrorLevel(mesh, 0, hysteresis);
 
   levels.forEach((level, i) => {
-    const levelMesh = new Mesh(level.geometry, mesh.material);
+    const levelMesh = createLevelMesh(mesh, level.geometry, mesh.material);
+    shareDeformation(mesh, levelMesh);
     levelMesh.name = `${mesh.name}_lod${i + 1}`;
     copyDrawState(mesh, levelMesh);
     lod.addErrorLevel(levelMesh, level.error, hysteresis);

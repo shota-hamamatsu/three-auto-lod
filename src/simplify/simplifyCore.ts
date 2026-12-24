@@ -2,6 +2,7 @@
 // this module is shared by the main thread and the simplification worker.
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import type { SimplifierFlags } from 'meshoptimizer/simplifier';
+import { deformedError } from './deformedError.js';
 import { fitIndices } from '../utils/indexArray.js';
 
 /** A contiguous range of the index buffer (e.g. one material group). */
@@ -22,6 +23,11 @@ export interface SimplifyInput {
   attributeStride: number;
   /** Weight per float of `attributes` (length `attributeStride`). */
   attributeWeights: readonly number[];
+  /**
+   * Displacements of the vertices (3 floats each) in poses that count in the error of the result
+   * (see `probePoses`); empty for a mesh that does not deform.
+   */
+  poses: readonly Float32Array[];
   /** 1 = vertex may not move. Used to stitch material groups together. */
   vertexLock: Uint8Array | null;
   /** Index ranges simplified independently (one per material group). */
@@ -55,7 +61,7 @@ export interface RawLevel {
   indices: Uint16Array | Uint32Array;
   /** Index count per input range (same order as `SimplifyInput.ranges`). */
   rangeCounts: number[];
-  /** Approximate geometric deviation, in local units. */
+  /** Approximate geometric deviation (also when posed), in local units. */
   error: number;
   triangleCount: number;
 }
@@ -118,6 +124,10 @@ export function simplifyArrays(
   for (const part of parts) {
     indices.set(part, offset);
     offset += part.length;
+  }
+  if (input.poses.length > 0) {
+    // The simplifier only knows the unposed shape: e.g. a flat but waving flag has no error there.
+    error = Math.max(error, deformedError(input.indices, indices, input.positions, input.poses));
   }
 
   return { indices, rangeCounts: parts.map((p) => p.length), error, triangleCount: total / 3 };
