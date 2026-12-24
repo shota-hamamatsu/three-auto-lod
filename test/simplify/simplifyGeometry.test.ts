@@ -1,4 +1,4 @@
-import { BoxGeometry, SphereGeometry, TorusKnotGeometry } from 'three';
+import { BoxGeometry, BufferGeometry, SphereGeometry, TorusKnotGeometry } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createLevels,
@@ -8,6 +8,7 @@ import {
 } from '../../src/simplify/simplifyGeometry.js';
 import { initSimplifier } from '../../src/simplify/simplifyCore.js';
 import { countGeometryTriangles } from '../../src/utils/countTriangles.js';
+import { bulge, morphedSphere } from '../helpers/deformedMesh.js';
 
 beforeAll(async () => {
   await initSimplifier();
@@ -82,10 +83,32 @@ describe('simplifyGeometry', () => {
     expect(level!.triangleCount).toBeGreaterThan(countGeometryTriangles(geometry) * 0.01);
   });
 
-  it('rejects geometry with morph targets', () => {
-    const geometry = new SphereGeometry();
-    geometry.morphAttributes.position = [geometry.getAttribute('position').clone()];
+  it('rejects geometry without positions', () => {
+    const geometry = new BufferGeometry();
     expect(isSimplifiable(geometry)).toBe(false);
     expect(() => simplifyGeometry(geometry, [0.5])).toThrow();
   });
+
+  it.each([true, false])(
+    'keeps the morph targets of the used vertices (indexed: %s)',
+    (indexed) => {
+      const source = morphedSphere();
+      const geometry = indexed ? source : source.toNonIndexed();
+      geometry.morphTargetsRelative = true;
+      geometry.morphAttributes.position![0]!.name = 'smile';
+      const [level] = simplifyGeometry(geometry, [0.2]);
+      const out = level!.geometry;
+      const position = out.getAttribute('position');
+      const morph = out.morphAttributes.position![0]!;
+      expect(out.morphTargetsRelative).toBe(true);
+      expect(morph.name).toBe('smile');
+      expect(morph.count).toBe(position.count);
+      // Only the used vertices.
+      expect(new Set(out.getIndex()!.array).size).toBe(position.count);
+      // The displacement of `morphedSphere` is a function of the position.
+      for (let v = 0; v < position.count; v++) {
+        expect(morph.getY(v)).toBeCloseTo(bulge(position.getX(v)), 5);
+      }
+    },
+  );
 });

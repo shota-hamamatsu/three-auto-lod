@@ -40,38 +40,64 @@ pool.dispose();
 
 ## オプション（`BuildLodOptions`）
 
-| オプション         | 既定値                   | 説明                                                                           |
-| ------------------ | ------------------------ | ------------------------------------------------------------------------------ |
-| `ratios`           | `[0.5, 0.25, 0.1, 0.03]` | 各レベルの目標三角形比率（元に対する割合、詳細 → 粗い順）                      |
-| `minTriangles`     | `256`                    | これより三角形が少ないメッシュは対象外                                         |
-| `minReduction`     | `0.8`                    | 前のレベルの 80% 以下に減らないレベルは捨てる                                  |
-| `hysteresis`       | `0.1`                    | `THREE.LOD` のヒステリシス（切り替え境界でのちらつき防止）                     |
-| `inPlace`          | `false`                  | 入力を直接書き換える                                                           |
-| `convertInstances` | `true`                   | `InstancedMesh` / `BatchedMesh` もインスタンスごとの LoD にする                |
-| `maxError`         | `Infinity`               | 簡略化の誤差上限（ローカル単位）                                               |
-| `lockBorder`       | `false`                  | 開いた境界の頂点を動かさない                                                   |
-| `prune`            | `true`                   | 誤差以下の小さな孤立部分を消す                                                 |
-| `normalWeight`     | `0.5`                    | 法線の差を誤差にどれだけ含めるか                                               |
-| `colorWeight`      | `1`                      | 頂点カラーの差を誤差にどれだけ含めるか                                         |
-| `pool`             | 一時プール               | （async のみ）使う `SimplifyWorkerPool`                                        |
-| `onProgress`       | -                        | （async のみ）ジオメトリ 1 つ簡略化するごとに呼ばれる                          |
-| `signal`           | -                        | （async のみ）`AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)） |
+| オプション          | 既定値                   | 説明                                                                                             |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| `ratios`            | `[0.5, 0.25, 0.1, 0.03]` | 各レベルの目標三角形比率（元に対する割合、詳細 → 粗い順）                                        |
+| `minTriangles`      | `256`                    | これより三角形が少ないメッシュは対象外                                                           |
+| `minReduction`      | `0.8`                    | 前のレベルの 80% 以下に減らないレベルは捨てる                                                    |
+| `hysteresis`        | `0.1`                    | `THREE.LOD` のヒステリシス（切り替え境界でのちらつき防止）                                       |
+| `inPlace`           | `false`                  | 入力を直接書き換える                                                                             |
+| `convertInstances`  | `true`                   | `InstancedMesh` / `BatchedMesh` もインスタンスごとの LoD にする                                  |
+| `convertDeformed`   | `true`                   | スキニング・モーフターゲットのあるメッシュも LoD にする（[下記](#スキニングとモーフのメッシュ)） |
+| `maxError`          | `Infinity`               | 簡略化の誤差上限（ローカル単位）                                                                 |
+| `lockBorder`        | `false`                  | 開いた境界の頂点を動かさない                                                                     |
+| `prune`             | `true`                   | 誤差以下の小さな孤立部分を消す                                                                   |
+| `normalWeight`      | `0.5`                    | 法線の差を誤差にどれだけ含めるか                                                                 |
+| `colorWeight`       | `1`                      | 頂点カラーの差を誤差にどれだけ含めるか                                                           |
+| `deformationWeight` | `0.5`                    | ボーンとモーフターゲットによる動きを誤差にどれだけ含めるか（0 で含めない）                       |
+| `pool`              | 一時プール               | （async のみ）使う `SimplifyWorkerPool`                                                          |
+| `onProgress`        | -                        | （async のみ）ジオメトリ 1 つ簡略化するごとに呼ばれる                                            |
+| `signal`            | -                        | （async のみ）`AbortSignal`。中断できる（[保存と中断](./saving#ビルドの中断)）                   |
 
 ## 対象外のメッシュ
 
 次のメッシュはそのまま残し、`stats.skipped` に理由ごとの件数を記録します。
 
-| 理由          | 内容                                                |
-| ------------- | --------------------------------------------------- |
-| `skinned`     | `SkinnedMesh`（ボーン変形で簡略化が壊れやすい）     |
-| `instanced`   | `InstancedMesh`（`convertInstances: false` のとき） |
-| `batched`     | `BatchedMesh`（`convertInstances: false` のとき）   |
-| `morph`       | モーフターゲットを持つ                              |
-| `unsupported` | position がない等                                   |
-| `small`       | 三角形数が `minTriangles` 未満                      |
-| `noReduction` | 簡略化してもほとんど減らなかった                    |
+| 理由          | 内容                                                                                |
+| ------------- | ----------------------------------------------------------------------------------- |
+| `skinned`     | `SkinnedMesh`（`convertDeformed: false` のとき）                                    |
+| `instanced`   | `InstancedMesh`（`convertInstances: false` のとき）                                 |
+| `batched`     | `BatchedMesh`（`convertInstances: false` のとき）                                   |
+| `morph`       | モーフターゲットを持つ（`convertDeformed: false` のとき。`InstancedMesh` では常に） |
+| `unsupported` | position がない等                                                                   |
+| `small`       | 三角形数が `minTriangles` 未満                                                      |
+| `noReduction` | 簡略化してもほとんど減らなかった                                                    |
 
 `BatchedMesh` は、ジオメトリを削除した跡がある・マテリアルが配列のときも `unsupported` になります。
+
+## スキニングとモーフのメッシュ
+
+`SkinnedMesh` とモーフターゲットを持つメッシュも、ほかのメッシュと同じく `AutoLod` になり、アニメーションはそのまま動きます。
+
+```ts
+const { root } = await buildLodAsync(gltf.scene, { pool });
+scene.add(root);
+const mixer = new AnimationMixer(root);
+mixer.clipAction(gltf.animations[0]).play();
+updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
+```
+
+- 全レベルが元のスケルトンに結び付き、同じ `morphTargetInfluences` を使います。`AutoLod` は元のメッシュの名前を持ち、
+  `skeleton`・`morphTargetInfluences`・`morphTargetDictionary` を取り次ぐので、名前でメッシュを探すアニメーションの
+  トラックやコードも動きます。メッシュのその他のプロパティは `lod.levels[0].object` を使ってください。
+- キャラクターの複製は、LoD がないときと同じく `SkeletonUtils.clone(root)` で行います。
+- レベルは、メッシュのノードではなく、ボーンが実際に置いた位置と大きさで選びます。キャラクターの拡大率を変えたら
+  `updateLodThresholds` を呼び直してください。
+- 誤差にはポーズも含まれます。関節を 45° 曲げた形と、各モーフターゲットを適用した形でも測るので、基本姿勢では平らでも
+  動く面が早く粗くなりすぎません（[変形するメッシュ](/ja/logic/simplification#deformed-meshes)）。
+- モーフターゲットを持つメッシュのレベルは、使う頂点だけの頂点バッファを自分で持ちます。
+- three.js と同じく、スキニングのメッシュの境界は 1 度だけ計算されます。大きく移動するアニメーションでは、どれかのレベルで
+  `computeBoundingSphere()` を呼ぶ（全レベルで共有）か、ビルド前に `frustumCulled = false` にしてください。
 
 ## InstancedMesh と BatchedMesh
 

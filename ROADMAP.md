@@ -26,7 +26,9 @@ guide) was done in 0.3.0, and both ends of the supported three.js range are test
 
 ## Next
 
-### 0.5: Feedback and what is left of the scale problems
+### 0.5: Animated models, feedback and what is left of the scale problems
+
+Done: mesh LoD for skinned meshes and morph targets, with errors measured in poses.
 
 0.4.0 fixed the scale problems found in 0.3 (the saved data header, proxy memory, `InstancedLod`
 while the camera moves), and since then the `InstancedLod` level buffers fit their instances (see

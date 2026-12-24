@@ -11,6 +11,8 @@ import { createSlicer } from '../utils/slicer.js';
 import {
   createWeldedSource,
   levelGeometry,
+  levelSourceOf,
+  withPlainMorphs,
   type SimplifiedLevel,
 } from '../simplify/simplifyGeometry.js';
 import { applyPlan, createPlan, lodRecords, type BuildLodResult } from './buildLod.js';
@@ -21,6 +23,8 @@ interface LodBody {
   ratios: number[];
   minTriangles: number;
   hysteresis: number;
+  convertInstances: boolean;
+  convertDeformed: boolean;
   /** Eligible geometries in traversal order (first occurrence). */
   geometries: GeometryData[];
 }
@@ -30,7 +34,10 @@ interface GeometryData {
   vertexCount: number;
   /** Triangle count of the input geometry (for validation). */
   triangles: number;
-  /** Attributes the levels refer to, when the input was welded (not indexed). */
+  /**
+   * Attributes the levels refer to, when the input was welded (not indexed); morph attributes
+   * under their `morphKey`.
+   */
   welded: AttributeData[] | null;
   levels: LevelData[];
 }
@@ -89,13 +96,15 @@ export async function exportLod(
     ratios: record.ratios,
     minTriangles: record.minTriangles,
     hysteresis: record.hysteresis,
+    convertInstances: record.convertInstances,
+    convertDeformed: record.convertDeformed,
     geometries: record.geometries.map(({ geometry, triangles, levels }) => {
-      const first = levels[0]?.geometry;
-      const welded = first && first.getAttribute('position') !== geometry.getAttribute('position');
+      const source = levels[0] && sourceOf(levels[0]).source;
+      const welded = source && source !== geometry;
       return {
         vertexCount: geometry.getAttribute('position').count,
         triangles,
-        welded: welded ? writeAttributes(writer, first) : null,
+        welded: welded ? writeAttributes(writer, withPlainMorphs(source)) : null,
         levels: levels.map((level) => writeLevel(writer, level)),
       };
     }),
@@ -127,6 +136,8 @@ export async function importLod(
     ratios: body.ratios,
     minTriangles: body.minTriangles,
     hysteresis: options.hysteresis ?? body.hysteresis,
+    convertInstances: body.convertInstances,
+    convertDeformed: body.convertDeformed,
     ...(options.inPlace !== undefined && { inPlace: options.inPlace }),
   });
 
@@ -163,13 +174,17 @@ export async function importLod(
   return applyPlan(plan, levels);
 }
 
+function sourceOf(level: SimplifiedLevel): NonNullable<ReturnType<typeof levelSourceOf>> {
+  const source = levelSourceOf(level.geometry);
+  if (!source) throw new Error('A LoD level was not made by this build.');
+  return source;
+}
+
 function writeLevel(writer: ContainerWriter, level: SimplifiedLevel): LevelData {
-  const index = level.geometry.getIndex();
-  if (!index) throw new Error('A LoD level has no index.');
   return {
     error: level.error,
     triangleCount: level.triangleCount,
-    index: writer.add(index.array, 'index'),
+    index: writer.add(sourceOf(level).index, 'index'),
     groups: writeGroups(level.geometry),
   };
 }

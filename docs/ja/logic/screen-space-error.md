@@ -25,7 +25,8 @@ d ≥ e × k,    k = H / (2 · tan(fov / 2) · pixelError)
 
 ## メッシュ LoD の切り替え距離
 
-各レベルの誤差 `levelErrors[i]`（meshoptimizer が返すローカル単位の誤差）から、
+各レベルの誤差 `levelErrors[i]`（ローカル単位。meshoptimizer が返す誤差で、スキニング・モーフのメッシュでは
+[ポーズでも測った値](./simplification#deformed-meshes)）から、
 
 ```
 levels[i].distance = levelErrors[i] × ワールドスケール × k
@@ -34,6 +35,10 @@ levels[i].distance = levelErrors[i] × ワールドスケール × k
 を `AutoLod.updateThresholds` / `updateLodThresholds` が設定します。ワールドスケールは
 `matrixWorld.getMaxScaleOnAxis()` です。レベル選択そのものは `THREE.LOD` と同じ（カメラとの距離 / zoom、
 表示中のレベルにだけヒステリシス）です。
+
+スキニングのメッシュでは、スケールはボーン（`bone.matrixWorld × boneInverse`）のうち最大のもの、距離は主なボーンについて
+動く点（ウェイトの合計が最も大きいボーンが動かす頂点の中心）までの距離です。メッシュ自身の行列は、どちらも表さないことが
+よくあります（0.01 倍のアーマチュア、ルートボーンで移動するキャラクターなど）。
 
 正投影カメラでは画面上の大きさが距離によらず、誤差 e は `e × viewportHeight × zoom / (top − bottom)` px に見えます。
 そこで、切り替え距離と比べる距離には、しきい値の `fov`（`updateLodThresholds` では正投影カメラに 50°）の透視カメラが

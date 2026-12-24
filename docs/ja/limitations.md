@@ -5,7 +5,9 @@
 - `WebGPURenderer` では、`enableWebGPU()` を呼んだうえで、メッシュ LoD・HLOD（アトラス版の proxy を含む）・
   クロスフェードを確認しています（[WebGPU](/ja/guide/webgpu)）。`precompileFade` は WebGPU では影用の
   マテリアルを扱いません。
-- `SkinnedMesh`・モーフターゲットを持つメッシュは LoD / HLOD の対象外です（そのまま残ります）。
+- `SkinnedMesh`・モーフターゲットを持つメッシュはメッシュ LoD の対象ですが、HLOD では対象外です。モーフターゲットを持つ
+  `InstancedMesh` はどちらも対象外です。誤差はいくつかのポーズ（関節を 45° 曲げた形、各モーフターゲットを 1 にした形）で
+  見積もるので、極端なポーズや値ではそれより大きくずれることがあります。ボーンとアニメーションの処理はどのレベルでも減りません。
   `InstancedMesh`・`BatchedMesh` はメッシュ LoD の対象ですが、HLOD では対象外です。
 - 選択はオブジェクトごとに 1 つです。`AutoLod`・`InstancedLod`・`BatchedLod` は `renderer.render` のたびにそのカメラで
   選び（`THREE.LOD` と同じ）、`Hlod` は `update` に渡したカメラで選びます。1 フレームで複数の視点を描く（画面分割・

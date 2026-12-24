@@ -5,7 +5,11 @@ the behavior changes listed in each section are not.
 
 ## From 0.4 to 0.5 {#from-0-4-to-0-5}
 
-The API does not change. **Saved data from 0.4 cannot be imported** (format version 6 stores the HLOD nodes outside
+Skinned meshes and meshes with morph targets get LoD too: they become `AutoLod` objects, whose level 0 is the original
+mesh. Code that looks such a mesh up by name now finds the `AutoLod` (it has the `skeleton` and `morphTargetInfluences`;
+use `lod.levels[0].object` for the material and geometry). `convertDeformed: false` leaves them as they were.
+
+Nothing else in the API changes. **Saved data from 0.4 cannot be imported** (format version 6 stores the HLOD nodes outside
 the header, so that opening large data has no Long Task): `importLod` / `importHlod` reject it. Build and save it
 again, for example with the fallback in [Saving and cancelling](./saving#compatibility).
 
