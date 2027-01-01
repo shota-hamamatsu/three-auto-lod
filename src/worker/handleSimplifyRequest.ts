@@ -94,6 +94,7 @@ function prepareAndSimplify(
     attributes: prepared.attributes,
     attributeStride: prepared.attributeStride,
     attributeWeights: prepared.attributeWeights,
+    poses: prepared.poses,
     vertexLock: prepared.vertexLock,
     ranges: prepared.ranges.map(({ start, count }) => ({ start, count })),
   };

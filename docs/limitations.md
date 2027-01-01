@@ -20,7 +20,9 @@
   whenever the instances, the thresholds or the camera zoom change.
 - `InstancedLod` draws every instance unless `frustumCulling` is on. Culling uses the camera passed
   to `update` (the last one rendered), so with it on, instances outside the view cast no shadows.
-- `SkinnedMesh` and meshes with morph targets are excluded from LoD / HLOD (left as they are).
+- `SkinnedMesh` and meshes with morph targets get mesh LoD but are excluded from HLOD, and an `InstancedMesh` with morph
+  targets is excluded from both. Their errors are estimated in a few poses (joints bent by 45°, each morph target
+  at 1): extreme poses or influences can deviate more. Bones and animations cost the same at every level.
   `InstancedMesh` and `BatchedMesh` get mesh LoD, but are excluded from HLOD.
 - The error is geometric, so shading degradation tends to be underestimated. Start tuning `pixelError` at 1–2 px.
 - While in 0.x, the API may change in minor versions.

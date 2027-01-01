@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Skinned meshes and meshes with morph targets get mesh LoD (they were skipped). The levels share the skeleton and the
+  morph influences, so animations keep working; the level is chosen by where and how large the bones draw the mesh; and
+  errors include posed shapes (bent joints, each morph target), measured on the simplified surface. Such meshes become
+  `AutoLod` objects: `convertDeformed: false` leaves them alone as before, and `deformationWeight` (default 0.5) sets how
+  much deformation counts in the simplification. HLOD still leaves them out.
+- `AutoLod` forwards `skeleton`, `morphTargetInfluences` and `morphTargetDictionary` of the original mesh.
+- Fix: `importLod` rejected data built with `convertInstances: false` when the model has an `InstancedMesh` or
+  `BatchedMesh` that would get LoD (the option was not saved).
+- Fix: `AutoLod.copy` (and `clone`) changed the order of the children when the original mesh had children, which made
+  `SkeletonUtils.clone` pair up the wrong objects.
 - HLOD proxies are much smaller: merging welds vertices that are identical in every attribute (such as the tip of
   a cone or the cap centers of a cylinder), which also lets the proxies simplify further. How much it saves depends
   on the model (Sponza: 4.57 → 4.05 MB of proxy buffers). 200x200 city: proxy buffers 1.45 → 0.79 GB, proxy triangles 35.7 → 21.6 M,

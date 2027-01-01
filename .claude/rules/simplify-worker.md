@@ -20,6 +20,10 @@ paths:
   コピーする（そのまま postMessage すると buffer 全体が複製される）。同期版（`simplifyOnThisThread`）も Worker 版と
   同じ `prepareArrays` + `simplifyLevels` で、レベルはどちらも `createLevels` で組み立てる（同期版と結果を一致させるため、
   経路を分けない）。`createLevels` / `createWeldedSource` はコピーなしで組み立てる。
+- 変形（`deformationCore.ts` の試験ポーズ、`deformedError.ts`）: 簡略化の属性（`streams`）と誤差の測定（`poses`）の両方に使う。
+  誤差を meshopt の値だけに戻さない（基本姿勢で平らな面は誤差 0 になり、至近距離で粗いレベルが出る）。乱数は固定（同期版と Worker で一致）。
+- モーフ属性は `RawGeometry.attributes` に `morphKey` の名前で入れる（溶接・詰め・保存がそのまま使える）。モーフのあるレベルは
+  `levelGeometry` で頂点を詰める（three はジオメトリごとに全ターゲットのテクスチャを作る）。元の index は `levelSourceOf`（保存用）。
 - 半精度の属性は内部では Uint16Array のビット列 + `float16`。three との受け渡しは `src/utils/halfFloat.ts` だけで行い、
   `Float16BufferAttribute` を直接使わない（r188 で中身が Uint16Array のビットから Float16Array / Float32Array の数値に変わった）。
 - `simplifyCore` は `vertexLock` があれば属性なしでも `simplifyWithAttributes`（`simplify` はロックを受け取らない）。

@@ -41,38 +41,65 @@ pool.dispose();
 
 ## Options (`BuildLodOptions`)
 
-| Option             | Default                  | Description                                                                                              |
-| ------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `ratios`           | `[0.5, 0.25, 0.1, 0.03]` | Target triangle ratio of each level (relative to the original, fine → coarse)                            |
-| `minTriangles`     | `256`                    | Meshes with fewer triangles are skipped                                                                  |
-| `minReduction`     | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less                                    |
-| `hysteresis`       | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)                                        |
-| `inPlace`          | `false`                  | Modify the input directly                                                                                |
-| `convertInstances` | `true`                   | Also turn `InstancedMesh` / `BatchedMesh` into per-instance LoD                                          |
-| `maxError`         | `Infinity`               | Upper limit of the simplification error (local units)                                                    |
-| `lockBorder`       | `false`                  | Do not move vertices on open borders                                                                     |
-| `prune`            | `true`                   | Remove small isolated parts below the error                                                              |
-| `normalWeight`     | `0.5`                    | How much normal differences count toward the error                                                       |
-| `colorWeight`      | `1`                      | How much vertex color differences count toward the error                                                 |
-| `pool`             | temporary pool           | (async only) The `SimplifyWorkerPool` to use                                                             |
-| `onProgress`       | -                        | (async only) Called after each geometry is simplified                                                    |
-| `signal`           | -                        | (async only) An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build)) |
+| Option              | Default                  | Description                                                                                              |
+| ------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `ratios`            | `[0.5, 0.25, 0.1, 0.03]` | Target triangle ratio of each level (relative to the original, fine → coarse)                            |
+| `minTriangles`      | `256`                    | Meshes with fewer triangles are skipped                                                                  |
+| `minReduction`      | `0.8`                    | Drop levels that are not reduced to 80% of the previous level or less                                    |
+| `hysteresis`        | `0.1`                    | Hysteresis of `THREE.LOD` (prevents flicker at switch boundaries)                                        |
+| `inPlace`           | `false`                  | Modify the input directly                                                                                |
+| `convertInstances`  | `true`                   | Also turn `InstancedMesh` / `BatchedMesh` into per-instance LoD                                          |
+| `convertDeformed`   | `true`                   | Also give skinned meshes and meshes with morph targets a LoD ([below](#skinned-and-morphed-meshes))      |
+| `maxError`          | `Infinity`               | Upper limit of the simplification error (local units)                                                    |
+| `lockBorder`        | `false`                  | Do not move vertices on open borders                                                                     |
+| `prune`             | `true`                   | Remove small isolated parts below the error                                                              |
+| `normalWeight`      | `0.5`                    | How much normal differences count toward the error                                                       |
+| `colorWeight`       | `1`                      | How much vertex color differences count toward the error                                                 |
+| `deformationWeight` | `0.5`                    | How much the movement by bones and morph targets counts toward the error (0: not at all)                 |
+| `pool`              | temporary pool           | (async only) The `SimplifyWorkerPool` to use                                                             |
+| `onProgress`        | -                        | (async only) Called after each geometry is simplified                                                    |
+| `signal`            | -                        | (async only) An `AbortSignal` to cancel the build ([Saving and cancelling](./saving#cancelling-a-build)) |
 
 ## Skipped meshes
 
 The following meshes are left as they are, and `stats.skipped` counts them by reason.
 
-| Reason        | Description                                                   |
-| ------------- | ------------------------------------------------------------- |
-| `skinned`     | `SkinnedMesh` (bone deformation breaks simplification easily) |
-| `instanced`   | `InstancedMesh` (with `convertInstances: false`)              |
-| `batched`     | `BatchedMesh` (with `convertInstances: false`)                |
-| `morph`       | Has morph targets                                             |
-| `unsupported` | No position, etc.                                             |
-| `small`       | Fewer triangles than `minTriangles`                           |
-| `noReduction` | Simplification barely reduced it                              |
+| Reason        | Description                                                                          |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `skinned`     | `SkinnedMesh` (with `convertDeformed: false`)                                        |
+| `instanced`   | `InstancedMesh` (with `convertInstances: false`)                                     |
+| `batched`     | `BatchedMesh` (with `convertInstances: false`)                                       |
+| `morph`       | Has morph targets (with `convertDeformed: false`, and always for an `InstancedMesh`) |
+| `unsupported` | No position, etc.                                                                    |
+| `small`       | Fewer triangles than `minTriangles`                                                  |
+| `noReduction` | Simplification barely reduced it                                                     |
 
 A `BatchedMesh` with deleted geometries or a material array is also `unsupported`.
+
+## Skinned and morphed meshes
+
+A `SkinnedMesh` or a mesh with morph targets gets an `AutoLod` like other meshes, and animations keep working:
+
+```ts
+const { root } = await buildLodAsync(gltf.scene, { pool });
+scene.add(root);
+const mixer = new AnimationMixer(root);
+mixer.clipAction(gltf.animations[0]).play();
+updateLodThresholds(root, camera, renderer.domElement.clientHeight, 2);
+```
+
+- Every level is bound to the skeleton of the original and uses the same `morphTargetInfluences`. The `AutoLod` has
+  the name of the original mesh and forwards `skeleton`, `morphTargetInfluences` and `morphTargetDictionary`, so
+  animation tracks and code that look the mesh up by name find what they need. For other properties of the mesh use
+  `lod.levels[0].object`.
+- Copy a character with `SkeletonUtils.clone(root)`, as without LoD.
+- The level is chosen by where the bones put the mesh and how large they make it, not by its own node. Call
+  `updateLodThresholds` again after changing the scale of a character.
+- Errors include poses: joints are bent by 45° and each morph target is applied, so a surface that is flat at rest but
+  moves is not simplified too early. See [Deformed meshes](/logic/simplification#deformed-meshes).
+- Levels of a mesh with morph targets have vertex buffers of their own (only the vertices they use).
+- As in three.js, the bounds of a skinned mesh are computed once: for animations that move it far, call
+  `computeBoundingSphere()` on any level (all share it) or set `frustumCulled = false` before building.
 
 ## InstancedMesh and BatchedMesh
 

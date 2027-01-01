@@ -78,11 +78,13 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera)); // AutoLod upda
 
 Options (`BuildLodOptions`): `ratios` (target triangle ratios per level, default
 `[0.5, 0.25, 0.1, 0.03]`), `minTriangles` (default 256), `minReduction`, `hysteresis`, `inPlace`,
-`convertInstances` (default true: `InstancedMesh` / `BatchedMesh` get per-instance LoD), plus
+`convertInstances` (default true: `InstancedMesh` / `BatchedMesh` get per-instance LoD),
+`convertDeformed` (default true: skinned and morph-target meshes get LoD too), plus
 `onProgress`, `pool` and `signal` for the async version. A synchronous `buildLod` exists for Node and
 tests (call `await initSimplifier()` first).
 
-Skinned and morph-target meshes are left as they are (`stats.skipped`).
+The levels of skinned and morph-target meshes share the skeleton and the morph influences, so an
+`AnimationMixer` on `root` animates them like the original, and their errors include posed shapes.
 
 ### InstancedMesh and BatchedMesh
 

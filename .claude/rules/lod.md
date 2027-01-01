@@ -32,6 +32,13 @@ paths:
   - レイキャスト: `addLevel` でレベルの `raycast` を no-op（元の関数は WeakMap、`removeLevel` で戻す）にし、
     `AutoLod.raycast` がレベル 0 だけを当てる。`raycast` で `false` を返して再帰を止める方式は使わない
     （レベル以外の子に当たらなくなる）。
+- スキニング / モーフ（`deformedLevels.ts`、`skinnedPose.ts`）:
+  - レベルは元のスケルトンと **同じ `morphTargetInfluences` 配列** を持つ（ミキサーは配列に直接書く）。`Mesh.copy` は配列を複製するので
+    `AutoLod.copy` で `shareDeformation` し直す。
+  - `AutoLod` の `skeleton` / `morphTargetInfluences` / `geometry` の getter は `PropertyBinding` のため（名前で LoD が先に見つかる。
+    添字付きのトラックは `geometry.morphAttributes` を要求する）。`geometry` は position なしの代役（あると `Box3` が二重に数える）。
+  - `AutoLod.copy` は子の順序を元と揃える（`SkeletonUtils.clone` は両方の木を並べて辿る）。
+  - 位置とスケールはボーンから（`skinnedWorldPosition` / `skinnedWorldScale`）。メッシュの行列は 0.01 倍のアーマチュアなどで当てにならない。
 - clone（`cloneRoot` / HLOD の `cloneOriginal`）は `copyShadowMaterials` を呼ぶ（three の `Object3D.copy` は
   `customDepthMaterial` / `customDistanceMaterial` を写さない）。レベルのメッシュには `copyDrawState`。
 - `buildLod`: 同期版と Worker 版は `createPlan` / `applyPlan` を共有し、準備と簡略化の実行場所だけが違う。

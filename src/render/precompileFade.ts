@@ -377,13 +377,16 @@ function ownShadowMaterial(material: Material | undefined): Material | undefined
 
 /**
  * Approximates what makes programs of one material differ between meshes: the vertex layout
- * (attributes, color item size, morph targets) and the mesh type. One mesh per material and
+ * (attributes, color item size, morph targets and their number) and the mesh type. One mesh per material and
  * layout is compiled; a miss only means that variant is set up on its first fade.
  */
 function layoutKey(mesh: Mesh): string {
   const { attributes, morphAttributes } = mesh.geometry;
   const names = Object.keys(attributes).sort().join(',');
-  const morphs = Object.keys(morphAttributes).sort().join(',');
+  const morphs = Object.entries(morphAttributes)
+    .map(([name, targets]) => `${name}${targets?.length ?? 0}`)
+    .sort()
+    .join(',');
   const colorSize = attributes.color?.itemSize ?? 0;
   return `${mesh.type}|${names}|${colorSize}|${morphs}`;
 }

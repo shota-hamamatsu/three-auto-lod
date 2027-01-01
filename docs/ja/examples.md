@@ -27,7 +27,7 @@ import { withBase } from 'vitepress';
 - `.glb` をファイル選択またはドラッグ＆ドロップで差し替えられます（Draco / meshopt 圧縮と KTX2（Basis Universal）テクスチャにも対応）。
   `?url=<URL>` でも読み込めます（`.gltf` は外部ファイルを URL からの相対パスで読みます）。
 - GUI: LoD の on/off、pixel error、クロスフェード時間、インスタンスのカリング（`InstancedLod.frustumCulling`）、フェード用マテリアルの事前コンパイル、レベル別の色分け、
-  ワイヤーフレーム、影、Worker 使用の切り替え、簡略化率、グリッド複製数、グリッドの描き方
+  ワイヤーフレーム、影、モデルの最初のアニメーションの再生、Worker 使用の切り替え、簡略化率、グリッド複製数、グリッドの描き方
   （コピー / `InstancedMesh` / `BatchedMesh`。後の 2 つはインスタンスごとの LoD になる）、
   レンダラ（WebGL / WebGPU。`?renderer=webgpu` で再読み込み, [WebGPU](/ja/guide/webgpu)）、再ビルド、
   ビルド結果の保存と再利用（IndexedDB, [保存と中断](/ja/guide/saving)）、保存データの削除。

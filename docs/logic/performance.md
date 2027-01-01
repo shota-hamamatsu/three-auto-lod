@@ -13,6 +13,32 @@ comparisons **keep both variants loaded and measure them alternately**.
 | Same (1 M triangles, non-indexed)                           | 345 ms → 66 ms                                                        |
 | Build time of 4.2 M triangles × 4 levels                    | 1 worker 16.4 s → level parallelism 6.1–6.4 s                         |
 
+### Animated models (0.5) {#animated-models}
+
+Skinned models of the three.js examples, levels of 10% and 3% of the triangles, posed at 3–4 times of their animations.
+"Measured" is the distance that 99% of the sampled original vertices stay within of the posed level, "reported" the level
+error that decides the switch distance; both in 1/1000 of the height.
+
+| Model    | 10%: triangles | reported | measured | 3%: triangles | reported | measured |
+| -------- | -------------- | -------- | -------- | ------------- | -------- | -------- |
+| Michelle | 2,809          | 12.8     | 6.8      | 843           | 49.4     | 55.9     |
+| Soldier  | 1,117          | 37.7     | 18.1     | 335           | 119.0    | 44.9     |
+| Xbot     | 4,910          | 6.8      | 4.2      | 1,472         | 82.6     | 71.6     |
+
+Without the probe poses (`deformationWeight: 0`), the 3% level of Xbot reported 18.2 with 71.6 measured, so it was shown
+about 4 times too close. With them only the 3% level of Michelle is slightly above its error (13%).
+Models with morph targets (levels of 25%, 5 poses): Facecap reported 16.9, measured 10.9; Horse 76, 49.
+
+The probe poses do not change the build time measurably (Michelle, 28 K triangles × 4 levels: 416 → 408 ms; Xbot, 49 K:
+352 → 345 ms; median of 7, alternated).
+
+100 animated copies of Michelle, all posed by an `AnimationMixer`, alternated: 2.45 M → 0.27 M triangles, 13.1 → 12.0 ms per
+frame. Most of the frame is CPU work that LoD does not reduce (mixers 3.1 ms, bones, 87 draw calls); the fewer
+triangles matter more on weaker GPUs, with shadows, and for heavier characters.
+
+Cross-fades of skinned and morphed meshes, halfway: 50 / 50 / 0% (before / after / neither) for colors and for shadows, on
+WebGL and WebGPU.
+
 ## HLOD (generated 40x40 city: 5,649 meshes, 1.83 M triangles)
 
 Build: 1,023 proxies in about 0.97 s (4 workers), no Long Task.

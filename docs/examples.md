@@ -27,7 +27,7 @@ A demo of per-mesh LoD ([Mesh LoD](/guide/mesh-lod)).
 - Replace it with a `.glb` by file selection or drag and drop (Draco / meshopt compression and KTX2 (Basis Universal) textures supported).
   `?url=<URL>` also works (a `.gltf` loads its external files relative to the URL).
 - GUI: LoD on/off, pixel error, cross-fade duration, culling instances (`InstancedLod.frustumCulling`), precompiling the fade materials, coloring by level,
-  wireframe, shadows, using workers, simplification ratios, grid copies, how the grid is drawn
+  wireframe, shadows, playing the first animation of the model, using workers, simplification ratios, grid copies, how the grid is drawn
   (copies / `InstancedMesh` / `BatchedMesh`; the latter two get per-instance LoD), the renderer
   (WebGL / WebGPU; reloads with `?renderer=webgpu`, [WebGPU](/guide/webgpu)), rebuild,
   saving and reusing build results (IndexedDB, [Saving and cancelling](/guide/saving)), clearing the saved data.

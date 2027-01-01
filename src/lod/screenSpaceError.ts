@@ -68,22 +68,27 @@ export const DEFAULT_HYSTERESIS = 0.1;
 
 /**
  * Switch distance per unit of geometric error (local units) for `object`: {@link distanceFactor}
- * times the object's world scale.
+ * times the object's world scale (`scale`: that of a skinned mesh, which its bones decide).
  * @internal
  */
-export function errorToDistance(object: Object3D, params: ScreenSpaceErrorParams): number {
-  return object.matrixWorld.getMaxScaleOnAxis() * distanceFactor(params);
+export function errorToDistance(
+  object: Object3D,
+  params: ScreenSpaceErrorParams,
+  scale = object.matrixWorld.getMaxScaleOnAxis(),
+): number {
+  return scale * distanceFactor(params);
 }
 
 /**
  * Sets `levels[i].distance` from `levelErrors[i]` for `params` and the object's world scale
- * (`AutoLod`, `InstancedLod`).
+ * (`AutoLod`, `InstancedLod`), or `scale` if given.
  */
 export function updateLevelDistances(
   lod: Object3D & { levels: { distance: number }[]; levelErrors: readonly number[] },
   params: ScreenSpaceErrorParams,
+  scale?: number,
 ): void {
-  const k = errorToDistance(lod, params);
+  const k = errorToDistance(lod, params, scale);
   lod.levels.forEach((level, i) => {
     level.distance = (lod.levelErrors[i] ?? 0) * k;
   });

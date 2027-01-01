@@ -27,6 +27,6 @@ describe('meshSkipReason', () => {
   it('rejects instanced meshes unless allowed', () => {
     const instanced = new InstancedMesh(new BoxGeometry(), undefined, 2);
     expect(meshSkipReason(instanced)).toBe('instanced');
-    expect(meshSkipReason(instanced, true)).toBeNull();
+    expect(meshSkipReason(instanced, { instanced: true })).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import type { InterleavedBufferAttribute } from 'three';
+import { morphKey, parseMorphKey } from './morphKey.js';
 import {
+  compactVertices,
   prepareArrays,
   type PreparedArrays,
   type PrepareOptions,
@@ -18,13 +20,17 @@ type AnyAttribute = BufferAttribute | InterleavedBufferAttribute;
 /**
  * Options of {@link simplifyGeometry}: the error bound and border handling of the simplifier
  * (`maxError`, `lockBorder`, `prune`) and how it weighs attributes and locks vertices
- * (`normalWeight`, `colorWeight`, `lockPositions`).
+ * (`normalWeight`, `colorWeight`, `deformationWeight`, `lockPositions`).
  */
 export interface SimplifyOptions extends CoreSimplifyOptions, PrepareOptions {}
 
 /** One generated LoD level of a geometry. */
 export interface SimplifiedLevel {
-  /** Geometry sharing vertex attributes with the source, with a reduced index. */
+  /**
+   * Geometry sharing vertex attributes with the source, with a reduced index. With morph
+   * targets it has its own attributes with only the vertices it uses instead (three.js uploads
+   * the morph targets of each geometry separately).
+   */
   geometry: BufferGeometry;
   /** Approximate geometric deviation from the source, in local units. */
   error: number;
@@ -32,12 +38,10 @@ export interface SimplifiedLevel {
   triangleCount: number;
 }
 
-/** Returns `true` if the geometry can be simplified by {@link prepareGeometry}. */
+/** Returns `true` if the geometry can be simplified by {@link simplifyGeometry}. */
 export function isSimplifiable(geometry: BufferGeometry): boolean {
   const position = geometry.getAttribute('position') as AnyAttribute | undefined;
-  if (!position || position.itemSize < 3) return false;
-  if (Object.keys(geometry.morphAttributes).length > 0) return false;
-  return true;
+  return position !== undefined && position.itemSize >= 3;
 }
 
 /**
@@ -47,7 +51,7 @@ export function isSimplifiable(geometry: BufferGeometry): boolean {
  * GLTFLoader) are copied to their own buffer and listed in `transfer`, so that posting
  * to a worker does not clone the whole underlying buffer. Arrays that own their buffer
  * are left as-is (they are cloned by `postMessage`, the geometry keeps using them).
- * `only` limits the attributes to the listed names.
+ * `only` limits the attributes to the listed names (without morph attributes).
  */
 export function toRawGeometry(
   geometry: BufferGeometry,
@@ -68,8 +72,15 @@ export function toRawGeometry(
   };
 
   const attributes: Record<string, RawAttribute> = {};
-  for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    if (options.only && !options.only.includes(name)) continue;
+  const list: [string, AnyAttribute][] = Object.entries(geometry.attributes).filter(
+    ([name]) => !options.only || options.only.includes(name),
+  );
+  if (!options.only) {
+    for (const [name, targets] of Object.entries(geometry.morphAttributes)) {
+      targets?.forEach((target, i) => list.push([morphKey(name, i), target]));
+    }
+  }
+  for (const [name, attribute] of list) {
     const a = attribute;
     const interleaved = (a as Partial<InterleavedBufferAttribute>).isInterleavedBufferAttribute;
     const { array, float16 } = interleaved
@@ -90,6 +101,7 @@ export function toRawGeometry(
   return {
     raw: {
       attributes,
+      morphTargetsRelative: geometry.morphTargetsRelative,
       index: index ? own(index.array as Uint8Array | Uint16Array | Uint32Array) : null,
       groups: geometry.groups.map((g) => ({
         start: g.start,
@@ -125,7 +137,7 @@ export function simplifyOnThisThread(
   options: SimplifyOptions = {},
 ): { prepared: PreparedArrays; levels: RawLevel[] } {
   if (!isSimplifiable(geometry)) {
-    throw new Error('Geometry is not simplifiable (missing position or has morph targets).');
+    throw new Error('Geometry is not simplifiable (missing position).');
   }
   const prepared = prepareArrays(toRawGeometry(geometry).raw, options);
   return { prepared, levels: simplifyLevels(prepared, prepared.vertexCount, ratios, options) };
@@ -160,9 +172,26 @@ export function createLevels(
   });
 }
 
+/** What each level geometry was made of, for `exportLod`. */
+const levelSources = new WeakMap<
+  BufferGeometry,
+  { source: BufferGeometry; index: Uint16Array | Uint32Array }
+>();
+
+/**
+ * The geometry whose vertices a level geometry was made of (the input or its welded copy) and
+ * its index into them.
+ */
+export function levelSourceOf(
+  level: BufferGeometry,
+): { source: BufferGeometry; index: Uint16Array | Uint32Array } | undefined {
+  return levelSources.get(level);
+}
+
 /**
  * Builds a geometry that shares the vertex attributes (and bounds, user data) of `source`
- * with its own index and groups.
+ * with its own index and groups. With morph targets the used vertices are copied instead: the
+ * renderers keep a texture with every morph target of every vertex per geometry.
  */
 export function levelGeometry(
   source: BufferGeometry,
@@ -171,10 +200,17 @@ export function levelGeometry(
 ): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.name = source.name;
-  for (const [name, attribute] of Object.entries(source.attributes)) {
-    geometry.setAttribute(name, attribute);
+  levelSources.set(geometry, { source, index });
+  if (Object.keys(source.morphAttributes).length > 0) {
+    const compacted = compactVertices(index, toRawGeometry(source).raw.attributes);
+    setAttributes(geometry, source, compacted.attributes);
+    geometry.setIndex(new BufferAttribute(compacted.indices, 1));
+  } else {
+    for (const [name, attribute] of Object.entries(source.attributes)) {
+      geometry.setAttribute(name, attribute);
+    }
+    geometry.setIndex(new BufferAttribute(index, 1));
   }
-  geometry.setIndex(new BufferAttribute(index, 1));
   for (const g of groups) geometry.addGroup(g.start, g.count, g.materialIndex);
   if (source.boundingBox) geometry.boundingBox = source.boundingBox.clone();
   if (source.boundingSphere) geometry.boundingSphere = source.boundingSphere.clone();
@@ -192,14 +228,45 @@ export function createWeldedSource(
 ): BufferGeometry {
   const source = new BufferGeometry();
   source.name = original.name;
-  for (const [name, a] of Object.entries(welded)) {
-    source.setAttribute(name, toBufferAttribute(a));
-  }
+  setAttributes(source, original, welded);
   for (const g of original.groups) source.addGroup(g.start, g.count, g.materialIndex);
   if (original.boundingBox) source.boundingBox = original.boundingBox.clone();
   if (original.boundingSphere) source.boundingSphere = original.boundingSphere.clone();
   source.userData = { ...original.userData };
   return source;
+}
+
+/** Sets plain attributes, those with a `morphKey` as morph targets like the ones of `original`. */
+function setAttributes(
+  geometry: BufferGeometry,
+  original: BufferGeometry,
+  attributes: Record<string, WeldedAttribute>,
+): void {
+  geometry.morphTargetsRelative = original.morphTargetsRelative;
+  for (const [key, a] of Object.entries(attributes)) {
+    const attribute = toBufferAttribute(a);
+    const morph = parseMorphKey(key);
+    if (!morph) {
+      geometry.setAttribute(key, attribute);
+      continue;
+    }
+    const name = morph.name as keyof BufferGeometry['morphAttributes'];
+    attribute.name = original.morphAttributes[name]?.[morph.target]?.name ?? '';
+    (geometry.morphAttributes[name] ??= [])[morph.target] = attribute;
+  }
+}
+
+/**
+ * A geometry with the morph attributes of `geometry` as plain attributes under their
+ * `morphKey` (the form of `RawGeometry`), to save them like the others.
+ */
+export function withPlainMorphs(geometry: BufferGeometry): BufferGeometry {
+  const plain = new BufferGeometry();
+  for (const [name, a] of Object.entries(geometry.attributes)) plain.setAttribute(name, a);
+  for (const [name, targets] of Object.entries(geometry.morphAttributes)) {
+    targets?.forEach((target, i) => plain.setAttribute(morphKey(name, i), target));
+  }
+  return plain;
 }
 
 /** Wraps a plain attribute in a `BufferAttribute` (no copy). */

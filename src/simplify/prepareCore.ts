@@ -1,6 +1,7 @@
 // Geometry preparation on plain typed arrays. Must not import three.js:
 // this module runs inside the simplification worker.
 import { fitIndices } from '../utils/indexArray.js';
+import { probePoses, type Deformation } from './deformationCore.js';
 import type { SimplifyInput, SimplifyRange } from './simplifyCore.js';
 
 export type TypedArray =
@@ -34,7 +35,10 @@ export interface RawAttribute {
 
 /** A `BufferGeometry` reduced to plain data that can be posted to a worker. */
 export interface RawGeometry {
+  /** The vertex attributes; morph attributes are listed too, under their `morphKey`. */
   attributes: Record<string, RawAttribute>;
+  /** Whether morph positions are displacements (`BufferGeometry.morphTargetsRelative`). */
+  morphTargetsRelative?: boolean;
   index: Uint8Array | Uint16Array | Uint32Array | null;
   groups: { start: number; count: number; materialIndex?: number | undefined }[];
   drawRange: { start: number; count: number };
@@ -59,6 +63,14 @@ export interface PrepareOptions {
    * @default 1
    */
   colorWeight?: number;
+  /**
+   * Weight in the error metric of how skinning and morph targets move the vertices, relative to
+   * their positions. Higher values keep more detail around joints and where morph targets act.
+   * 0 simplifies the unposed mesh alone, and level errors do not include poses either. No effect
+   * on other meshes.
+   * @default 0.5
+   */
+  deformationWeight?: number;
   /**
    * Positions (3 floats each) whose vertices must not move, e.g. where the mesh meets
    * neighbouring meshes that are simplified separately. Matched bit-exactly.
@@ -85,11 +97,12 @@ export interface PreparedArrays extends SimplifyInput {
 
 const DEFAULT_NORMAL_WEIGHT = 0.5;
 const DEFAULT_COLOR_WEIGHT = 1;
+const DEFAULT_DEFORMATION_WEIGHT = 0.5;
 
 /**
  * Converts a raw geometry into simplifier input: welds non-indexed geometry
  * (vertices with bit-identical attributes are merged), decodes positions / normals / colors
- * into Float32 arrays, splits material groups into ranges and locks vertices shared by groups.
+ * into Float32 arrays, adds how vertices are deformed (skinning, morph targets), splits material groups into ranges and locks vertices shared by groups.
  */
 export function prepareArrays(geometry: RawGeometry, options: PrepareOptions = {}): PreparedArrays {
   const position = geometry.attributes.position;
@@ -119,26 +132,37 @@ export function prepareArrays(geometry: RawGeometry, options: PrepareOptions = {
 
   const normalWeight = options.normalWeight ?? DEFAULT_NORMAL_WEIGHT;
   const colorWeight = options.colorWeight ?? DEFAULT_COLOR_WEIGHT;
-  const streams: { data: Float32Array; weight: number }[] = [];
+  const deformationWeight = options.deformationWeight ?? DEFAULT_DEFORMATION_WEIGHT;
+  const streams: { data: Float32Array; components: number; weight: number }[] = [];
   if (attributes.normal && normalWeight > 0) {
-    streams.push({ data: decode(attributes.normal, 3), weight: normalWeight });
+    streams.push({ data: decode(attributes.normal, 3), components: 3, weight: normalWeight });
   }
   if (attributes.color && colorWeight > 0) {
-    streams.push({ data: decode(attributes.color, 3), weight: colorWeight });
+    streams.push({ data: decode(attributes.color, 3), components: 3, weight: colorWeight });
   }
-  const attributeStride = streams.length * 3;
+  const deformation: Deformation | null =
+    deformationWeight > 0
+      ? probePoses(attributes, positions, geometry.morphTargetsRelative === true, decode)
+      : null;
+  if (deformation) {
+    // The simplifier measures positions relative to the size of the mesh.
+    const weight = deformationWeight / (extentOf(positions) || 1);
+    for (const data of deformation.streams) {
+      streams.push({ data, components: 3, weight });
+    }
+  }
+  const attributeStride = streams.reduce((sum, s) => sum + s.components, 0);
   const attributeData = new Float32Array(vertexCount * attributeStride);
   const attributeWeights: number[] = [];
-  streams.forEach((stream, s) => {
-    attributeWeights.push(stream.weight, stream.weight, stream.weight);
-    for (let v = 0; v < vertexCount; v++) {
-      const dst = v * attributeStride + s * 3;
-      const src = v * 3;
-      attributeData[dst] = stream.data[src] as number;
-      attributeData[dst + 1] = stream.data[src + 1] as number;
-      attributeData[dst + 2] = stream.data[src + 2] as number;
+  for (const { data, components, weight } of streams) {
+    const offset = attributeWeights.length;
+    for (let c = 0; c < components; c++) {
+      attributeWeights.push(weight);
+      for (let v = 0; v < vertexCount; v++) {
+        attributeData[v * attributeStride + offset + c] = data[v * components + c] as number;
+      }
     }
-  });
+  }
 
   const drawStart = Math.max(0, geometry.drawRange.start);
   const drawEnd = Math.min(indexCount, drawStart + geometry.drawRange.count);
@@ -158,12 +182,29 @@ export function prepareArrays(geometry: RawGeometry, options: PrepareOptions = {
     attributes: attributeData,
     attributeStride,
     attributeWeights,
+    poses: deformation?.poses ?? [],
     vertexLock,
     ranges,
     triangleCount,
     vertexCount,
     welded,
   };
+}
+
+/** The longest side of the bounding box of `positions`. */
+function extentOf(positions: Float32Array): number {
+  let extent = 0;
+  for (let c = 0; c < 3; c++) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = c; i < positions.length; i += 3) {
+      const value = positions[i] as number;
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+    extent = Math.max(extent, max - min);
+  }
+  return extent;
 }
 
 /** Reads `components` values per vertex as Float32 (decoding normalized / half-float data). */
