@@ -41,6 +41,8 @@
 
 ## HLOD
 
+- `WebGPURenderer` では、three r185 より前は proxy の位置を、r188 より前は UV を Float32 のまま持ちます（`quantizeProxies`
+  でも詰めません）。16 bit の値を描けないためです。proxy を小さくするには r188 以降を使ってください。
 - `WebGPURenderer`（r171 以降）では、HLOD の入力の内側にある `ClippingGroup` は効きません（元メッシュと proxy は
   `Hlod` の直下に置かれます）。`Hlod` 全体を `ClippingGroup` に入れてください。
 - ノード境界の隙間は、別のノードのメッシュと **位置が完全に一致する** 境界の頂点を固定して防ぎます。

@@ -55,9 +55,16 @@ textures' average colors only (like the baked proxies).
   (`materialReference`). `InstancedLod` reads a per-instance attribute.
 - `three-auto-lod/webgpu` imports `three/tsl`. WebGL-only apps do not import this subpath, so the
   node system is not bundled.
-- It needs a three.js version whose node materials have `maskNode` (tested with r187).
+- It needs a three.js version whose node materials have `maskNode` (r177 or later; tested with r187 and r188).
 
-`precompileFade(renderer, scene, camera)` also accepts a `WebGPURenderer` (it uses `compileAsync`).
+`precompileFade(renderer, scene, camera)` also accepts a `WebGPURenderer` (it uses `compileAsync`). It takes longer than
+on WebGL, because each fade clone is set up on its own (about 8 s for the 840 clones of the generated 40x40 city), but it
+runs in short tasks. Start it without `await` and show the scene meanwhile; a fade that starts earlier still works, and
+only its first frame is slower.
+
+```ts
+void precompileFade(renderer, scene, camera); // in the background
+```
 
 ## Shadow pass and LoD selection
 

@@ -1,6 +1,6 @@
 import { BufferAttribute, DataUtils, Float16BufferAttribute } from 'three';
 import { describe, expect, it } from 'vitest';
-import { attributeArray, halfFloatAttribute } from '../../src/utils/halfFloat.js';
+import { attributeArray, halfFloatAttribute, setHalfFloatBits } from '../../src/utils/halfFloat.js';
 
 const bits = new Uint16Array([0.5, -2, 1, 0.25].map((v) => DataUtils.toHalfFloat(v)));
 
@@ -15,6 +15,19 @@ describe('halfFloatAttribute', () => {
     expect(
       float16 ? Array.from(array) : Array.from(array, (v) => DataUtils.toHalfFloat(v)),
     ).toEqual(Array.from(bits));
+  });
+});
+
+describe('setHalfFloatBits', () => {
+  it('never leaves encoded bits in an attribute when off, with the same values', () => {
+    setHalfFloatBits(false);
+    try {
+      const attribute = halfFloatAttribute(bits, 2, false);
+      expect(attribute.array).not.toBeInstanceOf(Uint16Array);
+      expect(Array.from(attribute.array)).toEqual([0.5, -2, 1, 0.25]);
+    } finally {
+      setHalfFloatBits(true);
+    }
   });
 });
 

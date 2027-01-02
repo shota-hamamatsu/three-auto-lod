@@ -9,6 +9,15 @@ Skinned meshes and meshes with morph targets get LoD too: they become `AutoLod` 
 mesh. Code that looks such a mesh up by name now finds the `AutoLod` (it has the `skeleton` and `morphTargetInfluences`;
 use `lod.levels[0].object` for the material and geometry). `convertDeformed: false` leaves them as they were.
 
+Three more behaviors change without a type error:
+
+- HLOD proxies simplify further than before, so with the same `pixelError` more pixels differ from the originals
+  (100x100 city from above: 1.37 → 2.29%). Lower `hlod.pixelError` to get closer to the look of 0.4.
+- On `WebGPURenderer`, `precompileFade` now compiles everything that may fade, which can take seconds. Do not `await` it
+  before showing the scene ([WebGPU](./webgpu)).
+- The `InstancedMesh` of an `InstancedLod` level (`levels[i].object`) is replaced when its buffers are resized. Read it
+  again rather than keeping a reference, and set the material with `levels[i].material`.
+
 Nothing else in the API changes. **Saved data from 0.4 cannot be imported** (format version 6 stores the HLOD nodes outside
 the header, so that opening large data has no Long Task): `importLod` / `importHlod` reject it. Build and save it
 again, for example with the fallback in [Saving and cancelling](./saving#compatibility).

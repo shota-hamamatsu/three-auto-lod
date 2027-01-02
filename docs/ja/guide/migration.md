@@ -9,6 +9,15 @@
 そうしたメッシュを名前で探すコードには `AutoLod` が返ります（`skeleton` と `morphTargetInfluences` は使えます。マテリアルと
 ジオメトリは `lod.levels[0].object` から）。`convertDeformed: false` で従来どおり対象外にできます。
 
+型エラーにならない挙動の変更がほかに 3 つあります。
+
+- HLOD の proxy がこれまでより簡略化されるため、同じ `pixelError` でも元のメッシュとの画素差が増えます
+  （100x100 の街の俯瞰: 1.37 → 2.29%）。0.4 の見た目に近づけるには `hlod.pixelError` を下げてください。
+- `WebGPURenderer` の `precompileFade` は、フェードしうるものをすべてコンパイルするようになり、数秒かかることがあります。
+  `await` してからシーンを表示しないでください（[WebGPU](./webgpu)）。
+- `InstancedLod` の各レベルの `InstancedMesh`（`levels[i].object`）は、バッファの大きさが変わるときに差し替わります。
+  参照を持ち続けずに読み直し、マテリアルは `levels[i].material` で変えてください。
+
 そのほかの API は変わりません。**0.4 の保存データは読み込めません**（形式 6 は大きなデータを開くときの Long Task をなくすため、HLOD の
 ノードをヘッダの外に置きます）。`importLod` / `importHlod` は reject するので、ビルドして保存し直してください
 （[保存と中断](./saving#形式の互換性) のフォールバックの例）。

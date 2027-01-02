@@ -86,6 +86,10 @@ export function isFadeSource(object: unknown): object is FadeSource {
  * shadow pass draws them (a render target bound: no tone mapping, linear output; the scene's
  * lights but no fog or environment), so that the same programs are built.
  *
+ * On `WebGPURenderer` this can take seconds with many materials (each clone is set up on its
+ * own), in short tasks: do not wait for it before showing the scene. A fade that starts earlier
+ * only sets up what it needs itself.
+ *
  * Call it after building and after setting up lights, fog and shadows (programs depend on
  * them), with the scene and camera that will be rendered.
  *
@@ -137,17 +141,17 @@ export async function precompileFade(
       object.traverse((child) => {
         if (!(child instanceof Mesh)) return;
         const mesh = child as Mesh;
+        // A mesh that is fading shows clones: stage its own materials.
+        const materials = [mesh.material].flat().map((m) => fadeMaterialCache.sourceOf(m));
         const target: StagedMesh = {
           mesh,
+          materials,
+          drawn: drawnMaterials(mesh, materials),
           layout: layoutKey(mesh),
           // Level meshes of an InstancedLod fade per instance: one clone per material.
           instanced:
             (mesh as Partial<InstancedMesh>).isInstancedMesh === true &&
             mesh.geometry.getAttribute(INSTANCED_FADE_ATTRIBUTE) !== undefined,
-          // A mesh that is fading shows clones: stage its own materials.
-          materials: (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) =>
-            fadeMaterialCache.sourceOf(m),
-          ),
         };
         stageMaterials(staging, target);
         // VSM also draws shadow receivers into the shadow map.
@@ -185,6 +189,20 @@ interface StagedMesh {
   instanced: boolean;
   /** Its own materials (not fade clones). */
   materials: Material[];
+  /** The ones of them that it draws something with. */
+  drawn: Material[];
+}
+
+/**
+ * The materials that a group of the geometry uses. HLOD proxies share one material array, and
+ * their geometry may lack what the unused ones read (e.g. `uv`).
+ */
+function drawnMaterials(mesh: Mesh, materials: Material[]): Material[] {
+  if (!Array.isArray(mesh.material)) return materials;
+  const used = new Set(
+    mesh.geometry.groups.filter((g) => g.count > 0).map((g) => g.materialIndex ?? 0),
+  );
+  return materials.filter((_, i) => used.has(i));
 }
 
 /** Adds `key` to the staged combinations; false if it was already staged. */
@@ -209,11 +227,8 @@ function stage(
 }
 
 /** Stages the fade clones of each material of the mesh, and the material itself. */
-function stageMaterials(
-  staging: Staging,
-  { mesh, layout, instanced, materials }: StagedMesh,
-): void {
-  for (const base of materials) {
+function stageMaterials(staging: Staging, { mesh, layout, instanced, drawn }: StagedMesh): void {
+  for (const base of drawn) {
     if (!firstTime(staging, `${base.uuid}|${layout}|${instanced}`)) continue;
     const clones = fadeMaterialCache.all(base, instanced);
     staging.result.variants++;
@@ -349,8 +364,18 @@ function releaseTextures(material: Material): void {
 /**
  * A mesh drawing `material` like `mesh` (same geometry and mesh type). Instanced meshes get a
  * one-instance stand-in (the program depends on instancing and instance colors, not the count).
+ *
+ * Always visible and never culled: `WebGPURenderer.compileAsync` skips what a render would not
+ * draw, which leaves out levels and proxies that are hidden or outside the view for now.
  */
 function standIn(mesh: Mesh, material: Material): Mesh {
+  const stand = copyForCompile(mesh, material);
+  stand.visible = true;
+  stand.frustumCulled = false;
+  return stand;
+}
+
+function copyForCompile(mesh: Mesh, material: Material): Mesh {
   const instanced = mesh as Partial<InstancedMesh>;
   if (!instanced.isInstancedMesh) {
     const stand = mesh.clone(false);

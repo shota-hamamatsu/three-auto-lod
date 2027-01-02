@@ -1,6 +1,11 @@
 import { BufferAttribute, BufferGeometry, Mesh, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { packPositions, unpackedPositions } from '../../src/hlod/proxyPositions.js';
+import {
+  adoptPackedPositions,
+  packPositions,
+  setPositionPacking,
+  unpackedPositions,
+} from '../../src/hlod/proxyPositions.js';
 
 /** A geometry with points from 0 to `extent` on x. */
 function line(extent: number): BufferGeometry {
@@ -25,6 +30,27 @@ describe('packPositions', () => {
     expect(Array.from(unpackedPositions(geometry)!.array)).toEqual(
       Array.from(source, (v) => Math.round(v / 2 ** -6) * 2 ** -6),
     );
+  });
+
+  it('keeps or restores Float32 positions when packing is off', () => {
+    const grid = { step: 0.5, center: [10, 20, 30] };
+    const read = new BufferGeometry().setAttribute(
+      'position',
+      new BufferAttribute(new Int16Array([1, 2, 3, -1, -2, -3]), 3, true),
+    );
+    const mesh = new Mesh(read);
+    const built = line(100);
+    setPositionPacking(false);
+    try {
+      expect(packPositions(built, 2 ** -6, [])).toBeNull();
+      adoptPackedPositions(read, grid, [mesh]);
+    } finally {
+      setPositionPacking(true);
+    }
+    expect(built.getAttribute('position').array).toBeInstanceOf(Float32Array);
+    expect(Array.from(read.getAttribute('position').array)).toEqual([5.5, 11, 16.5, 4.5, 9, 13.5]);
+    expect(mesh.matrix.equals(new Mesh().matrix)).toBe(true);
+    expect(unpackedPositions(read)).toBeNull();
   });
 
   it('coarsens the grid up to maxStep so that the positions fit 16 bits', () => {

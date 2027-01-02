@@ -83,6 +83,39 @@ function createScene() {
 }
 
 describe('precompileFade', () => {
+  it('leaves out materials that no group of the geometry uses', async () => {
+    const { scene, lod } = createScene();
+    const [used, unused] = [new MeshStandardMaterial(), new MeshStandardMaterial()];
+    const geometry = new BoxGeometry();
+    geometry.clearGroups();
+    geometry.addGroup(0, 36, 0);
+    lod.addErrorLevel(new Mesh(geometry, [used, unused]), 0.1);
+    const compiler = new FakeCompiler();
+    await precompileFade(compiler, scene, new PerspectiveCamera());
+    const sources = compiler.compiled.map((c) => fadeMaterialCache.sourceOf(c.material));
+    expect(sources).toContain(used);
+    expect(sources).not.toContain(unused);
+  });
+
+  it('compiles hidden and out-of-view meshes (WebGPURenderer skips what it would not draw)', async () => {
+    const { scene, lod, material } = createScene();
+    const source = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 2);
+    const instanced = new InstancedLod(source, [{ geometry: new BoxGeometry(), error: 0.01 }]);
+    scene.add(instanced);
+    const meshes = [...lod.levels, ...instanced.levels].map((l) => l.object);
+    for (const mesh of meshes) mesh.visible = false;
+    const culled = meshes.map((m) => m.frustumCulled);
+
+    const compiler = new FakeCompiler();
+    await precompileFade(compiler, scene, new PerspectiveCamera());
+    expect(compiler.compiled.some((c) => c.material === material)).toBe(true);
+    expect(compiler.compiled.some((c) => c.mesh instanceof InstancedMesh)).toBe(true);
+    expect(compiler.compiled.every((c) => c.mesh.visible && !c.mesh.frustumCulled)).toBe(true);
+    // The meshes themselves are left as they were.
+    expect(meshes.every((m) => !m.visible)).toBe(true);
+    expect(meshes.map((m) => m.frustumCulled)).toEqual(culled);
+  });
+
   it('compiles every fade clone once per material and vertex layout', async () => {
     const { scene, lod, plain, material } = createScene();
     // A level with another vertex layout is a separate variant.

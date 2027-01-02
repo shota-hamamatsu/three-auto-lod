@@ -13,6 +13,16 @@ function float16KeepsBits(): boolean {
   return bitsAttribute;
 }
 
+let drawBits = true;
+
+/**
+ * Whether attributes may hold encoded bits (r170–r187). `WebGPURenderer` of those versions widens
+ * the Uint16Array to 32-bit integers and draws garbage (see `enableWebGPU`).
+ */
+export function setHalfFloatBits(enabled: boolean): void {
+  drawBits = enabled;
+}
+
 type Float16Constructor = new (
   buffer: ArrayBufferLike,
   byteOffset: number,
@@ -43,15 +53,17 @@ export function attributeArray(attribute: BufferAttribute): {
 
 /**
  * An attribute that renders `bits` (encoded half floats) as half floats with the running
- * three.js: the bits themselves (r170–r187), a Float16Array view of them, or decoded Float32.
+ * three.js: the bits themselves (r170–r187), a Float16Array view of them (r188+), or decoded
+ * Float32 (where neither works, see {@link setHalfFloatBits}).
  */
 export function halfFloatAttribute(
   bits: Uint16Array,
   itemSize: number,
   normalized: boolean,
 ): BufferAttribute {
-  if (float16KeepsBits()) return new Float16BufferAttribute(bits, itemSize, normalized);
-  if (Float16) {
+  if (float16KeepsBits()) {
+    if (drawBits) return new Float16BufferAttribute(bits, itemSize, normalized);
+  } else if (Float16) {
     return new BufferAttribute(
       new Float16(bits.buffer, bits.byteOffset, bits.length),
       itemSize,

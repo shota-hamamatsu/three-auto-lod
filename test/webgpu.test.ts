@@ -37,6 +37,25 @@ describe('enableWebGPU fades', () => {
   });
 });
 
+describe('fade clone cache keys', () => {
+  it('differ where the shaders of the materials differ, and are shared otherwise', () => {
+    const cache = new FadeMaterialCache();
+    enableWebGPU(cache);
+    enableWebGPU(cache); // applying it again does not stack
+    const key = (m: Material, opacity = 0.5): string =>
+      cache.clone(m, { opacity, mode: 'in' }).customProgramCacheKey();
+    const plain = new MeshStandardMaterial({ color: 'red', roughness: 0.5 });
+    const mapped = new MeshStandardMaterial({ map: new DataTexture(new Uint8Array(4), 1, 1) });
+    expect(key(plain)).not.toBe(key(mapped));
+    expect(key(plain)).toBe(key(plain, 0.25));
+    expect(key(plain)).toBe(key(new MeshStandardMaterial({ color: 'blue', roughness: 0.7 })));
+    // Follows the source.
+    const before = key(plain);
+    plain.map = mapped.map;
+    expect(key(plain)).not.toBe(before);
+  });
+});
+
 describe('fadeSourceOf', () => {
   it('reads the fade from the drawn material, or from the mesh in the shadow pass', () => {
     const cache = new FadeMaterialCache();

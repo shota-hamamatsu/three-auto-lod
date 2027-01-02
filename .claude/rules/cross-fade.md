@@ -53,6 +53,10 @@ paths:
   フェードの影響を受けない。
 - `enableWebGPU` は `cache.setNodeFade(applier)`（と `setAtlasNodeApplier`）。元の maskNode は WeakMap に覚えて `and` する（2 回呼んでも重ならない）。
   シャドウ用クローンには付けない。`NodeFadeApplier` は `(clone, spec, source)`（HLOD のアトラスを付け直すため）。
+- three のノードのキャッシュキーはマテリアル自身のプロパティ（`Object.keys`）だけを見る。クローンは元を継承するので、
+  `customProgramCacheKey` に `materialStateKey(source)` を足す（ないと map の有無が違うクローンがシェーダを共有し、r170 で落ちる）。
+- r184 以前の WebGPU は 4 の倍数でない頂点ストライドを描けない → `enableWebGPU` が `setPositionPacking(false)` にする。
+  r187 以前は half float のビット（Uint16Array）を 32 bit 整数に広げて壊す → `setHalfFloatBits(false)` で Float32 にする。
 - `precompileFade` は `renderer.isWebGPURenderer` なら影のステージングをしない。
 - `src/webgpu.ts` は HLOD のアトラスの TSL（`setAtlasNodeApplier`）も持つ。注意は `hlod.md` の「テクスチャアトラス」。
 
@@ -73,6 +77,7 @@ paths:
 - (元マテリアル, 頂点レイアウト `layoutKey`) ごとに、全クローンと元マテリアル（`base`）を付けた一時メッシュを
   `renderer.compileAsync(一時メッシュ, camera, scene)`（無ければ `compile`）でコンパイルする。scene 自体には触れない。
   フェード中のメッシュは `fadeMaterialCache.sourceOf` で元マテリアルとして数える。
+- 一時メッシュは `visible = true`・`frustumCulled = false` にする（WebGPU の `compileAsync` は非表示・視野外を飛ばす）。
 - 影: シャドウパスと同じ条件（1x1 のレンダーターゲットを bind、ライトは使い霧・環境は一時的に外す）。一時メッシュには
   `copyShadowState` で three と同じ状態を写す。
 - フェードしていない影の素の depth / distance も `plainShadowMaterial` でコンパイルする。キーは (kind, side, alpha test,

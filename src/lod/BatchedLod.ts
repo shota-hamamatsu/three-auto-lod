@@ -24,7 +24,7 @@ import { attributeArray, halfFloatAttribute } from '../utils/halfFloat.js';
 import { indexArray } from '../utils/indexArray.js';
 import { inShadowPass } from './shadowPass.js';
 
-/** The internals of `BatchedMesh` read here (present in three r170 – r187). */
+/** The internals of `BatchedMesh` read here (present in three r170 – r188). */
 interface BatchedInternals {
   _instanceInfo: { active: boolean; visible: boolean; geometryIndex: number }[];
   _geometryInfo: { active?: boolean }[];
@@ -238,7 +238,7 @@ export class BatchedLod extends Object3D {
  * A copy of `source` with its own buffers. Not `source.clone()`: it constructs the mesh without
  * its sizes, three r170's `BatchedMesh.copy` leaves out the free ids, the next free ranges and
  * the instance colors, and its texture copies share their image (`Source`) with the original
- * (r170 – r187), so changing the matrices or colors of one would change the other.
+ * (r170 – r188), so changing the matrices or colors of one would change the other.
  */
 function cloneBatchedMesh(source: BatchedMesh): BatchedMesh {
   const from = internals(source);

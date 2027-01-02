@@ -250,7 +250,7 @@ export class AutoLod extends LOD {
    * of the source (`SkeletonUtils.clone` walks both side by side to find the cloned bones).
    */
   override copy(source: this, recursive = true): this {
-    super.copy(source, recursive);
+    super.copy(source);
     this.levelErrors = [...source.levelErrors];
     this.thresholdFov = source.thresholdFov;
     this.fadeDuration = source.fadeDuration;
