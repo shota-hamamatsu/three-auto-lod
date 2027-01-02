@@ -1,6 +1,6 @@
 // Entry point `three-auto-lod/webgpu`: cross-fades on WebGPURenderer (TSL). Kept separate so
 // that WebGL users do not bundle three's node system.
-import { Vector2 } from 'three';
+import { REVISION, Vector2 } from 'three';
 import type { Material } from 'three';
 import {
   abs,
@@ -35,9 +35,11 @@ import {
   type FadeMaterialCache,
   type FadeSpec,
 } from './render/crossFade.js';
-import { FADE_PROPERTY, fadeSourceOf } from './render/webgpuFadeSource.js';
+import { FADE_PROPERTY, fadeSourceOf, materialStateKey } from './render/webgpuFadeSource.js';
 
 export type { FadeSpec } from './render/crossFade.js';
+import { setPositionPacking } from './hlod/proxyPositions.js';
+import { setHalfFloatBits } from './utils/halfFloat.js';
 import { ATLAS_TILE } from './simplify/mergeCore.js';
 import { atlasInputsOf, setAtlasNodeApplier, type AtlasShaderInputs } from './hlod/textureAtlas.js';
 
@@ -45,6 +47,8 @@ type MaskedMaterial = Material & { maskNode?: Node | null; colorNode?: Node | nu
 
 /** The mask a clone had before the fade was added (its source's `maskNode`). */
 const baseMasks = new WeakMap<Material, Node | null>();
+/** The program cache key a clone had before its source's state was added. */
+const baseKeys = new WeakMap<Material, () => string>();
 
 /**
  * Interleaved gradient noise in screen space, the same function as the WebGL dither
@@ -159,13 +163,19 @@ function applyAtlasNode(material: Material, inputs: AtlasShaderInputs): void {
  * - The texture atlas of HLOD atlas proxies (`textureAtlas`), which otherwise draw with the
  *   textures' average colors only.
  *
+ * `WebGPURenderer` of older versions cannot draw 16-bit positions (before three r185) and half
+ * floats (before r188): there, proxies keep their positions and UVs as Float32.
+ *
  * Call it once, before building or importing an HLOD and before rendering. The WebGL shaders are
  * unaffected, so the same objects still work with both renderers.
  *
- * Needs a three.js version whose node materials have `maskNode` (tested with r187).
+ * Needs a three.js version whose node materials have `maskNode` (r177 or later; tested with r187 and r188).
  */
 export function enableWebGPU(cache: FadeMaterialCache = fadeMaterialCache): void {
   setAtlasNodeApplier(applyAtlasNode);
+  // Older versions draw vertex buffers with a stride that is not a multiple of 4 bytes as errors.
+  setPositionPacking(parseInt(REVISION, 10) >= 185);
+  setHalfFloatBits(false);
   cache.setNodeFade((clone, spec, source) => {
     // Fade clones of HLOD atlas materials need the atlas shader too (it may be set after the clone).
     const atlas = atlasInputsOf(source);
@@ -179,6 +189,9 @@ export function enableWebGPU(cache: FadeMaterialCache = fadeMaterialCache): void
         spec.mode === 'in' ? 1 : 0,
       );
     }
+    const baseKey = baseKeys.get(clone) ?? clone.customProgramCacheKey.bind(clone);
+    baseKeys.set(clone, baseKey);
+    clone.customProgramCacheKey = () => `${baseKey()}|${materialStateKey(source)}`;
     const mask = fadeMaskNode(spec);
     material.maskNode = base ? (base as unknown as { and(n: Node): Node }).and(mask) : mask;
     material.needsUpdate = true;

@@ -44,6 +44,8 @@
 
 ## HLOD
 
+- On `WebGPURenderer`, proxies keep Float32 positions before three r185 and Float32 UVs before r188 (`quantizeProxies`
+  does not pack them): the renderer cannot draw 16-bit ones. Use r188 or later for the smaller proxies.
 - On `WebGPURenderer` (r171+), a `ClippingGroup` inside the HLOD input has no effect (originals and
   proxies are placed directly under the `Hlod`); put the whole `Hlod` into a `ClippingGroup`.
 - Gaps at node borders are prevented by locking border vertices at **exactly the same position** as a vertex of a

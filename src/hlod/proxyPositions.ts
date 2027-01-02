@@ -22,6 +22,16 @@ export interface PackedGrid {
 
 const packed = new WeakMap<BufferGeometry, PackedGrid>();
 
+let packing = true;
+
+/**
+ * Whether proxies may have packed positions. Their 6 bytes per vertex need a renderer that pads
+ * them: `WebGPURenderer` before three r185 cannot draw them (see `enableWebGPU`).
+ */
+export function setPositionPacking(enabled: boolean): void {
+  packing = enabled;
+}
+
 /**
  * How much coarser than {@link POSITION_GRID} the grid of a proxy may get so that its positions
  * fit 16 bits (a grid of 1/4 of the error: positions move by at most 1/8 of it).
@@ -46,6 +56,7 @@ export function packPositions(
   meshes: Mesh[],
   maxStep = step,
 ): number | null {
+  if (!packing) return null;
   const attribute = geometry.getAttribute('position');
   const source = attribute.array;
   if (!(source instanceof Float32Array) || attribute.itemSize !== 3) return null;
@@ -86,12 +97,21 @@ function gridBounds(source: Float32Array, step: number): { min: number[]; max: n
  * Takes the normalized Int16 positions of `geometry` (and of the variants in `meshes`) as
  * coordinates on `grid`: gives each mesh the matrix that maps them back (a uniform scale and a
  * translation, so normals are unchanged) and maps the bounding volumes into their space.
+ * Without packing (see {@link setPositionPacking}) the positions become Float32 instead.
  */
 export function adoptPackedPositions(
   geometry: BufferGeometry,
   grid: PackedGrid,
   meshes: Mesh[],
 ): void {
+  if (!packing) {
+    const array = unpack(geometry.getAttribute('position').array, grid);
+    const position = new BufferAttribute(array, 3);
+    for (const target of new Set([geometry, ...meshes.map((m) => m.geometry)])) {
+      target.setAttribute('position', position);
+    }
+    return;
+  }
   const { step, center } = grid;
   const scale = step * LIMIT;
   const offset = new Vector3(center[0], center[1], center[2]).multiplyScalar(step);
@@ -117,10 +137,14 @@ export function unpackedPositions(
 ): { array: Float32Array; step: number } | null {
   const grid = packed.get(geometry);
   if (!grid) return null;
-  const q = geometry.getAttribute('position').array;
+  return { array: unpack(geometry.getAttribute('position').array, grid), step: grid.step };
+}
+
+/** The Float32 values of the grid coordinates `q`. */
+function unpack(q: ArrayLike<number>, { step, center }: PackedGrid): Float32Array {
   const array = new Float32Array(q.length);
   for (let i = 0; i < q.length; i++) {
-    array[i] = ((q[i] as number) + (grid.center[i % 3] as number)) * grid.step;
+    array[i] = ((q[i] as number) + (center[i % 3] as number)) * step;
   }
-  return { array, step: grid.step };
+  return array;
 }

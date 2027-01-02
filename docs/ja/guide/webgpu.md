@@ -52,9 +52,15 @@ TSL の `colorNode` として付けます（フェード用クローンにも付
   （`materialReference`）で渡します。`InstancedLod` はインスタンスごとの属性を読みます。
 - `three-auto-lod/webgpu` は `three/tsl` を import します。WebGL だけで使う場合はこのサブパスを import しないので、
   ノードシステムはバンドルに入りません。
-- `maskNode` を持つ版の three.js が必要です（r187 で確認）。
+- `maskNode` を持つ版の three.js が必要です（r177 以降。r187 と r188 で確認）。
 
-`precompileFade(renderer, scene, camera)` も `WebGPURenderer` を受け取れます（`compileAsync` を使います）。
+`precompileFade(renderer, scene, camera)` も `WebGPURenderer` を受け取れます（`compileAsync` を使います）。フェード用クローンを
+1 つずつ準備するため WebGL より時間がかかりますが（生成した 40x40 の街の 840 個で約 8 秒）、短いタスクに分かれて進みます。
+`await` せずに始めて、その間もシーンを表示してください。終わる前にフェードが始まっても動作し、最初のフレームが遅くなるだけです。
+
+```ts
+void precompileFade(renderer, scene, camera); // 裏で進める
+```
 
 ## シャドウパスとレベルの選択
 

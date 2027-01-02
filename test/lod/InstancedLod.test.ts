@@ -209,6 +209,27 @@ describe('InstancedLod', () => {
     expect(lod.levels[2]!.object.material).toBe(red);
   });
 
+  it('finishes a fade started by new thresholds under a camera that never moved', () => {
+    const source = new InstancedMesh(new SphereGeometry(1, 16, 8), new MeshStandardMaterial(), 2);
+    source.setMatrixAt(0, new Matrix4());
+    source.setMatrixAt(1, new Matrix4().makeTranslation(1, 0, 0));
+    const lod = new InstancedLod(source, [{ geometry: new SphereGeometry(1, 8, 4), error: 0.01 }]);
+    lod.fadeDuration = 1;
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 0, 10);
+    camera.updateMatrixWorld();
+    const level = lod.levels[1] as { distance: number };
+    level.distance = 100;
+    lod.update(camera, 0);
+    level.distance = 1;
+    lod.update(camera, 0.25);
+    expect(lod.fadingCount).toBe(2);
+    lod.update(camera, 0.75);
+    lod.update(camera, 2);
+    expect(lod.fadingCount).toBe(0);
+    expect(lod.levels.map((l) => l.object.count)).toEqual([0, 2]);
+  });
+
   it('switches instantly with fadeDuration 0', () => {
     const { lod } = build();
     lod.fadeDuration = 0;

@@ -351,8 +351,9 @@ export class InstancedLod extends Object3D {
           (upper[next] as number) * scale - distance,
         );
         // An orthographic camera can move anywhere without changing the selection.
+        // Negative while fading: always near, also with a range of 0 (the camera never moved).
         slack[i] =
-          (previous[i] as number) >= 0 ? 0 : ortho === null ? room / distanceScale : Infinity;
+          (previous[i] as number) >= 0 ? -1 : ortho === null ? room / distanceScale : Infinity;
       }
       if (!rebuildAll && !hidden && (next !== current || wasFading)) this.showInstance(i);
     }

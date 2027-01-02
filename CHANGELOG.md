@@ -28,6 +28,18 @@
 - Half-float attributes work with three.js r188, whose `Float16BufferAttribute` holds a `Float16Array` instead of
   encoded bits: the UVs of HLOD proxies (and LoD levels of half-float input) rendered as integers, and half-float
   input was decoded wrongly.
+- Fix: cross-fades of an `InstancedLod` never finished (both levels stayed drawn) when the levels changed while the
+  camera had not moved yet, e.g. by a new `pixelError`, until it moved (since 0.4).
+- Fix: on `WebGPURenderer` of older three.js versions (seen with r170), fades crashed when some materials have a texture
+  and others do not (their fade clones shared one shader), since 0.4.
+- Fix: on `WebGPURenderer` of older three.js versions, HLOD proxies were drawn wrongly with `quantizeProxies` (since
+  0.4): not at all with 16-bit positions (before r185), and with broken textures by their half-float UVs (before r188).
+  After `enableWebGPU()`, proxies keep Float32 positions and UVs there.
+- `precompileFade` no longer compiles materials that no geometry group uses (HLOD proxies share one material array).
+- Fix: on `WebGPURenderer`, `precompileFade` skipped levels and proxies that were hidden or outside the view (possibly
+  all of them), so the first fade still built their pipelines. It now compiles them all, which halves the first frame of
+  a fade (40x40 city: 126–174 → 66–86 ms) but takes seconds with many materials, in short tasks: on WebGPU, start it
+  without `await` ([WebGPU](docs/guide/webgpu.md)).
 - `BatchedLod` keeps a half-float attribute of the `BatchedMesh` geometry as half floats (it was copied as integers).
 
 ## 0.4.0
